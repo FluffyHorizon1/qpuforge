@@ -1,19 +1,41 @@
 Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-Z runs unless stated
+Paired comparisons (two runs on the same shots): "A - B d +/- s (z; both n, only A a, only B b)": n shots fail in both runs, a in A only,
+b in B only; d = a - b is the difference in failures and s = sqrt(a + b) its paired standard error. Unpaired (different syndromes):
+s = sqrt(failures of A + failures of B).
 
 1. Herald weights derived from the leakage model (3-state readout of the measure qubits, fidelity 0.95, false-herald rate 1e-3;
-   leakage-removing reset; same syndromes; fixed = footprint rule, factor 0.4)
+   leakage-removing reset; fixed = footprint rule, factor 0.4). The three runs of a point (none, fixed, derived) decode the same
+   syndromes: the share of shots with identical syndromes is printed with the paired comparison
    d=3, CZ leakage x1 : 0.016 leakage events and 0.13 heralds per shot (12% leaked); true heralds per shot 0.0149 sampled, 0.0152 from the model;
-       model: 997 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back, built in 0.01 s
+       model: 997 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 1111 without heralds, 1177 fixed (+6%), 1092 derived (-2%); eps 8.019e-04 / 8.500e-04 / 7.880e-04
+                   paired (identical syndromes on 100.00% of shots): fixed - none +66 +/- 13.0 (z +5.1; both 1059, only fixed 118, only none 52);
+                   derived - none -19 +/- 6.2 (z -3.0; both 1082, only derived 10, only none 29);
+                   derived - fixed -85 +/- 12.2 (z -7.0; both 1060, only derived 32, only fixed 117)
        union-find: failures of 100000: 1143 without heralds, 1194 fixed (+4%), 1113 derived (-3%); eps 8.252e-04 / 8.625e-04 / 8.033e-04
+                   paired (identical syndromes on 100.00% of shots): fixed - none +51 +/- 13.4 (z +3.8; both 1079, only fixed 115, only none 64);
+                   derived - none -30 +/- 7.2 (z -4.2; both 1102, only derived 11, only none 41);
+                   derived - fixed -81 +/- 12.2 (z -6.6; both 1079, only derived 34, only fixed 115)
    d=3, CZ leakage x10: 0.161 leakage events and 0.26 heralds per shot (57% leaked); true heralds per shot 0.1489 sampled, 0.1490 from the model;
-       model: 885 (bit, edge) entries, at most 0.017 of a herald unexplained by the 8-round look-back, built in 0.01 s
+       model: 885 (bit, edge) entries, at most 0.017 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 1835 without heralds, 1609 fixed (-12%), 1521 derived (-17%); eps 1.334e-03 / 1.167e-03 / 1.102e-03
+                   paired (identical syndromes on 100.00% of shots): fixed - none -226 +/- 26.2 (z -8.6; both 1378, only fixed 231, only none 457);
+                   derived - none -314 +/- 26.2 (z -12.0; both 1335, only derived 186, only none 500);
+                   derived - fixed -88 +/- 14.4 (z -6.1; both 1461, only derived 60, only fixed 148)
        union-find: failures of 100000: 1951 without heralds, 1634 fixed (-16%), 1543 derived (-21%); eps 1.419e-03 / 1.185e-03 / 1.118e-03
+                   paired (identical syndromes on 100.00% of shots): fixed - none -317 +/- 28.1 (z -11.3; both 1398, only fixed 236, only none 553);
+                   derived - none -408 +/- 28.1 (z -14.5; both 1352, only derived 191, only none 599);
+                   derived - fixed -91 +/- 14.4 (z -6.3; both 1485, only derived 58, only fixed 149)
    d=5, CZ leakage x1 : 0.058 leakage events and 0.39 heralds per shot (14% leaked); true heralds per shot 0.0529 sampled, 0.0522 from the model;
-       model: 3760 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back, built in 0.07 s
+       model: 3760 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 225 without heralds, 226 fixed (+0%), 207 derived (-8%); eps 1.611e-04 / 1.618e-04 / 1.481e-04
+                   paired (identical syndromes on 100.00% of shots): fixed - none +1 +/- 7.0 (z +0.1; both 201, only fixed 25, only none 24);
+                   derived - none -18 +/- 5.7 (z -3.2; both 200, only derived 7, only none 25);
+                   derived - fixed -19 +/- 5.9 (z -3.2; both 199, only derived 8, only fixed 27)
        union-find: failures of 100000: 244 without heralds, 247 fixed (+1%), 225 derived (-8%); eps 1.747e-04 / 1.768e-04 / 1.611e-04
+                   paired (identical syndromes on 100.00% of shots): fixed - none +3 +/- 7.3 (z +0.4; both 219, only fixed 28, only none 25);
+                   derived - none -19 +/- 5.6 (z -3.4; both 219, only derived 6, only none 25);
+                   derived - fixed -22 +/- 6.0 (z -3.7; both 218, only derived 7, only fixed 29)
        example, round 7, Z-type measure qubit (bit 177): P(leaked at readout) 2.36e-04, so a herald is true with probability 0.183; 12 edges, the likeliest:
            its measurement edge P(fault | leaked) 0.976: p 9.5e-03 -> 0.185, weight 4.65 -> 1.49 (fixed rule: 0.00)
            another edge         P(fault | leaked) 0.245: p 4.1e-03 -> 0.049, weight 5.50 -> 2.98 (fixed rule: 2.20)
@@ -27,9 +49,15 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
            another edge         P(fault | leaked) 0.063: p 3.6e-03 -> 0.014, weight 5.63 -> 4.25 (fixed rule: 2.25)
            another edge         P(fault | leaked) 0.014: p 9.4e-03 -> 0.012, weight 4.65 -> 4.43 (fixed rule: 4.65)
    d=5, CZ leakage x10: 0.555 leakage events and 0.85 heralds per shot (61% leaked); true heralds per shot 0.5131 sampled, 0.5128 from the model;
-       model: 3385 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back, built in 0.07 s
+       model: 3385 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 603 without heralds, 416 fixed (-31%), 386 derived (-36%); eps 4.331e-04 / 2.983e-04 / 2.767e-04
+                   paired (identical syndromes on 100.00% of shots): fixed - none -187 +/- 17.3 (z -10.8; both 360, only fixed 56, only none 243);
+                   derived - none -217 +/- 17.7 (z -12.2; both 337, only derived 49, only none 266);
+                   derived - fixed -30 +/- 10.2 (z -2.9; both 349, only derived 37, only fixed 67)
        union-find: failures of 100000: 638 without heralds, 445 fixed (-30%), 424 derived (-34%); eps 4.584e-04 / 3.192e-04 / 3.041e-04
+                   paired (identical syndromes on 100.00% of shots): fixed - none -193 +/- 17.9 (z -10.8; both 382, only fixed 63, only none 256);
+                   derived - none -214 +/- 18.4 (z -11.6; both 361, only derived 63, only none 277);
+                   derived - fixed -21 +/- 9.6 (z -2.2; both 388, only derived 36, only fixed 57)
        example, round 7, Z-type measure qubit (bit 177): P(leaked at readout) 2.33e-03, so a herald is true with probability 0.689; 12 edges, the likeliest:
            its measurement edge P(fault | leaked) 0.978: p 9.5e-03 -> 0.671, weight 4.65 -> 0.71 (applied) (fixed rule: 0.00)
            another edge         P(fault | leaked) 0.248: p 4.1e-03 -> 0.173, weight 5.50 -> 1.56 (fixed rule: 2.20)
@@ -43,92 +71,209 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
            another edge         P(fault | leaked) 0.062: p 3.6e-03 -> 0.044, weight 5.63 -> 3.07 (fixed rule: 2.25)
            another edge         P(fault | leaked) 0.013: p 9.4e-03 -> 0.018, weight 4.65 -> 4.02 (fixed rule: 4.65)
    d=7, CZ leakage x1 : 0.121 leakage events and 0.79 heralds per shot (14% leaked); true heralds per shot 0.1106 sampled, 0.1109 from the model;
-       model: 8214 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back, built in 0.26 s
+       model: 8214 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
        exact     : failures of 200000: 72 without heralds, 65 fixed (-10%), 65 derived (-10%); eps 2.572e-05 / 2.322e-05 / 2.322e-05
+                   paired (identical syndromes on 100.00% of shots): fixed - none -7 +/- 3.6 (z -1.9; both 62, only fixed 3, only none 10);
+                   derived - none -7 +/- 3.3 (z -2.1; both 63, only derived 2, only none 9);
+                   derived - fixed +0 +/- 1.4 (z +0.0; both 64, only derived 1, only fixed 1)
        union-find: failures of 200000: 76 without heralds, 65 fixed (-14%), 65 derived (-14%); eps 2.715e-05 / 2.322e-05 / 2.322e-05
+                   paired (identical syndromes on 100.00% of shots): fixed - none -11 +/- 4.4 (z -2.5; both 61, only fixed 4, only none 15);
+                   derived - none -11 +/- 3.6 (z -3.1; both 64, only derived 1, only none 12);
+                   derived - fixed +0 +/- 2.4 (z +0.0; both 62, only derived 3, only fixed 3)
    d=7, CZ leakage x10: 1.183 leakage events and 1.76 heralds per shot (62% leaked); true heralds per shot 1.0908 sampled, 1.0910 from the model;
-       model: 7442 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back, built in 0.27 s
+       model: 7442 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back
        exact     : failures of 200000: 375 without heralds, 227 fixed (-39%), 199 derived (-47%); eps 1.342e-04 / 8.116e-05 / 7.114e-05
+                   paired (identical syndromes on 100.00% of shots): fixed - none -148 +/- 14.8 (z -10.0; both 192, only fixed 35, only none 183);
+                   derived - none -176 +/- 15.4 (z -11.4; both 168, only derived 31, only none 207);
+                   derived - fixed -28 +/- 8.2 (z -3.4; both 179, only derived 20, only fixed 48)
        union-find: failures of 200000: 380 without heralds, 235 fixed (-38%), 209 derived (-45%); eps 1.360e-04 / 8.402e-05 / 7.472e-05
+                   paired (identical syndromes on 100.00% of shots): fixed - none -145 +/- 15.5 (z -9.4; both 188, only fixed 47, only none 192);
+                   derived - none -171 +/- 15.8 (z -10.8; both 170, only derived 39, only none 210);
+                   derived - fixed -26 +/- 8.2 (z -3.2; both 188, only derived 21, only fixed 47)
 
-2. Data-qubit leakage heralding (derived weights; same syndromes within a scheme, different syndromes between schemes)
+2. Data-qubit leakage heralding (derived weights)
    schemes: LRR = leakage-removing reset alone (Gamma-1); +DQLR = data-qubit leakage removal that dumps the leakage; +DQLR-herald = the
    removal pulse leaves the leakage on the measure qubit, heralded by that qubit's next readout
+   Within a scheme, the runs without and with heralds decode the same syndromes (paired). +DQLR and +DQLR-herald have the same circuit
+   and seed: a shot makes the same random draws in both until a removal pulse finds a leaked data qubit, so the shots in which none
+   does are identical, and the two are compared shot by shot (the share of identical syndromes is printed). LRR has no removal pulse
+   and a shorter round: its syndromes are not those of +DQLR, and that comparison takes the unpaired error
    d=5, Gamma-1 as designed (the measure qubit is the leaking partner of every CZ; data qubits leak by transport only)
-     x1  LRR         : round 738 ns, leaked data 4.6e-05 meas 9.7e-05, 0.39 heralds per shot (13% leaked; true 0.0522 sampled, 0.0522 model)
+     x1  LRR         : round 738 ns, leaked data 4.6e-05 meas 9.7e-05, 0.39 heralds per shot (13% leaked; true 0.0522 sampled, 0.0522 model);
+                        at most 0.020 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 230 without heralds (eps 1.646e-04), 224 with (eps 1.603e-04): -3%
+                     paired (identical syndromes on 100.00% of shots): with - without -6 +/- 4.9 (z -1.2; both 215, only with 9, only without 15)
          union-find: failures of 100000: 242 without heralds (eps 1.732e-04), 232 with (eps 1.661e-04): -4%
-     x1  +DQLR       : round 768 ns, leaked data 6.6e-06 meas 8.9e-05, 0.38 heralds per shot (13% leaked; true 0.0498 sampled, 0.0501 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -10 +/- 5.1 (z -2.0; both 224, only with 8, only without 18)
+     x1  +DQLR       : round 768 ns, leaked data 6.6e-06 meas 8.9e-05, 0.38 heralds per shot (13% leaked; true 0.0498 sampled, 0.0501 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 267 without heralds (eps 1.912e-04), 257 with (eps 1.840e-04): -4%
+                     paired (identical syndromes on 100.00% of shots): with - without -10 +/- 4.0 (z -2.5; both 254, only with 3, only without 13)
          union-find: failures of 100000: 286 without heralds (eps 2.048e-04), 277 with (eps 1.984e-04): -3%
-     x1  +DQLR-herald: round 768 ns, leaked data 7.6e-06 meas 1.0e-04, 0.39 heralds per shot (14% leaked; true 0.0532 sampled, 0.0535 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -9 +/- 4.1 (z -2.2; both 273, only with 4, only without 13)
+     x1  +DQLR-herald: round 768 ns, leaked data 7.6e-06 meas 1.0e-04, 0.39 heralds per shot (14% leaked; true 0.0532 sampled, 0.0535 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 272 without heralds (eps 1.948e-04), 257 with (eps 1.840e-04): -6%
+                     paired (identical syndromes on 100.00% of shots): with - without -15 +/- 4.6 (z -3.3; both 254, only with 3, only without 18)
          union-find: failures of 100000: 288 without heralds (eps 2.063e-04), 274 with (eps 1.962e-04): -5%
-     x10 LRR         : round 738 ns, leaked data 3.7e-04 meas 9.5e-04, 0.85 heralds per shot (60% leaked; true 0.5108 sampled, 0.5128 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -14 +/- 4.7 (z -3.0; both 270, only with 4, only without 18)
+         exact     : identical syndromes on 99.6% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +5 +/- 3.0 (z +1.7; both 265, only +DQLR-herald 7, only +DQLR 2); +DQLR - LRR +37 +/- 22.3 (z +1.7, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +0 +/- 2.4 (z +0.0; both 254, only +DQLR-herald 3, only +DQLR 3); +DQLR - LRR +33 +/- 21.9 (z +1.5, unpaired)
+         union-find: identical syndromes on 99.6% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +2 +/- 3.2 (z +0.6; both 282, only +DQLR-herald 6, only +DQLR 4); +DQLR - LRR +44 +/- 23.0 (z +1.9, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR -3 +/- 3.0 (z -1.0; both 271, only +DQLR-herald 3, only +DQLR 6); +DQLR - LRR +45 +/- 22.6 (z +2.0, unpaired)
+     x10 LRR         : round 738 ns, leaked data 3.7e-04 meas 9.5e-04, 0.85 heralds per shot (60% leaked; true 0.5108 sampled, 0.5128 model);
+                        at most 0.018 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 594 without heralds (eps 4.266e-04), 418 with (eps 2.997e-04): -30%
+                     paired (identical syndromes on 100.00% of shots): with - without -176 +/- 18.0 (z -9.8; both 344, only with 74, only without 250)
          union-find: failures of 100000: 631 without heralds (eps 4.534e-04), 437 with (eps 3.134e-04): -31%
-     x10 +DQLR       : round 768 ns, leaked data 5.3e-05 meas 8.9e-04, 0.83 heralds per shot (60% leaked; true 0.4976 sampled, 0.4956 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -194 +/- 18.3 (z -10.6; both 367, only with 70, only without 264)
+     x10 +DQLR       : round 768 ns, leaked data 5.3e-05 meas 8.9e-04, 0.83 heralds per shot (60% leaked; true 0.4976 sampled, 0.4956 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 632 without heralds (eps 4.541e-04), 405 with (eps 2.904e-04): -36%
+                     paired (identical syndromes on 100.00% of shots): with - without -227 +/- 17.5 (z -13.0; both 366, only with 39, only without 266)
          union-find: failures of 100000: 680 without heralds (eps 4.888e-04), 439 with (eps 3.149e-04): -35%
-     x10 +DQLR-herald: round 768 ns, leaked data 6.3e-05 meas 9.8e-04, 0.86 heralds per shot (61% leaked; true 0.5256 sampled, 0.5236 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -241 +/- 18.2 (z -13.2; both 393, only with 46, only without 287)
+     x10 +DQLR-herald: round 768 ns, leaked data 6.3e-05 meas 9.8e-04, 0.86 heralds per shot (61% leaked; true 0.5256 sampled, 0.5236 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 676 without heralds (eps 4.859e-04), 434 with (eps 3.113e-04): -36%
+                     paired (identical syndromes on 100.00% of shots): with - without -242 +/- 18.9 (z -12.8; both 377, only with 57, only without 299)
          union-find: failures of 100000: 714 without heralds (eps 5.134e-04), 466 with (eps 3.343e-04): -35%
+                     paired (identical syndromes on 100.00% of shots): with - without -248 +/- 19.6 (z -12.6; both 397, only with 69, only without 317)
+         exact     : identical syndromes on 97.1% of shots for +DQLR-herald and +DQLR, 0.11% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +44 +/- 10.2 (z +4.3; both 602, only +DQLR-herald 74, only +DQLR 30); +DQLR - LRR +38 +/- 35.0 (z +1.1, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +29 +/- 9.5 (z +3.0; both 374, only +DQLR-herald 60, only +DQLR 31); +DQLR - LRR -13 +/- 28.7 (z -0.5, unpaired)
+         union-find: identical syndromes on 97.1% of shots for +DQLR-herald and +DQLR, 0.11% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +34 +/- 10.2 (z +3.3; both 645, only +DQLR-herald 69, only +DQLR 35); +DQLR - LRR +49 +/- 36.2 (z +1.4, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +27 +/- 9.9 (z +2.7; both 403, only +DQLR-herald 63, only +DQLR 36); +DQLR - LRR +2 +/- 29.6 (z +0.1, unpaired)
    d=5, stress: the data qubit is the leaking partner of every CZ
-     x1  LRR         : round 738 ns, leaked data 6.0e-04 meas 5.8e-05, 0.37 heralds per shot (8% leaked; true 0.0311 sampled, 0.0314 model)
+     x1  LRR         : round 738 ns, leaked data 6.0e-04 meas 5.8e-05, 0.37 heralds per shot (8% leaked; true 0.0311 sampled, 0.0314 model);
+                        at most 0.232 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 302 without heralds (eps 2.163e-04), 282 with (eps 2.020e-04): -7%
+                     paired (identical syndromes on 100.00% of shots): with - without -20 +/- 6.5 (z -3.1; both 271, only with 11, only without 31)
          union-find: failures of 100000: 304 without heralds (eps 2.178e-04), 294 with (eps 2.106e-04): -3%
-     x1  +DQLR       : round 768 ns, leaked data 8.7e-05 meas 6.0e-06, 0.34 heralds per shot (1% leaked; true 0.0036 sampled, 0.0037 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -10 +/- 6.6 (z -1.5; both 277, only with 17, only without 27)
+     x1  +DQLR       : round 768 ns, leaked data 8.7e-05 meas 6.0e-06, 0.34 heralds per shot (1% leaked; true 0.0036 sampled, 0.0037 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 254 without heralds (eps 1.819e-04), 253 with (eps 1.811e-04): -0%
+                     paired (identical syndromes on 100.00% of shots): with - without -1 +/- 1.0 (z -1.0; both 253, only with 0, only without 1)
          union-find: failures of 100000: 272 without heralds (eps 1.948e-04), 271 with (eps 1.941e-04): -0%
-     x1  +DQLR-herald: round 768 ns, leaked data 1.0e-04 meas 1.6e-04, 0.38 heralds per shot (13% leaked; true 0.0491 sampled, 0.0490 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -1 +/- 1.0 (z -1.0; both 271, only with 0, only without 1)
+     x1  +DQLR-herald: round 768 ns, leaked data 1.0e-04 meas 1.6e-04, 0.38 heralds per shot (13% leaked; true 0.0491 sampled, 0.0490 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 314 without heralds (eps 2.249e-04), 281 with (eps 2.012e-04): -11%
+                     paired (identical syndromes on 100.00% of shots): with - without -33 +/- 7.9 (z -4.2; both 266, only with 15, only without 48)
          union-find: failures of 100000: 332 without heralds (eps 2.379e-04), 298 with (eps 2.134e-04): -10%
-     x10 LRR         : round 738 ns, leaked data 5.9e-03 meas 5.7e-04, 0.64 heralds per shot (47% leaked; true 0.3030 sampled, 0.3049 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -34 +/- 7.6 (z -4.5; both 286, only with 12, only without 46)
+         exact     : identical syndromes on 95.4% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +60 +/- 9.5 (z +6.3; both 239, only +DQLR-herald 75, only +DQLR 15); +DQLR - LRR -48 +/- 23.6 (z -2.0, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +28 +/- 8.1 (z +3.4; both 234, only +DQLR-herald 47, only +DQLR 19); +DQLR - LRR -29 +/- 23.1 (z -1.3, unpaired)
+         union-find: identical syndromes on 95.4% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +60 +/- 9.5 (z +6.3; both 257, only +DQLR-herald 75, only +DQLR 15); +DQLR - LRR -32 +/- 24.0 (z -1.3, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +27 +/- 7.8 (z +3.5; both 254, only +DQLR-herald 44, only +DQLR 17); +DQLR - LRR -23 +/- 23.8 (z -1.0, unpaired)
+     x10 LRR         : round 738 ns, leaked data 5.9e-03 meas 5.7e-04, 0.64 heralds per shot (47% leaked; true 0.3030 sampled, 0.3049 model);
+                        at most 0.238 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 1734 without heralds (eps 1.259e-03), 1239 with (eps 8.953e-04): -29%
+                     paired (identical syndromes on 100.00% of shots): with - without -495 +/- 28.8 (z -17.2; both 1071, only with 168, only without 663)
          union-find: failures of 100000: 1712 without heralds (eps 1.243e-03), 1267 with (eps 9.158e-04): -26%
-     x10 +DQLR       : round 768 ns, leaked data 8.7e-04 meas 5.2e-05, 0.37 heralds per shot (9% leaked; true 0.0314 sampled, 0.0313 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -445 +/- 28.5 (z -15.6; both 1083, only with 184, only without 629)
+     x10 +DQLR       : round 768 ns, leaked data 8.7e-04 meas 5.2e-05, 0.37 heralds per shot (9% leaked; true 0.0314 sampled, 0.0313 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 458 without heralds (eps 3.285e-04), 458 with (eps 3.285e-04): +0%
+                     paired (identical syndromes on 100.00% of shots): with - without +0 +/- 4.5 (z +0.0; both 448, only with 10, only without 10)
          union-find: failures of 100000: 484 without heralds (eps 3.473e-04), 483 with (eps 3.466e-04): -0%
-     x10 +DQLR-herald: round 768 ns, leaked data 1.0e-03 meas 1.6e-03, 0.82 heralds per shot (59% leaked; true 0.4811 sampled, 0.4784 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -1 +/- 4.6 (z -0.2; both 473, only with 10, only without 11)
+     x10 +DQLR-herald: round 768 ns, leaked data 1.0e-03 meas 1.6e-03, 0.82 heralds per shot (59% leaked; true 0.4811 sampled, 0.4784 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 1124 without heralds (eps 8.114e-04), 609 with (eps 4.375e-04): -46%
+                     paired (identical syndromes on 100.00% of shots): with - without -515 +/- 27.7 (z -18.6; both 482, only with 127, only without 642)
          union-find: failures of 100000: 1165 without heralds (eps 8.413e-04), 637 with (eps 4.577e-04): -45%
+                     paired (identical syndromes on 100.00% of shots): with - without -528 +/- 28.4 (z -18.6; both 498, only with 139, only without 667)
+         exact     : identical syndromes on 62.5% of shots for +DQLR-herald and +DQLR, 0.10% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +666 +/- 32.3 (z +20.6; both 269, only +DQLR-herald 855, only +DQLR 189); +DQLR - LRR -1276 +/- 46.8 (z -27.3, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +151 +/- 24.2 (z +6.2; both 241, only +DQLR-herald 368, only +DQLR 217); +DQLR - LRR -781 +/- 41.2 (z -19.0, unpaired)
+         union-find: identical syndromes on 62.5% of shots for +DQLR-herald and +DQLR, 0.10% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +681 +/- 33.0 (z +20.7; both 281, only +DQLR-herald 884, only +DQLR 203); +DQLR - LRR -1228 +/- 46.9 (z -26.2, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +154 +/- 24.9 (z +6.2; both 249, only +DQLR-herald 388, only +DQLR 234); +DQLR - LRR -784 +/- 41.8 (z -18.7, unpaired)
    d=7, Gamma-1 as designed (the measure qubit is the leaking partner of every CZ; data qubits leak by transport only)
-     x1  LRR         : round 746 ns, leaked data 4.6e-05 meas 1.0e-04, 0.78 heralds per shot (14% leaked; true 0.1103 sampled, 0.1109 model)
+     x1  LRR         : round 746 ns, leaked data 4.6e-05 meas 1.0e-04, 0.78 heralds per shot (14% leaked; true 0.1103 sampled, 0.1109 model);
+                        at most 0.020 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 38 without heralds (eps 2.715e-05), 31 with (eps 2.215e-05): -18%
-     x1  +DQLR       : round 776 ns, leaked data 7.3e-06 meas 9.4e-05, 0.78 heralds per shot (13% leaked; true 0.1047 sampled, 0.1064 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -7 +/- 3.0 (z -2.3; both 30, only with 1, only without 8)
+     x1  +DQLR       : round 776 ns, leaked data 7.3e-06 meas 9.4e-05, 0.78 heralds per shot (13% leaked; true 0.1047 sampled, 0.1064 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 43 without heralds (eps 3.073e-05), 41 with (eps 2.930e-05): -5%
-     x1  +DQLR-herald: round 776 ns, leaked data 8.7e-06 meas 1.1e-04, 0.78 heralds per shot (14% leaked; true 0.1120 sampled, 0.1136 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -2 +/- 2.0 (z -1.0; both 40, only with 1, only without 3)
+     x1  +DQLR-herald: round 776 ns, leaked data 8.7e-06 meas 1.1e-04, 0.78 heralds per shot (14% leaked; true 0.1120 sampled, 0.1136 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 52 without heralds (eps 3.716e-05), 46 with (eps 3.287e-05): -12%
-     x10 LRR         : round 746 ns, leaked data 4.1e-04 meas 1.0e-03, 1.76 heralds per shot (62% leaked; true 1.0871 sampled, 1.0910 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -6 +/- 2.8 (z -2.1; both 45, only with 1, only without 7)
+         exact     : identical syndromes on 99.2% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +9 +/- 3.3 (z +2.7; both 42, only +DQLR-herald 10, only +DQLR 1); +DQLR - LRR +5 +/- 9.0 (z +0.6, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +5 +/- 2.6 (z +1.9; both 40, only +DQLR-herald 6, only +DQLR 1); +DQLR - LRR +10 +/- 8.5 (z +1.2, unpaired)
+     x10 LRR         : round 746 ns, leaked data 4.1e-04 meas 1.0e-03, 1.76 heralds per shot (62% leaked; true 1.0871 sampled, 1.0910 model);
+                        at most 0.018 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 182 without heralds (eps 1.302e-04), 94 with (eps 6.720e-05): -48%
-     x10 +DQLR       : round 776 ns, leaked data 5.8e-05 meas 9.4e-04, 1.72 heralds per shot (61% leaked; true 1.0487 sampled, 1.0521 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -88 +/- 10.7 (z -8.2; both 81, only with 13, only without 101)
+     x10 +DQLR       : round 776 ns, leaked data 5.8e-05 meas 9.4e-04, 1.72 heralds per shot (61% leaked; true 1.0487 sampled, 1.0521 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 137 without heralds (eps 9.798e-05), 70 with (eps 5.003e-05): -49%
-     x10 +DQLR-herald: round 776 ns, leaked data 7.0e-05 meas 1.0e-03, 1.78 heralds per shot (62% leaked; true 1.1103 sampled, 1.1140 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -67 +/- 10.2 (z -6.5; both 51, only with 19, only without 86)
+     x10 +DQLR-herald: round 776 ns, leaked data 7.0e-05 meas 1.0e-03, 1.78 heralds per shot (62% leaked; true 1.1103 sampled, 1.1140 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 168 without heralds (eps 1.202e-04), 96 with (eps 6.863e-05): -43%
+                     paired (identical syndromes on 100.00% of shots): with - without -72 +/- 10.8 (z -6.7; both 74, only with 22, only without 94)
+         exact     : identical syndromes on 93.6% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +31 +/- 7.9 (z +3.9; both 121, only +DQLR-herald 47, only +DQLR 16); +DQLR - LRR -45 +/- 17.9 (z -2.5, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +26 +/- 6.3 (z +4.1; both 63, only +DQLR-herald 33, only +DQLR 7); +DQLR - LRR -24 +/- 12.8 (z -1.9, unpaired)
    d=7, stress: the data qubit is the leaking partner of every CZ
-     x1  LRR         : round 746 ns, leaked data 6.4e-04 meas 6.4e-05, 0.74 heralds per shot (9% leaked; true 0.0672 sampled, 0.0682 model)
+     x1  LRR         : round 746 ns, leaked data 6.4e-04 meas 6.4e-05, 0.74 heralds per shot (9% leaked; true 0.0672 sampled, 0.0682 model);
+                        at most 0.232 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 83 without heralds (eps 5.933e-05), 70 with (eps 5.003e-05): -16%
-     x1  +DQLR       : round 776 ns, leaked data 9.5e-05 meas 6.8e-06, 0.68 heralds per shot (1% leaked; true 0.0081 sampled, 0.0082 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -13 +/- 3.9 (z -3.4; both 69, only with 1, only without 14)
+     x1  +DQLR       : round 776 ns, leaked data 9.5e-05 meas 6.8e-06, 0.68 heralds per shot (1% leaked; true 0.0081 sampled, 0.0082 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 45 without heralds (eps 3.216e-05), 45 with (eps 3.216e-05): +0%
-     x1  +DQLR-herald: round 776 ns, leaked data 1.1e-04 meas 1.7e-04, 0.77 heralds per shot (13% leaked; true 0.1028 sampled, 0.1040 model)
+                     paired (identical syndromes on 100.00% of shots): with - without +0 +/- 0.0 (z +0.0; both 45, only with 0, only without 0)
+     x1  +DQLR-herald: round 776 ns, leaked data 1.1e-04 meas 1.7e-04, 0.77 heralds per shot (13% leaked; true 0.1028 sampled, 0.1040 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 52 without heralds (eps 3.716e-05), 39 with (eps 2.787e-05): -25%
-     x10 LRR         : round 746 ns, leaked data 6.2e-03 meas 6.2e-04, 1.33 heralds per shot (49% leaked; true 0.6573 sampled, 0.6641 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -13 +/- 3.9 (z -3.4; both 38, only with 1, only without 14)
+         exact     : identical syndromes on 90.4% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +7 +/- 5.6 (z +1.3; both 33, only +DQLR-herald 19, only +DQLR 12); +DQLR - LRR -38 +/- 11.3 (z -3.4, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR -6 +/- 4.5 (z -1.3; both 32, only +DQLR-herald 7, only +DQLR 13); +DQLR - LRR -25 +/- 10.7 (z -2.3, unpaired)
+     x10 LRR         : round 746 ns, leaked data 6.2e-03 meas 6.2e-04, 1.33 heralds per shot (49% leaked; true 0.6573 sampled, 0.6641 model);
+                        at most 0.238 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 851 without heralds (eps 6.127e-04), 545 with (eps 3.913e-04): -36%
-     x10 +DQLR       : round 776 ns, leaked data 9.4e-04 meas 5.8e-05, 0.74 heralds per shot (9% leaked; true 0.0699 sampled, 0.0704 model)
+                     paired (identical syndromes on 100.00% of shots): with - without -306 +/- 22.1 (z -13.8; both 453, only with 92, only without 398)
+     x10 +DQLR       : round 776 ns, leaked data 9.4e-04 meas 5.8e-05, 0.74 heralds per shot (9% leaked; true 0.0699 sampled, 0.0704 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 94 without heralds (eps 6.720e-05), 94 with (eps 6.720e-05): +0%
-     x10 +DQLR-herald: round 776 ns, leaked data 1.1e-03 meas 1.7e-03, 1.68 heralds per shot (60% leaked; true 1.0121 sampled, 1.0176 model)
+                     paired (identical syndromes on 100.00% of shots): with - without +0 +/- 1.4 (z +0.0; both 93, only with 1, only without 1)
+     x10 +DQLR-herald: round 776 ns, leaked data 1.1e-03 meas 1.7e-03, 1.68 heralds per shot (60% leaked; true 1.0121 sampled, 1.0176 model);
+                        at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 356 without heralds (eps 2.551e-04), 146 with (eps 1.044e-04): -59%
+                     paired (identical syndromes on 100.00% of shots): with - without -210 +/- 17.3 (z -12.2; both 102, only with 44, only without 254)
+         exact     : identical syndromes on 36.6% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
+                     without heralds: +DQLR-herald - +DQLR +262 +/- 20.2 (z +12.9; both 20, only +DQLR-herald 336, only +DQLR 74); +DQLR - LRR -757 +/- 30.7 (z -24.6, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +52 +/- 14.2 (z +3.7; both 19, only +DQLR-herald 127, only +DQLR 75); +DQLR - LRR -451 +/- 25.3 (z -17.8, unpaired)
 
-3. Operation counts of the streaming union-find decoder, 50 rounds, memory-Z, 50000 shots (seed 601: the syndromes of decoder_study section 5)
+3. Operation counts of the streaming union-find decoder, 50 rounds, memory-Z, 50000 shots (seed 601, the seed of decoder_study section 5;
+   CZ model version 4: the syndromes are that section's only if it was made with the same version)
    per window: mean / 99th percentile / 99.9th percentile / maximum. Hardware models (stated in docs/design/streaming-union-find-fpga.md), 250 MHz:
      S  serial, block RAM: one table access per cycle, 2-cycle reads, pipeline depth 4
      P  parallel growth: one cell per vertex and per edge, 5 cycles per growth step, 2 per union, serial peeling
      +pre: an isolated-pair pre-decoder runs first (2 cycles when it clears the window)
-   latency: from the arrival of a window's last round to the end of its decode, windows decoded one after another. "one shot": the decoder is idle
-   when the shot starts. "continuous stream": 1024 shots (52224 rounds) end to end, the queue carried over; "last quarter": its final 256 shots
+   latency: from the arrival of a window's last round (the final data readout counts as a round) to the end of its decode, windows decoded
+   one after another. "one shot": the decoder is idle when each shot starts. "continuous stream": the shots are taken in blocks of 1024
+   (52224 rounds), the shots of a block end to end with the queue carried from shot to shot, each block starting with an idle decoder;
+   50000 shots make 48 full blocks and one of 848, and the statistics pool the windows of all blocks. "last quarter": the final 256 shots
+   of each full block
    d=3: round 726.0 ns = 181.5 cycles
      window  2 / commit  1 (8 vertices, 24 edges per window; 2500000 windows): 2613 failures, 2613 with the pre-decoder; windows without defects 87.0%;
          the pre-decoder clears 5.0% of all windows (38.7% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +0 +/- 0.0 (z +0.0; both 2613, only pre-decoder 0, only plain 0)
          counts per window: loads 0.19 / 2 / 3 / 6; growth_iters 0.16 / 2 / 3 / 8; edge_visits 1.28 / 18 / 42 / 203; edge_updates 1.16 / 16 / 33 / 97; finds 0.99 / 8 / 28 / 110;
                             hops 0.16 / 2 / 7 / 57; unions 0.22 / 2 / 4 / 8; peel_steps 0.84 / 7 / 13 / 27; corrections 0.14 / 1 / 2 / 5; commits 0.07 / 1 / 2 / 5;
          S     cycles per committed round: 10.1 / 98.0 / 210.0 / 748.0 (mean = 6% of the round; 0.220% of windows over their budget)
@@ -141,6 +286,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.02 / 0.2 / 0.5; continuous stream 0.02 / 0.2 / 0.5, its last quarter 0.02 / 0.2 / 0.4
      window  4 / commit  2 (16 vertices, 58 edges per window; 1250000 windows): 2147 failures, 2147 with the pre-decoder; windows without defects 76.0%;
          the pre-decoder clears 12.2% of all windows (50.9% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +0 +/- 0.0 (z +0.0; both 2147, only pre-decoder 0, only plain 0)
          counts per window: loads 0.42 / 3 / 5 / 8; growth_iters 0.33 / 3 / 4 / 8; edge_visits 4.28 / 45 / 103 / 329; edge_updates 3.82 / 39 / 80 / 206; finds 2.25 / 24 / 43 / 153;
                             hops 0.43 / 5 / 16 / 89; unions 0.43 / 4 / 6 / 12; peel_steps 1.68 / 13 / 19 / 37; corrections 0.27 / 2 / 3 / 7; commits 0.14 / 1 / 2 / 5;
          S     cycles per committed round: 12.1 / 105.0 / 202.5 / 569.5 (mean = 7% of the round; 0.200% of windows over their budget)
@@ -153,6 +299,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.02 / 0.3 / 0.6; continuous stream 0.02 / 0.3 / 0.6, its last quarter 0.02 / 0.3 / 0.5
      window  6 / commit  3 (24 vertices, 92 edges per window; 800000 windows): 2049 failures, 2049 with the pre-decoder; windows without defects 66.0%;
          the pre-decoder clears 18.3% of all windows (53.8% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +0 +/- 0.0 (z +0.0; both 2049, only pre-decoder 0, only plain 0)
          counts per window: loads 0.66 / 4 / 6 / 10; growth_iters 0.50 / 3 / 5 / 9; edge_visits 7.65 / 78 / 153 / 495; edge_updates 6.81 / 64 / 113 / 335; finds 3.61 / 30 / 61 / 202;
                             hops 0.73 / 9 / 24 / 95; unions 0.65 / 5 / 8 / 14; peel_steps 2.54 / 16 / 25 / 47; corrections 0.41 / 2 / 3 / 6; commits 0.22 / 2 / 3 / 5;
          S     cycles per committed round: 12.9 / 106.0 / 192.0 / 573.0 (mean = 7% of the round; 0.127% of windows over their budget)
@@ -165,6 +312,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.03 / 0.4 / 0.7; continuous stream 0.03 / 0.4 / 0.7, its last quarter 0.03 / 0.4 / 0.6
      window 10 / commit  5 (40 vertices, 160 edges per window; 500000 windows): 2043 failures, 2043 with the pre-decoder; windows without defects 51.7%;
          the pre-decoder clears 26.1% of all windows (54.1% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +0 +/- 0.0 (z +0.0; both 2043, only pre-decoder 0, only plain 0)
          counts per window: loads 1.08 / 5 / 7 / 15; growth_iters 0.80 / 4 / 6 / 10; edge_visits 14.15 / 111 / 213 / 729; edge_updates 12.60 / 93 / 167 / 511; finds 6.13 / 41 / 80 / 277;
                             hops 1.27 / 14 / 35 / 115; unions 1.05 / 6 / 9 / 19; peel_steps 4.05 / 20 / 30 / 64; corrections 0.66 / 3 / 4 / 10; commits 0.35 / 2 / 3 / 7;
          S     cycles per committed round: 13.6 / 87.0 / 158.4 / 492.8 (mean = 7% of the round; 0.050% of windows over their budget)
@@ -177,6 +325,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.04 / 0.4 / 0.9; continuous stream 0.04 / 0.4 / 0.9, its last quarter 0.04 / 0.4 / 0.8
      window 20 / commit 10 (80 vertices, 330 edges per window; 250000 windows): 2038 failures, 2038 with the pre-decoder; windows without defects 29.4%;
          the pre-decoder clears 34.8% of all windows (49.3% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +0 +/- 0.0 (z +0.0; both 2038, only pre-decoder 0, only plain 0)
          counts per window: loads 2.08 / 8 / 10 / 26; growth_iters 1.46 / 5 / 7 / 12; edge_visits 32.12 / 195 / 342 / 1087; edge_updates 28.68 / 165 / 279 / 753; finds 12.64 / 68 / 118 / 418;
                             hops 2.68 / 24 / 51 / 192; unions 2.00 / 9 / 13 / 31; peel_steps 7.53 / 29 / 41 / 115; corrections 1.25 / 5 / 6 / 18; commits 0.70 / 3 / 5 / 10;
          S     cycles per committed round: 14.1 / 74.1 / 123.5 / 370.0 (mean = 8% of the round; 0.010% of windows over their budget)
@@ -190,6 +339,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
    d=5: round 728.2 ns = 182.0 cycles
      window  2 / commit  1 (24 vertices, 89 edges per window; 2500000 windows): 2428 failures, 2426 with the pre-decoder; windows without defects 64.3%;
          the pre-decoder clears 15.0% of all windows (41.9% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain -2 +/- 8.0 (z -0.2; both 2395, only pre-decoder 31, only plain 33)
          counts per window: loads 0.64 / 4 / 6 / 9; growth_iters 0.57 / 7 / 9 / 19; edge_visits 9.77 / 217 / 351 / 1403; edge_updates 7.67 / 119 / 211 / 545; finds 4.56 / 74 / 122 / 659;
                             hops 1.38 / 51 / 85 / 582; unions 0.76 / 8 / 11 / 22; peel_steps 2.84 / 25 / 34 / 67; corrections 0.45 / 3 / 3 / 6; commits 0.23 / 2 / 3 / 6;
          S     cycles per committed round: 46.7 / 743.0 / 1146.0 / 3668.0 (mean = 26% of the round; 4.365% of windows over their budget)
@@ -202,6 +352,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.04 / 0.5 / 1.2; continuous stream 0.04 / 0.5 / 1.2, its last quarter 0.04 / 0.5 / 1.2
      window  4 / commit  2 (48 vertices, 213 edges per window; 1250000 windows): 600 failures, 619 with the pre-decoder; windows without defects 43.5%;
          the pre-decoder clears 29.4% of all windows (52.0% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +19 +/- 8.1 (z +2.4; both 577, only pre-decoder 42, only plain 23)
          counts per window: loads 1.36 / 6 / 8 / 13; growth_iters 0.93 / 5 / 11 / 27; edge_visits 21.16 / 182 / 712 / 4391; edge_updates 18.55 / 152 / 448 / 1808; finds 8.41 / 60 / 228 / 1943;
                             hops 1.95 / 19 / 165 / 1686; unions 1.24 / 7 / 15 / 34; peel_steps 4.82 / 25 / 48 / 107; corrections 0.82 / 3 / 5 / 9; commits 0.43 / 2 / 4 / 7;
          S     cycles per committed round: 46.9 / 337.5 / 1163.0 / 6864.5 (mean = 26% of the round; 3.558% of windows over their budget)
@@ -214,6 +365,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.05 / 0.7 / 1.6; continuous stream 0.05 / 0.7 / 1.6, its last quarter 0.05 / 0.7 / 1.5
      window  6 / commit  3 (72 vertices, 337 edges per window; 800000 windows): 429 failures, 453 with the pre-decoder; windows without defects 28.3%;
          the pre-decoder clears 37.1% of all windows (51.7% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +24 +/- 7.2 (z +3.3; both 415, only pre-decoder 38, only plain 14)
          counts per window: loads 2.13 / 8 / 10 / 18; growth_iters 1.38 / 6 / 12 / 27; edge_visits 38.23 / 298 / 1058 / 6145; edge_updates 33.76 / 245 / 662 / 2518; finds 13.76 / 88 / 328 / 2980;
                             hops 3.22 / 35 / 240 / 2784; unions 1.85 / 10 / 18 / 43; peel_steps 7.14 / 32 / 57 / 140; corrections 1.25 / 4 / 6 / 11; commits 0.67 / 3 / 5 / 10;
          S     cycles per committed round: 51.7 / 343.0 / 1096.3 / 6726.0 (mean = 28% of the round; 3.522% of windows over their budget)
@@ -226,6 +378,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.07 / 0.8 / 2.1; continuous stream 0.07 / 0.8 / 2.1, its last quarter 0.07 / 0.8 / 1.8
      window 10 / commit  5 (120 vertices, 585 edges per window; 500000 windows): 400 failures, 416 with the pre-decoder; windows without defects 13.9%;
          the pre-decoder clears 40.1% of all windows (46.6% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +16 +/- 6.2 (z +2.6; both 389, only pre-decoder 27, only plain 11)
          counts per window: loads 3.49 / 10 / 14 / 28; growth_iters 2.12 / 8 / 14 / 34; edge_visits 73.34 / 516 / 1378 / 10860; edge_updates 65.15 / 408 / 889 / 4150; finds 24.17 / 140 / 426 / 5439;
                             hops 5.67 / 67 / 326 / 5133; unions 2.95 / 13 / 22 / 64; peel_steps 11.18 / 43 / 70 / 193; corrections 2.00 / 6 / 8 / 16; commits 1.06 / 4 / 6 / 10;
          S     cycles per committed round: 57.3 / 349.0 / 879.6 / 7098.4 (mean = 31% of the round; 3.816% of windows over their budget)
@@ -238,6 +391,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.10 / 1.0 / 2.7; continuous stream 0.10 / 1.0 / 2.7, its last quarter 0.10 / 0.9 / 1.8
      window 20 / commit 10 (240 vertices, 1205 edges per window; 250000 windows): 392 failures, 407 with the pre-decoder; windows without defects 3.2%;
          the pre-decoder clears 31.5% of all windows (32.5% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +15 +/- 6.2 (z +2.4; both 380, only pre-decoder 27, only plain 12)
          counts per window: loads 6.74 / 17 / 21 / 41; growth_iters 3.63 / 12 / 18 / 40; edge_visits 175.06 / 965 / 2087 / 15214; edge_updates 156.52 / 756 / 1384 / 6766; finds 52.36 / 252 / 649 / 6930;
                             hops 12.19 / 139 / 468 / 6356; unions 5.58 / 19 / 30 / 85; peel_steps 20.61 / 64 / 98 / 261; corrections 3.80 / 9 / 12 / 23; commits 2.13 / 6 / 8 / 17;
          S     cycles per committed round: 64.2 / 318.8 / 667.1 / 4918.7 (mean = 35% of the round; 4.037% of windows over their budget)
@@ -251,6 +405,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
    d=7: round 730.4 ns = 182.6 cycles
      window  2 / commit  1 (48 vertices, 194 edges per window; 2500000 windows): 2189 failures, 2180 with the pre-decoder; windows without defects 41.0%;
          the pre-decoder clears 23.4% of all windows (39.7% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain -9 +/- 13.6 (z -0.7; both 2092, only pre-decoder 88, only plain 97)
          counts per window: loads 1.32 / 6 / 8 / 13; growth_iters 1.12 / 8 / 12 / 34; edge_visits 24.97 / 339 / 711 / 5482; edge_updates 19.59 / 212 / 407 / 1579; finds 10.47 / 102 / 259 / 2777;
                             hops 3.57 / 70 / 197 / 2587; unions 1.55 / 10 / 17 / 39; peel_steps 5.68 / 32 / 52 / 127; corrections 0.91 / 4 / 5 / 11; commits 0.47 / 3 / 4 / 8;
          S     cycles per committed round: 106.8 / 1146.0 / 2019.0 / 8542.0 (mean = 58% of the round; 13.504% of windows over their budget)
@@ -263,6 +418,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.07 / 0.8 / 2.2; continuous stream 0.07 / 0.8 / 2.2, its last quarter 0.07 / 0.8 / 1.9
      window  4 / commit  2 (96 vertices, 464 edges per window; 1250000 windows): 284 failures, 317 with the pre-decoder; windows without defects 18.8%;
          the pre-decoder clears 37.0% of all windows (45.5% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +33 +/- 10.7 (z +3.1; both 243, only pre-decoder 74, only plain 41)
          counts per window: loads 2.82 / 9 / 12 / 18; growth_iters 1.74 / 8 / 16 / 47; edge_visits 56.59 / 431 / 1712 / 16544; edge_updates 48.96 / 344 / 981 / 4703; finds 19.99 / 121 / 600 / 8742;
                             hops 5.40 / 57 / 484 / 8398; unions 2.44 / 12 / 25 / 69; peel_steps 9.26 / 39 / 78 / 229; corrections 1.66 / 5 / 7 / 13; commits 0.86 / 4 / 5 / 9;
          S     cycles per committed round: 112.9 / 739.0 / 2714.5 / 26128.0 (mean = 62% of the round; 15.738% of windows over their budget)
@@ -275,6 +431,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.09 / 1.2 / 3.3; continuous stream 0.09 / 1.2 / 3.3, its last quarter 0.09 / 1.2 / 3.3
      window  6 / commit  3 (144 vertices, 734 edges per window; 800000 windows): 125 failures, 159 with the pre-decoder; windows without defects 7.9%;
          the pre-decoder clears 37.8% of all windows (41.1% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +34 +/- 8.6 (z +4.0; both 105, only pre-decoder 54, only plain 20)
          counts per window: loads 4.41 / 12 / 15 / 23; growth_iters 2.48 / 9 / 17 / 52; edge_visits 101.53 / 652 / 2222 / 24641; edge_updates 89.76 / 513 / 1317 / 8001; finds 32.46 / 173 / 724 / 12975;
                             hops 8.11 / 87 / 580 / 12594; unions 3.59 / 15 / 28 / 88; peel_steps 13.56 / 49 / 90 / 305; corrections 2.52 / 7 / 9 / 17; commits 1.34 / 5 / 7 / 12;
          S     cycles per committed round: 125.4 / 715.3 / 2288.7 / 26054.3 (mean = 69% of the round; 18.479% of windows over their budget)
@@ -287,6 +444,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.12 / 1.3 / 4.5; continuous stream 0.12 / 1.3 / 4.5, its last quarter 0.12 / 1.3 / 4.5
      window 10 / commit  5 (240 vertices, 1274 edges per window; 500000 windows): 85 failures, 115 with the pre-decoder; windows without defects 2.2%;
          the pre-decoder clears 30.5% of all windows (31.1% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +30 +/- 7.1 (z +4.2; both 75, only pre-decoder 40, only plain 10)
          counts per window: loads 7.21 / 17 / 21 / 31; growth_iters 3.63 / 12 / 20 / 61; edge_visits 196.30 / 1052 / 3313 / 35356; edge_updates 175.14 / 820 / 1959 / 11719; finds 57.54 / 271 / 1119 / 17455;
                             hops 14.02 / 152 / 919 / 16774; unions 5.68 / 20 / 36 / 118; peel_steps 21.15 / 67 / 117 / 388; corrections 4.03 / 10 / 12 / 21; commits 2.14 / 6 / 8 / 14;
          S     cycles per committed round: 142.1 / 691.0 / 2083.4 / 22157.4 (mean = 78% of the round; 23.118% of windows over their budget)
@@ -299,6 +457,7 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
                latency in rounds, mean / 99.9th / max: one shot 0.17 / 1.7 / 5.3; continuous stream 0.17 / 1.7 / 5.3, its last quarter 0.17 / 1.7 / 4.7
      window 20 / commit 10 (480 vertices, 2624 edges per window; 250000 windows): 80 failures, 103 with the pre-decoder; windows without defects 0.2%;
          the pre-decoder clears 15.2% of all windows (15.2% of those with defects)
+         paired (identical syndromes on 100.00% of shots): pre-decoder - plain +23 +/- 6.1 (z +3.8; both 73, only pre-decoder 30, only plain 7)
          counts per window: loads 13.91 / 28 / 34 / 49; growth_iters 5.81 / 16 / 26 / 61; edge_visits 465.50 / 1956 / 5712 / 38625; edge_updates 419.01 / 1550 / 3411 / 17510; finds 124.54 / 503 / 1900 / 17149;
                             hops 29.33 / 302 / 1582 / 16330; unions 10.68 / 31 / 53 / 140; peel_steps 39.21 / 103 / 171 / 450; corrections 7.65 / 16 / 19 / 31; commits 4.29 / 10 / 12 / 20;
          S     cycles per committed round: 161.2 / 634.5 / 1789.7 / 12163.4 (mean = 88% of the round; 30.396% of windows over their budget)
@@ -310,4 +469,4 @@ Decoder study, part 2, Gamma-1 (GF-97): 100000 shots per point, 14-round memory-
          P+pre cycles per committed round: 5.4 / 20.8 / 44.2 / 127.8 (mean = 3% of the round; 0.000% of windows over their budget)
                latency in rounds, mean / 99.9th / max: one shot 0.30 / 2.7 / 7.7; continuous stream 0.30 / 2.7 / 7.7, its last quarter 0.30 / 2.6 / 7.0
 
-study complete in 4870 s
+study complete in 5902 s

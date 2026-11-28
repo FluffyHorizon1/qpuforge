@@ -2805,9 +2805,10 @@ static std::string test_data(const char* name) { return std::string(QPUFORGE_TES
 
 // ---------------------------------------------------------------- flux_reference: the grid solver on fixed AF-17 windows
 // The line budget's flux solves on five windows of AF-17 (the development cells in tests/data/layout): the data qubit's
-// own line on the gate's 0.5 um cells and on the 1 um cells of its convergence check, the measure qubit's and a
-// coupler's own lines, and a line on a neighbour (the crosstalk solve), against the values the solver gave when it was
-// first committed (conjugate gradients to a relative residual of 1e-8, complex FFTs, every solve started from zero).
+// own line on the 1 um cells of the convergence check and on the gate's 0.5 um cells, started from the 1 um solve as
+// line_budget does it (flux_coupling_pair), the measure qubit's and a coupler's own lines, and a line on a neighbour (the
+// crosstalk solve), against the values the solver gave when it was first committed (conjugate gradients to a relative
+// residual of 1e-8, complex FFTs, every solve started from zero).
 // A change made for speed must keep M and M_cm within 1e-4 pH of them. About a minute; label smoke.
 static void test_flux_reference() {
     std::puts("[flux_reference] the grid solver's M and M_cm on five AF-17 windows against recorded values (within 1e-4 pH)");
@@ -2818,15 +2819,22 @@ static void test_flux_reference() {
     std::stringstream ss; ss << f.rdbuf();
     const ChipLayout L = assemble_chip(alpha1_v11(3), cells_from_json(Json::parse(ss.str())));
     struct Ref { const char* owner; const char* line; double cell, M, M_cm; };
-    const Ref refs[] = {{"Q8", "FQ8", 1.0, 1.9439729, 0.6093758}, {"Q8", "FQ8", 0.5, 1.9976211, 0.6338828}, {"Q5", "FQ5", 1.0, 1.9335553, 0.6205280},
-                        {"C5-1", "FC5-1", 1.0, 1.6137974, 0.2005837}, {"Q6", "FQ8", 1.0, 0.0030491, -0.0830318}};
-    for (const Ref& r : refs) {
-        FluxGrid g = kFluxGrid; g.cell_um = r.cell;
-        const FluxCoupling F = flux_coupling(L, r.owner, r.line, g);
-        std::printf("  %s <- %s on %.1f um cells: M %.7f pH (recorded %.7f), M_cm %+.7f pH (recorded %+.7f); %d iterations, %.1f s\n", r.owner, r.line, r.cell, F.M_pH, r.M,
-                    F.M_cm_signed_pH, r.M_cm, F.iterations, F.seconds);
+    auto check = [](const Ref& r, const FluxCoupling& F, const char* how) {
+        std::printf("  %s <- %s on %.1f um cells (%s): M %.7f pH (recorded %.7f), M_cm %+.7f pH (recorded %+.7f); %d iterations, %.1f s\n", r.owner, r.line, r.cell, how,
+                    F.M_pH, r.M, F.M_cm_signed_pH, r.M_cm, F.iterations, F.seconds);
         CHECK(F.ok && std::abs(F.M_pH - r.M) < 1e-4 && std::abs(F.M_cm_signed_pH - r.M_cm) < 1e-4, "%s <- %s on %.1f um cells: M %.7f / %.7f pH, M_cm %+.7f / %+.7f pH", r.owner,
               r.line, r.cell, F.M_pH, r.M, F.M_cm_signed_pH, r.M_cm);
+    };
+    // the data qubit's own line as the line budget solves it: 1 um, then 0.5 um started from it
+    const Ref fine{"Q8", "FQ8", 0.5, 1.9976211, 0.6338828}, coarse{"Q8", "FQ8", 1.0, 1.9439729, 0.6093758};
+    FluxGrid g05 = kFluxGrid; g05.cell_um = 0.5;
+    const FluxPair P = flux_coupling_pair(L, "Q8", "FQ8", g05);
+    check(coarse, P.coarse, "the pair's coarse solve");
+    check(fine, P.fine, "started from it");
+    const Ref refs[] = {{"Q5", "FQ5", 1.0, 1.9335553, 0.6205280}, {"C5-1", "FC5-1", 1.0, 1.6137974, 0.2005837}, {"Q6", "FQ8", 1.0, 0.0030491, -0.0830318}};
+    for (const Ref& r : refs) {
+        FluxGrid g = kFluxGrid; g.cell_um = r.cell;
+        check(r, flux_coupling(L, r.owner, r.line, g), "from zero");
     }
 }
 // a minimal sidecar around the members of `quantities`

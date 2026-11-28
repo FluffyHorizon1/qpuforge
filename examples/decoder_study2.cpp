@@ -185,9 +185,9 @@ int main(int argc, char** argv) {
         "   schemes: LRR = leakage-removing reset alone (Gamma-1); +DQLR = data-qubit leakage removal that dumps the leakage; +DQLR-herald = the\n"
         "   removal pulse leaves the leakage on the measure qubit, heralded by that qubit's next readout\n"
         "   Within a scheme, the runs without and with heralds decode the same syndromes (paired). +DQLR and +DQLR-herald have the same circuit\n"
-        "   and seed: a shot makes the same random draws in both until a removal pulse takes the leakage off a data qubit, so the shots in which\n"
-        "   none does are identical, and the two are compared shot by shot (the share of identical syndromes is printed). LRR has no removal\n"
-        "   pulse and a shorter round: its syndromes are not those of +DQLR, and that comparison takes the unpaired error\n");
+        "   and seed: a shot makes the same random draws in both until a removal pulse finds a leaked data qubit, so the shots in which none\n"
+        "   does are identical, and the two are compared shot by shot (the share of identical syndromes is printed). LRR has no removal pulse\n"
+        "   and a shorter round: its syndromes are not those of +DQLR, and that comparison takes the unpaired error\n");
     {
         Json dj = Json::object();
         for (int d : dists) {
@@ -271,15 +271,19 @@ int main(int argc, char** argv) {
         const int RS = g_opt.smoke ? 12 : 50;
         const long n = g_opt.smoke ? shots : std::max(10000L, shots / 2);
         const std::vector<UFCostModel> models = {UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
-        say("\n3. Operation counts of the streaming union-find decoder, %d rounds, memory-Z, %ld shots (seed 601: the syndromes of decoder_study section 5)\n", RS, n);
+        say("\n3. Operation counts of the streaming union-find decoder, %d rounds, memory-Z, %ld shots (seed 601, the seed of decoder_study section 5;\n"
+            "   CZ model version %d: the syndromes are that section's only if it was made with the same version)\n", RS, n, CZModel::kVersion);
         say("   per window: mean / 99th percentile / 99.9th percentile / maximum. Hardware models (stated in docs/design/streaming-union-find-fpga.md), %.0f MHz:\n",
             models[0].clock_mhz);
         say("     S  serial, block RAM: one table access per cycle, 2-cycle reads, pipeline depth 4\n");
         say("     P  parallel growth: one cell per vertex and per edge, 5 cycles per growth step, 2 per union, serial peeling\n");
         say("     +pre: an isolated-pair pre-decoder runs first (2 cycles when it clears the window)\n");
-        say("   latency: from the arrival of a window's last round to the end of its decode, windows decoded one after another. \"one shot\": the decoder is idle\n"
-            "   when the shot starts. \"continuous stream\": %ld shots (%ld rounds) end to end, the queue carried over; \"last quarter\": its final %ld shots\n",
-            kFrameBlock, kFrameBlock * long(RS + 1), kFrameBlock / 4);
+        say("   latency: from the arrival of a window's last round (the final data readout counts as a round) to the end of its decode, windows decoded\n"
+            "   one after another. \"one shot\": the decoder is idle when each shot starts. \"continuous stream\": the shots are taken in blocks of %ld\n"
+            "   (%ld rounds), the shots of a block end to end with the queue carried from shot to shot, each block starting with an idle decoder;\n"
+            "   %ld shots make %ld full blocks and one of %ld, and the statistics pool the windows of all blocks. \"last quarter\": the final %ld shots\n"
+            "   of each full block\n",
+            kFrameBlock, kFrameBlock * long(RS + 1), n, n / kFrameBlock, n % kFrameBlock, kFrameBlock / 4);
         Json pj = Json::object();
         for (int d : dists) {
             const ChipDesign D = gamma1(d);

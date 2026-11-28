@@ -71,8 +71,9 @@ struct CompileOptions {
     std::vector<int> manual_layout;
     // Optional, empty by default (then nothing below applies): called with the ASAP schedule, every op in program order,
     // before the schedule is cut into time slices. It may move ops later in time, keeping their durations, the order of
-    // the ops on each qubit and no overlap on a qubit; compile() checks this and throws otherwise. Lattice surgery uses
-    // it to prepare the qubits that join at a merge just in time (surgery.hpp).
+    // the ops on each qubit and no overlap on a qubit, and must not change an op or give it a time that is not finite;
+    // compile() checks this and throws otherwise. Lattice surgery uses it to prepare the qubits that join at a merge
+    // just in time (surgery.hpp).
     std::function<void(std::vector<ScheduledOp>&)> retime;
 };
 
@@ -299,7 +300,10 @@ inline Compiled compile(const Circuit& C, const ChipGraph& G, const CompileOptio
         for (std::size_t i = 0; i < placed.size(); ++i) {
             const auto& a = asap[i];
             const auto& b = placed[i];
-            if (b.g.op != a.g.op || b.g.q != a.g.q) throw std::runtime_error("compile: retime changed an op");
+            if (b.g.op != a.g.op || b.g.q != a.g.q || b.g.cbit != a.g.cbit || b.g.theta != a.g.theta || b.g.name != a.g.name || b.g.u.a != a.g.u.a ||
+                b.g.u.b != a.g.u.b || b.g.u.c != a.g.u.c || b.g.u.d != a.g.u.d)
+                throw std::runtime_error("compile: retime changed an op");
+            if (!std::isfinite(b.start) || !std::isfinite(b.end)) throw std::runtime_error("compile: retime gave an op a time that is not finite");
             if (b.start < a.start - 1e-9 || std::abs((b.end - b.start) - (a.end - a.start)) > 1e-6)
                 throw std::runtime_error("compile: retime moved an op earlier or changed its duration");
             for (int q : b.g.q) {

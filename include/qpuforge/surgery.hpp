@@ -881,8 +881,9 @@ inline ChipDesign surgery_chip(const SurgeryLattice& L, const std::string& prese
 
 // ================================================================== timing of the qubits that join at a merge
 // ahead_*: the longest time by which a joining qubit is prepared (its reset has ended) before the rest of its region
-// has finished the previous phase, in compile()'s ASAP schedule and after retime_joining; moved: ops it delayed.
-struct SurgeryTiming { int joining{0}, moved{0}; double ahead_asap_ns{0}, ahead_ns{0}; };
+// has finished the previous phase, in compile()'s ASAP schedule and after retime_joining; moved: ops it delayed;
+// duration_asap_ns: the length of the ASAP schedule (the program after retime_joining is Compiled::duration_ns).
+struct SurgeryTiming { int joining{0}, moved{0}; double ahead_asap_ns{0}, ahead_ns{0}, duration_asap_ns{0}; };
 
 namespace surgery_detail {
 // compile()'s per-qubit ASAP schedule again, in program order, with a release time per op (no op starts before it):
@@ -944,36 +945,57 @@ inline SurgeryTiming retime_joining(std::vector<ScheduledOp>& P, const SurgeryEx
         }
     }
     for (std::size_t a : at) if (a == none) throw std::runtime_error("surgery: joining reset not found in the compiled program");
-    // release time of each joining reset: the region's other qubits have finished every op before the boundary
-    std::map<std::pair<int, int>, std::vector<std::size_t>> group;    // (phase, region) -> join indices
-    for (std::size_t j = 0; j < E.joining.size(); ++j) group[{E.joining[j].phase, E.joining[j].region}].push_back(j);
-    std::vector<double> release(P.size(), 0.0), done_of(E.joining.size(), 0.0);
-    for (const auto& [key, js] : group) {
-        if (key.first < 0 || key.first >= int(E.sched.phases.size()) || key.second < 0 || key.second >= int(E.sched.phases[std::size_t(key.first)].regions.size()))
-            throw std::runtime_error("surgery: joining qubit without a region");
-        const auto& R = E.sched.phases[std::size_t(key.first)].regions[std::size_t(key.second)];
-        std::vector<char> joins(nq, 0), other(nq, 0);
-        for (std::size_t j : js) joins[std::size_t(E.joining[j].qubit)] = 1;
-        for (int jj = R.j0; jj < R.j0 + R.h; ++jj)
-            for (int ii = R.i0; ii < R.i0 + R.w; ++ii) { const int q = L.data_qubit(ii, jj); if (q >= 0 && !joins[std::size_t(q)]) other[std::size_t(q)] = 1; }
-        for (const auto& f : region_faces(R, L.at)) if (f.qubit >= 0 && !joins[std::size_t(f.qubit)]) other[std::size_t(f.qubit)] = 1;
-        std::size_t b = none;                                         // the phase boundary: the first joining reset
-        for (std::size_t j : js) b = std::min(b, at[j]);
-        double done = 0;
-        for (std::size_t i = 0; i < b; ++i) {
-            bool mine = false;
-            for (int q : P[i].g.q) mine = mine || other[std::size_t(q)];
-            if (mine) done = std::max(done, P[i].end);
-        }
-        for (std::size_t j : js) {
-            const auto& o = P[at[j]];
-            release[at[j]] = done - (o.end - o.start);
-            done_of[j] = done;
-            T.ahead_asap_ns = std::max(T.ahead_asap_ns, done - o.end);
+    // the qubits that join together: one group per (phase, region), with the region's other qubits and the boundary
+    struct Group { std::size_t b; std::vector<std::size_t> js; std::vector<char> other; };
+    std::vector<Group> gs;
+    {
+        std::map<std::pair<int, int>, std::vector<std::size_t>> group;    // (phase, region) -> join indices
+        for (std::size_t j = 0; j < E.joining.size(); ++j) group[{E.joining[j].phase, E.joining[j].region}].push_back(j);
+        for (const auto& [key, js] : group) {
+            if (key.first < 0 || key.first >= int(E.sched.phases.size()) || key.second < 0 || key.second >= int(E.sched.phases[std::size_t(key.first)].regions.size()))
+                throw std::runtime_error("surgery: joining qubit without a region");
+            const auto& R = E.sched.phases[std::size_t(key.first)].regions[std::size_t(key.second)];
+            Group g{none, js, std::vector<char>(nq, 0)};
+            std::vector<char> joins(nq, 0);
+            for (std::size_t j : js) { joins[std::size_t(E.joining[j].qubit)] = 1; g.b = std::min(g.b, at[j]); }   // b: the first joining reset
+            for (int jj = R.j0; jj < R.j0 + R.h; ++jj)
+                for (int ii = R.i0; ii < R.i0 + R.w; ++ii) { const int q = L.data_qubit(ii, jj); if (q >= 0 && !joins[std::size_t(q)]) g.other[std::size_t(q)] = 1; }
+            for (const auto& f : region_faces(R, L.at)) if (f.qubit >= 0 && !joins[std::size_t(f.qubit)]) g.other[std::size_t(f.qubit)] = 1;
+            gs.push_back(std::move(g));
         }
     }
-    if (move) T.moved = asap_with_release(P, release, nq);
-    for (std::size_t j = 0; j < E.joining.size(); ++j) T.ahead_ns = std::max(T.ahead_ns, done_of[j] - P[at[j]].end);
+    std::sort(gs.begin(), gs.end(), [](const Group& x, const Group& y) { return x.b < y.b; });
+    // when the region's other qubits have finished every op before the boundary, in schedule S
+    auto done_in = [&](const std::vector<ScheduledOp>& S, const Group& g) {
+        double done = 0;
+        for (std::size_t i = 0; i < g.b; ++i) {
+            bool mine = false;
+            for (int q : S[i].g.q) mine = mine || g.other[std::size_t(q)];
+            if (mine) done = std::max(done, S[i].end);
+        }
+        return done;
+    };
+    // release time of each joining reset: its region is done. Groups are taken in program order, each against the
+    // schedule as retimed for the groups before it, because their releases can delay what its region finishes before
+    // its own boundary (the CNOT's A-T region waits for the ZZ merge of C and A). A release only delays ops after it in
+    // program order, so a later group leaves the earlier ones as they are.
+    const std::vector<ScheduledOp> asap = P;
+    for (const auto& o : asap) T.duration_asap_ns = std::max(T.duration_asap_ns, o.end);
+    std::vector<double> release(P.size(), 0.0);
+    for (const auto& g : gs) {
+        const double done_asap = done_in(asap, g), done = move ? done_in(P, g) : done_asap;
+        for (std::size_t j : g.js) {
+            const auto& o = asap[at[j]];
+            release[at[j]] = done - (o.end - o.start);
+            T.ahead_asap_ns = std::max(T.ahead_asap_ns, done_asap - o.end);
+        }
+        if (move) { P = asap; T.moved = asap_with_release(P, release, nq); }
+    }
+    // how far ahead they are in the schedule as it now stands
+    for (const auto& g : gs) {
+        const double done = done_in(P, g);
+        for (std::size_t j : g.js) T.ahead_ns = std::max(T.ahead_ns, done - P[at[j]].end);
+    }
     return T;
 }
 } // namespace surgery_detail

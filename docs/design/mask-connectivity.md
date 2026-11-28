@@ -1,12 +1,13 @@
 # Design note: mask connectivity (SQUID landing, flux launcher, ground bumps and straps, control-line coupling)
 
-Status: **redesign in progress; not ready to merge. The combined control line is not shown to pass: with the converged
-field method (a stream-function solve on a uniform grid, "The second method" below), AF-17 fails the drive-crosstalk
-gate (about 13 % against 10 %) and passes the common-mode T1 gate (about 14.6×). The method-of-moments table under
-"Results" is superseded: at the gates' mesh its common-mode mutual is about 0.09 pH high and moves by ±0.04 pH from one
-mesh to the next.** The connectivity, ground and bump gates pass on AF-17 with re-synthesised development cells
-(`tests/data/layout/`). The committed cell files, masks, previews, reviews and specs are still those of the previous
-geometry (on `main` since PR #45), which fails these checks, and BF-49 and GF-97 have not been taken through the gates.
+Status: **redesign in progress; not ready to merge. Neither control-line mode is shown to pass on AF-17. With the
+corrected flux model ("Flux model" below), the combined line fails the drive on a neighbouring qubit (15.6 % against
+10 %) and the common-mode T1 limit (8.6× against 10×; the uncertainty band reaches 10× only at its upper end). The
+separate XY line fails its drive gates (T1 limit 0.7×, coupler 1.2×). The method-of-moments results of the previous
+revision of this note are superseded ("What changed", under Results).** The connectivity, ground and bump gates pass on
+AF-17 with re-synthesised development cells (`tests/data/layout/`). The committed cell files, masks, previews, reviews
+and specs are still those of the previous geometry (on `main` since PR #45), which fails these checks, and BF-49 and
+GF-97 have not been taken through the gates.
 
 ## Problem
 
@@ -100,11 +101,9 @@ Connectivity (`analyze_connectivity`, gated by the `gds` command, the tests and 
   a bump within 400 µm; every signal bump has a ground bump within 75 µm; bumps are 30 µm squares at least 50 µm apart,
   a ground bump has 3 µm of ground metal around it and keeps 10 µm from every island and strap.
 
-Flux coupling (`flux_coupling`). A thin superconducting film carrying sheet currents is, by Babinet duality, the
-electrostatic problem of conductors shaped like the etched apertures. The existing method-of-moments solver is run on
-the apertures of a window of the mask; the flux through the SQUID loop per ampere in the line is M, and
-I(Φ0/2) = Φ0 / 2M. The same solution gives M_cm: the line's flux linked by the qubit's own island-to-ground current
-path. The method reproduces the inductance of a CPW to −1.8 % against conformal mapping.
+Flux coupling (`flux_coupling`, "Flux model" below): M is the flux through the SQUID loop per ampere in the line, and
+I(Φ0/2) = Φ0 / 2M; M_cm is the line's flux linked by the qubit's own island-to-ground current path, through which a
+line that carries the drive drives the qubit and a matched line damps it.
 
 Line budget (`line_budget`, `line_budget_crosstalk`), evaluated for a measure qubit, a data qubit and a coupler of each
 chip, at every qubit's idle frequency:
@@ -112,11 +111,71 @@ chip, at every qubit's idle frequency:
 | gate | limit |
 |---|---|
 | I(Φ0/2), qubits and couplers | ≤ 2 mA |
-| T1 limit of each channel (flux line capacitive, through the loop at asymmetry ≥ 0.1, common mode; XY line; coupler) | ≥ 10 × design T1 |
+| T1 limit of each qubit channel (flux line capacitive, through the loop at asymmetry ≥ 0.1, common mode; XY line) | ≥ 10 × design T1 |
+| T1 limit of the coupler: through its own flux line (common mode, either mode); through an XY line (separate mode) | ≥ 10 × longest qubit design T1 |
 | drive power for a 25 MHz Rabi rate, at the chip | ≤ −55 dBm |
-| drive on a neighbouring qubit, as a fraction of its own drive | ≤ 10 % |
+| drive on a neighbouring qubit, as a fraction of its own drive (the two coupled neighbours nearest the line's pad) | ≤ 10 % |
+| each flux solve against the same solve on cells twice the size | M_cm within 0.05 pH, M within 5 % |
+
+Until this revision the coupler's own flux line was gated with combined lines only; the line is there with XY lines
+too.
 
 A galvanic path shared by the qubit and a line through a strap is excluded by the connectivity gate, not budgeted.
+
+## Flux model
+
+`flux_coupling` takes the ground plane as a thin superconducting film without kinetic inductance. Its sheet current is
+the curl of a stream function g; g is constant in each aperture of the etch, and the flux line's two gaps differ by the
+line current. The film's magnetic energy, (μ0/4) Σ |k| |g(k)|², is minimised over g on a uniform grid of square cells
+aligned to the SQUID loop (FFTs on a periodic grid; conjugate gradients with the free film's inverse 1/|k| as
+preconditioner), and the normal field B_z = (μ0/2) |k| g threads the apertures. M is the flux through the SQUID loop.
+M_cm is the flux through the owner's etch, each cell weighted by θ/2π − ½, θ being the polar angle about the island's
+centre, from the SQUID, of the nearest ground metal: the EMF the line puts between island and ground if the island's
+displacement current leaves it evenly in angle.
+
+Three rules fix what the film is:
+
+1. **Every aperture is a bounded hole**: its net flux is zero (no trapped flux). No aperture on the chip is open to
+   infinity: the outline is 1100 µm beyond every element. The gates' windows do not reach it; a window that does is
+   flagged, and there the film is taken to go on beyond the chip's edge (of the solves below, only FQ5 on the distant
+   Q12).
+2. **The window holds the owner's whole etch**: the aperture that holds the SQUID loop, found on the whole chip with
+   the straps' spans taken out. It is the qubit's cut-out together with the gaps of its readout resonator, which join
+   it at the claw: about 1000 × 670 µm on AF-17, ending with the resonator (it does not reach the feedline). Clipped by
+   the window, its zero-net-flux condition would hold on the part inside only and M_cm would move with the window. On
+   the two-qubit chip of the tests M_cm is −0.139 / −0.108 / −0.078 pH for window margins of 150 / 300 / 500 µm with
+   the etch clipped, and −0.002 / −0.001 / +0.000 pH with it whole.
+3. **Branch rule**: more than 40 µm (`kFluxZone_um`) outside the island's bounding box, along the resonator's gaps, no
+   current of the qubit crosses the etch; flux there is weighted as where the branch leaves that zone. With the zone at
+   20 or 60 µm M_cm moves by at most 0.012 pH on the two-qubit chip; without the rule (the polar angle everywhere), by
+   0.21 pH.
+
+Settings, and what they move:
+
+- **Window**: a margin of 300 µm (`kFluxMargin_um`) around the line and its pad, the loop, the owner and the owner's
+  whole etch; the periodic grid adds film of 0.1 of the window's larger side. The other apertures in the window are
+  bounded holes clipped by it. From a 300 to a 500 µm margin, on 1 µm cells: Q8 0.609 → 0.601 pH, Q5 0.621 →
+  0.615 pH, C5-1 0.2006 → 0.2006 pH, FQ5 on Q2 0.077 → 0.082 pH. Film of 0.25 instead of 0.1 moves Q8 by 0.0003 pH.
+- **Cells**: 0.5 µm for the own lines (`kFluxGrid`), with the same solves on 1 µm cells as the gate on convergence
+  above. On AF-17 M_cm moves by up to 0.025 pH (Q8, upwards from 1 to 0.5 µm), M by up to 2.8 %, the coupler's M_cm by
+  0.010 pH. A finer cell would likely move M_cm by a similar amount again; ±0.03 pH is taken as the mesh uncertainty.
+- **Crosstalk solves** (a line on a neighbour's SQUID and island): 1 µm cells (`kFluxCrossGrid`), the same window rule
+  with the neighbour's whole etch. FQ8 on Q6 on 2 / 1 / 0.5 µm cells: 0.0785 / 0.0830 / 0.0839 pH; the pick-up's
+  mesh term is ±0.005 pH.
+
+Checks of the method:
+
+- Against the method of moments (Babinet duality, 0.5 µm edge panels) on the three synthetic cases of the tests, in
+  the same window: M within 4.3 %, M_cm within 2.0 %.
+- Against `tools/flux_check.py`, an independent numpy implementation of the same discretisation, on the dumped window
+  of Q8 and FQ8 (1 µm cells): M 1.9440 pH and M_cm 0.6094 pH from both (they differ by less than 0.0001 pH), and the
+  same M_cm by reciprocity (0.5826 pH). The smoke test `flux_against_numpy` repeats this comparison (limit 0.001 pH)
+  where python3 has numpy.
+- The same result with 1 and 4 threads, bit for bit; the FFT against the direct transform to 1e-11.
+- Reciprocity (`layout_gates` prints it; not a gate): M_cm with the island's own charge distribution (from the control
+  window's extraction, 1.5 µm panels) in place of the even spread: Q5 −5.5 %, Q8 −4.4 %, FQ8 on Q6 +3.3 %, FQ5 on Q2
+  +4.2 %. ±8 % is taken as the uncertainty from the charge distribution. For small pick-ups the difference is larger
+  in proportion (FQ8 on the diagonal Q2: 0.0025 pH evenly spread, 0.0184 pH on the island's charge).
 
 ## Assumptions
 
@@ -124,8 +183,11 @@ These are assumptions of the model, not things it verifies.
 
 - **Top chip.** The top chip carries a continuous ground plane on which all ground bumps land. Above every qubit,
   coupler, bus and resonator, and for 40 µm around them (the lattice keep-out), the top chip is assumed free of metal.
-  The capacitance extraction has no top-chip metal; with metal 10 µm above a qubit island its E_C would shift by
-  several per cent.
+  The capacitance extraction has no top chip at all. `tools/topchip_estimate.py`, a 2D cross-section of one qubit arm
+  (1 µm cells), puts the rise of the arm's capacitance with the top chip's face 5 / 10 / 20 µm above at +17.6 / +9.0 /
+  +3.8 % for bare silicon, +19.2 / +10.0 / +4.2 % with a ground plane 40 µm from the arm's edges, and +33.1 / +14.4 /
+  +5.4 % with a continuous plane: at a bump height of 10 µm, E_C about 10 % below the extracted value. This is an
+  estimate for one cross-section, not an extraction with the top chip.
 - **Bump inductance.** 2 pH per bump (`kBumpInductance_pH`): the partial self-inductance of a post 30 µm across and
   10 µm tall is about 1.1 pH; the rest allows for current spreading into the bump. The plaquette metal is taken as one
   node on its N bumps in parallel. A line's return current then moves that node by jω(L_b/N)·I against the top ground;
@@ -133,10 +195,10 @@ These are assumptions of the model, not things it verifies.
   M_cm (worst sign), and a neighbour with one quadrant on it sees 0.25·L_b/N. The quadrant fractions are taken as
   equal, the straps between plaquettes are ignored, and the sheet inductance of the plaquette (which makes distant
   bumps less effective than the nearest ones) is ignored.
-- **Thin film.** The duality model has no film thickness and no kinetic inductance. For aluminium or niobium films of
+- **Thin film.** The film model has no thickness and no kinetic inductance. For aluminium or niobium films of
   100–200 nm the Pearl length 2λ²/t is of the order of 0.1 µm against features of 4–10 µm, so the current
-  distribution changes at the level of 1–3 %: of that order in M, and 0.02–0.05 pH in M_cm, which is a difference of
-  terms of about 1.5 pH. For high-kinetic-inductance films (NbTiN, TiN, granular aluminium) the model does not apply.
+  distribution changes at the level of 1–3 %: of that order in M, and 0.02–0.05 pH in M_cm. For
+  high-kinetic-inductance films (NbTiN, TiN, granular aluminium) the model does not apply.
 - **Combined line.** Driving through the flux line needs the bias and the 4–6 GHz drive combined off the chip
   (a diplexer or bias tee at the mixing chamber). The flux line then cannot carry the usual low-pass filter below the
   qubit frequency: the drive arm must be attenuated like an XY line, and the T1 limits here assume a matched 50 Ω line
@@ -148,11 +210,11 @@ These are assumptions of the model, not things it verifies.
 
 ## Results
 
-AF-17 from `tests/data/layout/af17_dev_cells_combined.json` and `_separate.json`, as `layout_gates gates` computes the
-gates today (flux solves by the method of moments at 1.5 µm edge panels). **The flux and drive rows of this table are
-superseded by "The second method" below**; the connectivity, ground and bump rows stand. (The table was made from the
-scratch cells before the development files were committed; the committed files give M_cm 0.565 / 0.561 pH, common mode
-10.5×, neighbour drive 9.6 %.)
+AF-17 from `tests/data/layout/af17_dev_cells_combined.json` and `_separate.json`, as
+`layout_gates gates alpha1-v11 <cells> --bump-sensitivity` gives it on this branch (own lines on 0.5 µm cells, crosstalk on
+1 µm cells). Previews of these cells: [a plaquette](img/mask-connectivity-plaquette.png),
+[the launcher of Q8](img/mask-connectivity-launcher.png) (gold: metal, navy: etch, red: junction regions, teal: signal
+bumps, white: ground bumps, violet: straps).
 
 | AF-17 | combined line (default) | separate XY line (tip at 100 µm) |
 |---|---|---|
@@ -162,47 +224,117 @@ scratch cells before the development files were committed; the committed files g
 | coupler SQUID grounds on plane metal (border / bumps) | 24 of 24 (8 / 16) | 24 of 24 (8 / 16) |
 | ground bumps; fewest on a sealed plaquette (rule 4) | 1431; 48 | 1419; 47 |
 | ground straps; fragments on a single strap; deepest chain | 216; 0; 1 | 216; 0; 1 |
-| tuning mutual M, measure / data / coupler (pH) | 1.78 / 1.79 / 1.63 | 1.72 / 1.73 / 1.63 |
-| I(Φ0/2), measure / data / coupler (mA; limit 2) | 0.58 / 0.58 / 0.64 | 0.60 / 0.60 / 0.64 |
-| flux in a neighbouring SQUID loop, of the own | ≤ 1.2 % | ≤ 1.4 % |
-| common-mode mutual M_cm, measure / data (pH) | 0.563 / 0.557 (set by the slot arms) | 0.013 / 0.054 |
-| bump-return term added to M_cm (pH) | 0.031 | 0.032 |
-| T1 limit, flux line capacitive / through the loop / common mode (× design T1) | 8917 / 452 / **10.6** | 9933 / 487 / 744 |
-| T1 limit of the drive port (× design T1; limit 10) | **10.6** (the common mode) | **0.7** (C(XY, qubit) 0.155 fF) |
-| coupler T1 limit (× longest qubit T1; limit 10) | 3585 (own flux line) | **1.2** (C(XY, coupler) 0.110 fF) |
-| drive on a neighbouring qubit (limit 10 %) | **9.6 %** | 1 % |
-| drive power for 25 MHz Rabi (limit −55 dBm) | −74.9 dBm | −89.2 dBm |
-| line budget | passes | **fails** (drive T1, coupler T1) |
+| tuning mutual M, measure / data / coupler (pH) | 1.989 / 1.998 / 1.654 | 1.928 / 1.936 / 1.654 |
+| I(Φ0/2), measure / data / coupler (mA; limit 2) | 0.52 / 0.52 / 0.63: pass | 0.54 / 0.53 / 0.63: pass |
+| flux in a neighbouring SQUID loop, of the own | ≤ 0.8 % | ≤ 0.9 % |
+| M_cm, measure / data / coupler (pH) | 0.626 / 0.634 / 0.191 | 0.076 / 0.022 / 0.191 |
+| bump-return term added to M_cm of a qubit (pH) | 0.031 | 0.032 |
+| change from 1 to 0.5 µm cells: M_cm / M (limit 0.05 pH / 5 %) | 0.025 pH / 2.8 %: converged | 0.022 pH / 2.7 %: converged |
+| T1 limit, flux line capacitive / through the loop (× design T1) | 9133 / 363: pass | ≥ 9999 / 386: pass |
+| T1 limit, common mode (× design T1; limit 10) | **8.6** (6.7–11.7): within uncertainty | 319 (156–970): pass |
+| T1 limit of the drive port (× design T1; limit 10) | **8.6**, the common mode (6.7–11.7): within uncertainty | **0.7**, C(XY, qubit) 0.155 fF: fail |
+| coupler T1 through its own flux line (× longest qubit T1; limit 10) | 14.6 (8.8–28.8): within uncertainty | 14.6 (8.8–28.8): within uncertainty |
+| coupler T1 through the XY line (limit 10) | no XY line | **1.2**, C(XY, coupler) 0.110 fF: fail |
+| drive on a neighbouring qubit (limit 10 %) | **15.6 %**, FQ8 → Q6 (10.4–22.7 %): fail | 1 %, XY5 → Q1: pass |
+| drive power for 25 MHz Rabi (limit −55 dBm) | −76.1 dBm (−77.3 to −74.7): pass | −89.0 dBm: pass |
+| line budget | **fails**: drive on a neighbour; common-mode T1 at its central value | **fails**: drive T1, coupler T1 through the XY line |
 
-Cells (fine mesh, against the design targets): E_C within 0.02 %, couplings within 4.4 %, readout capacitance −0.5 %;
-the parked exchange can be re-nulled. The separate-mode column uses the same cells, not re-synthesised with the XY
-line present, and one tip position; moving the tip out lowers C(XY, qubit) but raises the drive on neighbours (about
-40 % at 0.03 fF in an earlier run), so no tip position was found that meets all the drive gates in this model.
+The band after each M_cm-derived figure is its range with M_cm ± (0.03 pH for the mesh + 8 % for the charge
+distribution + 0.01 pH for the window), the three added as a worst case rather than combined as independent errors;
+the bump model is varied separately below. A gate is *pass* or *fail* when the whole band lies on one side of its
+limit, and *within uncertainty* when the band crosses it. The 0.03 pH is the largest change of an own line's M_cm
+from 1 to 0.5 µm cells (0.025 pH, Q8) rounded up; the pick-up on Q6, solved on 1 µm cells, takes its own ±0.005 pH
+(with ±0.03 pH its band would be 6.8–27.6 %, within uncertainty). With each own line's change in place of 0.03 pH, the
+coupler's 0.010 pH gives 10.4–21.9×, a pass, and Q5's 0.005 pH gives the common mode 7.2–10.7×, still within
+uncertainty. The separate mode's XY figures come from the capacitance extraction and carry none of these bands.
 
-The combined mode passes with little margin, and the margin is smaller than the model's own accuracy:
+On the island's own charge distribution instead of the even spread (reciprocity, above), the own lines' M_cm is 4–6 %
+lower and the pick-up on Q6 3 % higher: the common-mode T1 limit would be about 9.7× and the drive on Q6 about 17 %.
 
-- the T1 gate needs M_cm ≤ 0.58 pH and the crosstalk gate needs M_cm ≥ 0.54 pH (the neighbour's pick-up is 0.04 pH
-  plus 0.01 pH through the bumps), so the window is 0.56 ± 0.02 pH;
-- M_cm of the data-qubit launcher at edge panels of 2.5 / 1.5 / 1.0 µm: 0.559 / 0.591 / 0.572 pH (M: 1.70 / 1.80 /
-  1.88 pH, not converged to better than 5 %);
-- sensitivity of M_cm: +0.004 pH for a uniform +0.5 µm edge bias of the collar slot; −0.035 pH per µm of the long arm
-  alone; +0.042 pH per µm of the short arm alone; +0.11 pH per µm if the whole launcher moves along the collar against
-  the SQUID finger; 0.03 pH per µm of the feed position. M changes by at most 2 % over the same range.
+**Bump model.** The combined line's drive gates against the bump inductance and the quadrant fractions:
 
-So the combined mode holds its gates against a uniform lithographic bias, but a single edge off by more than about
-0.5 µm, or a model error of 4 %, takes it outside one gate or the other. The launcher and the finger are on one mask
-layer, so their relative position is not a fabrication tolerance; the junction layer's alignment is, and the model
-does not resolve the loop's own geometry.
+| bump model (combined line) | common-mode T1 (× design T1) | drive on a neighbour | drive power |
+|---|---|---|---|
+| L_b = 1 pH per bump | 9.0 | 14.4 % | −76.3 dBm |
+| L_b = 2 pH (as gated) | 8.6 | 15.6 % | −76.1 dBm |
+| L_b = 4 pH | 7.9 | 18.3 % | −75.6 dBm |
+| quadrant fractions 1 / 0.5 (L_b = 2 pH) | 8.4 | 17.7 % | −75.9 dBm |
 
-Previews of this run: [a plaquette](img/mask-connectivity-plaquette.png), [the launcher of Q8](img/mask-connectivity-launcher.png)
-(gold: metal, navy: etch, red: junction regions, teal: signal bumps, white: ground bumps, violet: straps).
+Even with the bump term halved, both gates fail at their central values. The separate mode's gates do not depend on
+the bump model (common-mode T1 190–439×; its drive gates are capacitive).
+
+**Neighbours at or near the line's frequency** (reported, not gated; the drive gate takes the two coupled neighbours
+nearest the line's pad). The pick-up of the measure line FQ5 (Q5, 5.99 GHz) and the data line FQ8 (Q8, 5.29 GHz) on
+every qubit within 180 MHz of the line's qubit, and on the gated neighbours, on 1 µm cells, as a fraction of the
+victim's own drive (its role's M_cm on 0.5 µm cells, with the bump terms as the gate takes them). The crosstalk Rabi
+rate is that fraction of 25 MHz; the excitation is the two-level bound Ω²/(Ω² + Δ²) for a continuous drive (for the
+qubit at the line's own frequency, sin²(πx/2) during a π pulse on the line's qubit), and the Stark shift Ω²/2Δ.
+
+| line | qubit | distance (µm) | detuning (MHz) | pick-up M_cm (pH), even / island charge | of its own drive, even / island charge | crosstalk Rabi rate (MHz) | excitation | Stark shift (kHz) |
+|---|---|---|---|---|---|---|---|---|
+| FQ5 | Q16 | 2546 | 0 | 0.0005 / 0.0011 | 0.08 % / 0.18 % | 0.02 | 2·10⁻⁶ | – |
+| FQ5 | Q4 | 1273 | 60 | 0.0118 / 0.0140 | 1.9 % / 2.2 % | 0.47 | 6·10⁻⁵ | 1.9 |
+| FQ5 | Q6 | 1273 | 60 | 0.0107 / 0.0112 | 1.8 % / 1.9 % | 0.45 | 6·10⁻⁵ | 1.7 |
+| FQ5 | Q10 | 1273 | 120 | 0.0125 / 0.0153 | 2.1 % / 2.6 % | 0.53 | 2·10⁻⁵ | 1.2 |
+| FQ5 | Q12 (window at the chip's edge) | 2846 | 120 | 0.0024 / 0.0024 | 0.4 % / 0.4 % | 0.10 | 6·10⁻⁷ | 0.04 |
+| FQ5 | Q0 | 1800 | 180 | 0.0086 / 0.0103 | 1.4 % / 1.7 % | 0.34 | 4·10⁻⁶ | 0.3 |
+| FQ5 | Q11 | 1800 | 180 | 0.0249 / 0.0246 | 4.2 % / 4.1 % | 1.04 | 3·10⁻⁵ | 3.0 |
+| FQ5 | Q2 (gated neighbour) | 900 | 820 | 0.0767 / 0.0800 | 12.2 % / 12.7 % | 3.05 | 1·10⁻⁵ | 5.7 |
+| FQ8 | Q7 | 1273 | 60 | 0.0096 / 0.0116 | 1.6 % / 1.9 % | 0.40 | 4·10⁻⁵ | 1.3 |
+| FQ8 | Q9 | 1273 | 60 | 0.0082 / 0.0088 | 1.3 % / 1.4 % | 0.32 | 3·10⁻⁵ | 0.9 |
+| FQ8 | Q2 | 1273 | 120 | 0.0025 / 0.0184 | 2.0 % / 4.5 % | 0.50 | 2·10⁻⁵ | 1.1 |
+| FQ8 | Q14 | 1273 | 120 | 0.0129 / 0.0138 | 2.1 % / 2.3 % | 0.53 | 2·10⁻⁵ | 1.2 |
+| FQ8 | Q1 | 1800 | 180 | 0.0051 / 0.0055 | 0.8 % / 0.9 % | 0.20 | 1·10⁻⁶ | 0.1 |
+| FQ8 | Q3 | 1800 | 180 | 0.0065 / 0.0069 | 1.0 % / 1.1 % | 0.26 | 2·10⁻⁶ | 0.2 |
+| FQ8 | Q13 | 1800 | 180 | 0.0119 / 0.0136 | 1.9 % / 2.2 % | 0.47 | 7·10⁻⁶ | 0.6 |
+| FQ8 | Q15 | 1800 | 180 | 0.0229 / 0.0212 | 3.8 % / 3.5 % | 0.95 | 3·10⁻⁵ | 2.5 |
+| FQ8 | Q6 (gated neighbour) | 900 | 640 | 0.0830 / 0.0858 | 15.6 % / 16.1 % | 3.91 | 4·10⁻⁵ | 11.9 |
+
+Q2 and Q6 share the plaquette of Q8's SQUID ground: their FQ8 rows include a quarter of its bump term (0.010 pH).
+The Rabi rate, excitation and Stark shift are from the even-spread column.
+
+The one qubit at a line's frequency, Q16 for FQ5, is 2.5 mm away and picks up 0.08–0.18 % of its own drive: an
+excitation of order 10⁻⁶ per π pulse. Qubits 60–180 MHz away pick up 0.4–4.5 %: excitation below 10⁻⁴ and Stark
+shifts of up to 3 kHz at a 25 MHz Rabi rate. The gated neighbours, 640–820 MHz away, pick up 12–16 %: excitation of
+order 10⁻⁵ and Stark shifts of 6–12 kHz. These are two-level estimates for a continuous drive. A shaped pulse excites a
+detuned qubit less, the transmon's second excited level is not included, and the 10 % gate is a margin on the drive
+ratio, not a statement of the error it causes.
+
+**What changed from the previous revision.** Its table came from the method of moments with three faults, each of
+which is now checked:
+
+- apertures that the window clipped were held at the potential of infinity, among them the owner's etch, which reaches
+  the window edge along its resonator's gaps: the result depended on the window. A test puts two slots beside a line
+  where a 150 µm window clips them and a 300 µm one does not: as bounded holes M_cm moves by 0.0003 pH between the two
+  windows, held it moves by 0.095 pH;
+- with every aperture bounded but the owner's etch still clipped, M_cm looked converged in the window margin (Q8 0.557
+  / 0.556 / 0.557 pH at 150 / 300 / 500 µm, 1 µm cells) only because it was clipped at all three; whole, it is
+  0.609 pH. The window test on the two-qubit chip fails with the etch clipped;
+- at the gates' 1.5 µm edge panels the method of moments moved M_cm by ±0.04 pH from one mesh to the next, and gave
+  the coupler's M_cm anywhere between 0.009 and 1.39 pH. The gates now solve on the grid, which agrees with the method
+  of moments on synthetic cases and with `tools/flux_check.py` on AF-17, and the gate on convergence fails a solve that
+  still moves between two cell sizes.
+
+With the corrected model the combined line's M_cm is 0.626 / 0.634 pH (was 0.565 / 0.561), its common-mode T1 limit
+8.6× (was 10.5×), the drive on a neighbour 15.6 % (was 9.6 %), and the coupler's T1 limit through its own flux line
+14.6× (was 5025×). M rose from 1.78 / 1.79 to 1.99 / 2.00 pH.
+
+**Run time** (4 threads): `layout_gates gates` on AF-17 261–285 s combined (two runs) and 295 s separate (208 / 218 s
+with the method of moments); of that the own lines' flux solves take about 100 s and the crosstalk solves 53–62 s, and
+the reciprocity check adds 89 s. The budget solves one measure qubit, one data qubit and one coupler and their
+neighbours in windows of the same size on any chip, so its cost does not grow with the chip. The `layout_checks` test
+group 49 s (38 s); `layout_presets` 402 s (262 s).
 
 ## Not modelled / open
 
-- Full-wave electromagnetics of any part of the chip; the top chip and the bumps beyond the lumped estimate above.
+- Full-wave electromagnetics of any part of the chip; the top chip and the bumps beyond the lumped estimates above.
+- The apertures of the solve window other than the owner's etch are clipped bounded holes: up to 0.01 pH in M_cm from
+  a 300 to a 500 µm margin.
+- The coupler's charge distribution has not been checked by reciprocity; its ±8 % is taken from the qubits.
 - The capacitance of the ground straps to the couplers and buses they span (about 0.2 fF per strap over a 6 µm strip
   at 3 µm height; not in the extraction cells).
 - Any foundry DRC deck (airbridge and bump rules included); the in-house checks are the 4 µm / 4 µm merged-etch
   width/space check, the placement checks, and the connectivity and bump rules above.
-- The choice between combined and separate control lines, and with it the line counts in the specs.
+- The choice between combined and separate control lines, and with it the line counts in the specs. In this model
+  neither mode passes its drive gates on AF-17.
 - The masks are design-study outputs. They are not fabrication-ready.

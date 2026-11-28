@@ -2187,28 +2187,71 @@ inline void fft_interleaved(const FftPlan& P, C2* x, C2* y, std::size_t count) {
     }
     if (src != x) std::copy(src, src + std::size_t(n) * count, x);
 }
-struct Fft2 {                                                // ny x nx (row-major) forward and inverse transforms
-    int nx, ny;
+// The 2D FFT of a real ny x nx field (row-major) and its inverse, kept on the half spectrum ny x H, H = nx/2 + 1: the
+// spectrum of a real field is Hermitian, X(-kx, -ky) = conj X(kx, ky), so the columns beyond nx/2 add nothing. The rows
+// are transformed two at a time, as the real and imaginary parts of one complex sequence, and only the H columns of the
+// half spectrum are transformed along y; the inverse runs the other way and scales by 1 / (nx ny). About half the work
+// of the complex transform, for any nx and ny.
+struct RealFft2 {
+    int nx, ny, H;
     FftPlan px, py;
-    std::vector<C2> work;
-    Fft2(int nx_, int ny_) : nx(nx_), ny(ny_), px(nx_), py(ny_), work(std::size_t(nx_) * std::size_t(ny_)) {}
-    void forward(std::vector<C2>& a) {
+    std::vector<C2> work;                                    // ny x H: the second buffer of the column transforms
+    RealFft2(int nx_, int ny_) : nx(nx_), ny(ny_), H(nx_ / 2 + 1), px(nx_), py(ny_), work(std::size_t(ny_) * std::size_t(nx_ / 2 + 1)) {}
+    void forward(const std::vector<double>& g, std::vector<C2>& S) {     // g: ny x nx; S: ny x H
+        const int pairs = (ny + 1) / 2;
 #pragma omp parallel
         {
-            std::vector<C2> buf(static_cast<std::size_t>(nx));
+            std::vector<C2> z(static_cast<std::size_t>(nx)), buf(static_cast<std::size_t>(nx));
 #pragma omp for schedule(static)
-            for (int j = 0; j < ny; ++j) fft_interleaved(px, &a[std::size_t(j) * std::size_t(nx)], buf.data(), 1);
+            for (int pr = 0; pr < pairs; ++pr) {
+                const int j = 2 * pr;
+                const bool two = j + 1 < ny;
+                const double* r0 = &g[std::size_t(j) * std::size_t(nx)];
+                const double* r1 = two ? &g[std::size_t(j + 1) * std::size_t(nx)] : nullptr;
+                for (int t = 0; t < nx; ++t) z[std::size_t(t)] = {r0[t], two ? r1[t] : 0.0};
+                fft_interleaved(px, z.data(), buf.data(), 1);
+                C2* s0 = &S[std::size_t(j) * std::size_t(H)];
+                C2* s1 = two ? &S[std::size_t(j + 1) * std::size_t(H)] : nullptr;
+                for (int k = 0; k < H; ++k) {                 // X0 = (Z[k] + conj Z[-k]) / 2, X1 = (Z[k] - conj Z[-k]) / 2i
+                    const C2 a = z[std::size_t(k)], b = z[std::size_t((nx - k) % nx)];
+                    s0[k] = {0.5 * (a.re + b.re), 0.5 * (a.im - b.im)};
+                    if (two) s1[k] = {0.5 * (a.im + b.im), -0.5 * (a.re - b.re)};
+                }
+            }
         }
-        fft_interleaved(py, a.data(), work.data(), std::size_t(nx));
+        fft_interleaved(py, S.data(), work.data(), std::size_t(H));
     }
-    void inverse(std::vector<C2>& a) {
-        const std::size_t N = a.size();
+    void inverse(std::vector<C2>& S, std::vector<double>& g) {           // S (overwritten) -> g
+        const std::size_t NH = S.size();
 #pragma omp parallel for schedule(static)
-        for (std::size_t i = 0; i < N; ++i) a[i].im = -a[i].im;
-        forward(a);
-        const double sc = 1.0 / double(N);
+        for (std::size_t i = 0; i < NH; ++i) S[i].im = -S[i].im;
+        fft_interleaved(py, S.data(), work.data(), std::size_t(H));      // the columns: conj FFT conj (scaled below)
 #pragma omp parallel for schedule(static)
-        for (std::size_t i = 0; i < N; ++i) { a[i].re *= sc; a[i].im = -a[i].im * sc; }
+        for (std::size_t i = 0; i < NH; ++i) S[i].im = -S[i].im;
+        const double sc = 1.0 / (double(nx) * double(ny));
+        const int pairs = (ny + 1) / 2;
+#pragma omp parallel
+        {
+            std::vector<C2> z(static_cast<std::size_t>(nx)), buf(static_cast<std::size_t>(nx));
+#pragma omp for schedule(static)
+            for (int pr = 0; pr < pairs; ++pr) {
+                const int j = 2 * pr;
+                const bool two = j + 1 < ny;
+                const C2* y0 = &S[std::size_t(j) * std::size_t(H)];
+                const C2* y1 = two ? &S[std::size_t(j + 1) * std::size_t(H)] : nullptr;
+                for (int k = 0; k < nx; ++k) {                // conj of Z = Y0 + i Y1, each row's spectrum extended by its Hermitian symmetry
+                    const bool lo = k < H;
+                    const int kk = lo ? k : nx - k;
+                    const C2 a = lo ? y0[kk] : C2{y0[kk].re, -y0[kk].im};
+                    const C2 b = !two ? C2{0.0, 0.0} : lo ? y1[kk] : C2{y1[kk].re, -y1[kk].im};
+                    z[std::size_t(k)] = {a.re - b.im, -(a.im + b.re)};
+                }
+                fft_interleaved(px, z.data(), buf.data(), 1);
+                double* r0 = &g[std::size_t(j) * std::size_t(nx)];
+                for (int t = 0; t < nx; ++t) r0[t] = z[std::size_t(t)].re * sc;
+                if (two) { double* r1 = &g[std::size_t(j + 1) * std::size_t(nx)]; for (int t = 0; t < nx; ++t) r1[t] = -z[std::size_t(t)].im * sc; }
+            }
+        }
     }
 };
 inline double det_dot(const std::vector<double>& a, const std::vector<double>& b) {   // fixed blocks: the same sum for any thread count
@@ -2268,26 +2311,25 @@ inline GridField grid_field(const Rect& W, const Rect& loop, const std::vector<R
         if (dof[std::size_t(a)] >= 0) { apc.push_back(i); apd.push_back(dof[std::size_t(a)]); }
     }
     const std::size_t nf = film.size(), nu = nf + std::size_t(nd);
-    std::vector<double> K(N), Kinv(N);
+    // |k| and its inverse on the half spectrum (real FFTs: g is real and the symbols are even)
+    const int H = nx / 2 + 1;
+    const std::size_t NH = std::size_t(ny) * std::size_t(H);
+    std::vector<double> K(NH), Kinv(NH);
     auto freq = [](int i, int n, double hh) { return 2 * PI * double(i < (n + 1) / 2 ? i : i - n) / (double(n) * hh); };
     double kmin = 1e300;
-    for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+    for (int j = 0; j < ny; ++j) for (int i = 0; i < H; ++i) {
         const double v = std::hypot(freq(i, nx, h), freq(j, ny, h));
-        K[std::size_t(j) * nx + std::size_t(i)] = v;
+        K[std::size_t(j) * std::size_t(H) + std::size_t(i)] = v;
         if (v > 0) kmin = std::min(kmin, v);
     }
-    for (std::size_t i = 0; i < N; ++i) Kinv[i] = 1.0 / (K[i] > 0 ? K[i] : kmin);
-    Fft2 F(nx, ny);
-    std::vector<C2> a(N);
+    for (std::size_t i = 0; i < NH; ++i) Kinv[i] = 1.0 / (K[i] > 0 ? K[i] : kmin);
+    RealFft2 F(nx, ny);
+    std::vector<C2> spec(NH);
     auto apply = [&](const std::vector<double>& g, const std::vector<double>& sym, std::vector<double>& out) {   // out = IFFT(sym FFT(g))
+        F.forward(g, spec);
 #pragma omp parallel for schedule(static)
-        for (std::size_t i = 0; i < N; ++i) a[i] = {g[i], 0.0};
-        F.forward(a);
-#pragma omp parallel for schedule(static)
-        for (std::size_t i = 0; i < N; ++i) { a[i].re *= sym[i]; a[i].im *= sym[i]; }
-        F.inverse(a);
-#pragma omp parallel for schedule(static)
-        for (std::size_t i = 0; i < N; ++i) out[i] = a[i].re;
+        for (std::size_t i = 0; i < NH; ++i) { spec[i].re *= sym[i]; spec[i].im *= sym[i]; }
+        F.inverse(spec, out);
     };
     std::vector<double> ncell(nu, 1.0);
     for (int d : apd) ncell[nf + std::size_t(d)] += 1;

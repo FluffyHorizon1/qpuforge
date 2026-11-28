@@ -40,7 +40,7 @@ struct Point {
     std::string chip, op, input; int d{0}, gap{1}; char basis{'Z'}; std::uint64_t seed{0}; SurgeryResult r; std::size_t faults{0};
     std::vector<SurgeryResult> dec;      // every decoder on the same shots (dec[0] = r)
     int qubits{0}, data{0}, couplers{0}, other_detectors{0}, joint_edges{0}, mixed_edges{0}, correlated_pairs{0}, joining{0};
-    double minority_p{0}, ahead_asap{0};   // ahead_asap: how early the joining qubits would be ready if prepared as soon as possible
+    double minority_p{0}, ahead_asap{0}, duration_asap{0};   // as soon as possible: how early the joining qubits would be ready, and the duration
 };
 static const std::vector<SurgeryDecoder> kDecoders = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF,
                                                       SurgeryDecoder::Correlated};
@@ -62,12 +62,25 @@ static Json decoder_json(const SurgeryResult& q) {
     j.set("decode_ns_per_shot", q.decode_ns);
     return j;
 }
+// the logical errors of one decoder alone (for points decoded by joint matching only: no comparison fields)
+static Json logical_json(const SurgeryResult& q) {
+    Json j = Json::object();
+    j.set("decoder", std::string(surgery_decoder_name(q.decoder)));
+    Json o = Json::object();
+    for (std::size_t k = 0; k < q.names.size(); ++k) {
+        Json e = Json::object(); e.set("errors", double(q.errors[k])); e.set("p", q.p[k]); e.set("sem", q.p_sem[k]);
+        o.set(q.names[k], e);
+    }
+    j.set("observables", o);
+    j.set("any_wrong", q.p_any); j.set("any_wrong_sem", q.p_any_sem); j.set("any_wrong_errors", double(q.any_errors));
+    return j;
+}
 // the shot-independent figures of a point (also compared by tools/check_reproducibility.py)
 static void point_json(Json& j, const Point& p) {
     j.set("qubits", p.qubits); j.set("data_qubits", p.data); j.set("couplers", p.couplers);
     j.set("other_type_detectors", p.other_detectors); j.set("joint_edges", p.joint_edges); j.set("joint_mixed_edges", p.mixed_edges);
     j.set("joint_minority_p", p.minority_p); j.set("correlated_edge_pairs", p.correlated_pairs);
-    j.set("joining_qubits", p.joining); j.set("joining_ahead_asap_ns", p.ahead_asap);
+    j.set("joining_qubits", p.joining); j.set("joining_ahead_asap_ns", p.ahead_asap); j.set("duration_asap_ns", p.duration_asap);
 }
 
 int main(int argc, char** argv) {
@@ -150,7 +163,7 @@ int main(int argc, char** argv) {
         for (const auto& st : E.sched.lat.sites) p.data += st.data;
         p.other_detectors = int(M.other_detectors.size()); p.joint_edges = int(M.jdem.edges.size()); p.mixed_edges = M.jdem.mixed_edges;
         p.minority_p = M.jdem.minority_p; p.correlated_pairs = M.correlated_pairs;
-        p.joining = M.timing.joining; p.ahead_asap = M.timing.ahead_asap_ns;
+        p.joining = M.timing.joining; p.ahead_asap = M.timing.ahead_asap_ns; p.duration_asap = M.timing.duration_asap_ns;
     };
     for (const std::string chip : {"alpha1_v11", "beta1"}) {
         for (int d : dists) {
@@ -171,12 +184,22 @@ int main(int argc, char** argv) {
             }
         }
     }
-    {
-        double ahead = 0; int jmin = 1 << 30, jmax = 0;
-        for (const auto& p : pts) { ahead = std::max(ahead, p.ahead_asap); jmin = std::min(jmin, p.joining); jmax = std::max(jmax, p.joining); }
+    // what just-in-time preparation does to a set of points: how early the joining qubits would be ready, and the duration
+    auto jit_summary = [&](const std::vector<Point>& ps) {
+        double ahead = 0, lo = 1e300, hi = -1e300, worst = 0; int jmin = 1 << 30, jmax = 0; const Point* w = nullptr;
+        for (const auto& p : ps) {
+            ahead = std::max(ahead, p.ahead_asap); jmin = std::min(jmin, p.joining); jmax = std::max(jmax, p.joining);
+            const double rel = p.r.total_ns / std::max(p.duration_asap, 1e-9) - 1;
+            lo = std::min(lo, rel); hi = std::max(hi, rel);
+            if (p.r.total_ns - p.duration_asap > worst) { worst = p.r.total_ns - p.duration_asap; w = &p; }
+        }
         out("\n   just in time: %d-%d qubits per operation join at a merge; prepared as soon as possible they would be ready up to %.2f us before the rest of their region\n",
             jmin, jmax, ahead / 1e3);
-    }
+        out("   the operations take %+.1f %% to %+.1f %% as long as with every qubit as soon as possible", 100 * lo, 100 * hi);
+        if (w) out(" (largest: %s, d = %d, strip %d, %s: %+.0f ns)", w->chip == "beta1" ? "Beta-1" : "Alpha-1 v1.1", w->d, w->gap, op_label(w->op, w->input).c_str(), worst);
+        out("\n");
+    };
+    jit_summary(pts);
     // distance scaling
     if (dists.size() > 1) {
         out("\n3. Distance 3 -> 5: suppression of the logical error per operation (ratio d=3 / d=5)\n");
@@ -304,28 +327,29 @@ int main(int argc, char** argv) {
             }
             out("     d = %d, %-12s%s\n", d, op_label(jb.op, jb.in).c_str(), line.c_str());
         }
+    jit_summary(rpts);
 
     // ---------------------------------------------------------------- 5c. merged rounds: merge outcome against the crossing logical
-    const int gap5 = opt.smoke ? 3 : 5;
+    const int gap5 = 5;   // also in the smoke run (which has no strip of 5 in 5b), so that the full tier compares these points
     out("\n5c. Merged rounds through a strip of %d, Beta-1 physics, joint matching, %ld shots per point (d merged rounds: the points of 5b)\n", gap5, opt.shots);
     out("   more merged rounds protect the merge outcome (m_ZZ, decided by a majority over the rounds) and expose the logical that crosses the strip (X_A X_B, carried\n");
     out("   by the strip's data through every round) for longer\n");
-    out("   operation     d  rounds  dur_us  logical error per observable                                       any wrong\n");
+    out("   operation     d  merged  dur_us  logical error per observable                                       any wrong\n");
     Json jmr = Json::array();
     {
         for (int d : dists)
             for (const Job& jb : {rjobs[0], rjobs[4]})
                 for (int extra : {0, 2, 4}) {
                     const int R = d + extra;
-                    SurgeryResult q; std::uint64_t seed = 0;
-                    if (extra == 0) {
-                        for (const auto& p : rpts) if (p.d == d && p.op == jb.op && p.input == jb.in && p.gap == gap5) { q = p.dec[1]; seed = p.seed; }
-                    } else {
+                    SurgeryResult q; std::uint64_t seed = 0; bool have = false;
+                    if (extra == 0)
+                        for (const auto& p : rpts) if (p.d == d && p.op == jb.op && p.input == jb.in && p.gap == gap5) { q = p.dec[1]; seed = p.seed; have = true; }
+                    if (!have) {   // d merged rounds outside 5b (smoke run): 5b's seed, joint matching on the same shots as there
                         SurgeryRounds rr; rr.merge = R;
                         const auto E = surgery_experiment(jb.op, d, jb.in, 0, rr, gap5);
                         const auto& [D, Rp] = chip_of("beta1", jb.op, d, gap5, E.sched.lat);
                         const auto M = prepare_surgery(D, Rp, noise_model(D, Rp), E, jb.basis);
-                        seed = std::uint64_t(5000 + 100 * d + 10 * jb.kind + R);
+                        seed = std::uint64_t(extra == 0 ? 3000 + 100 * d + 10 * jb.kind + gap5 : 5000 + 100 * d + 10 * jb.kind + R);
                         q = run_surgery_frame(M, opt.shots, seed, SurgeryDecoder::Joint);
                     }
                     std::string obs;
@@ -333,26 +357,28 @@ int main(int argc, char** argv) {
                     out("   %-12s %2d  %6d  %6.2f  %-66s %.5f+-%.5f\n", op_label(jb.op, jb.in).c_str(), d, R, q.total_ns / 1e3, obs.c_str(), q.p_any, q.p_any_sem);
                     Json j = Json::object();
                     j.set("op", jb.op); j.set("inputs", jb.in); j.set("d", d); j.set("strip", gap5); j.set("merged_rounds", R); j.set("seed", double(seed));
-                    j.set("rounds", q.rounds); j.set("duration_ns", q.total_ns);
-                    j.set("decoder", decoder_json(q));
+                    j.set("rounds", q.rounds); j.set("duration_ns", q.total_ns); j.set("detectors", q.n_detectors);
+                    j.set("hyperedge_faults", q.hyperedge_faults); j.set("hyperedge_p", q.hyperedge_p);
+                    j.set("decoder", logical_json(q));
                     jmr.push(j);
                 }
     }
 
     // ---------------------------------------------------------------- 6. chip account
+    // every distance of the run (the chips are those of 5b), so that the smoke run's d = 3 account can be compared with the
+    // committed one; the fabrication Monte Carlo at the largest distance only
     const int dc = dists.back();
-    out("\n6. Chip account for d = %d patches and their routing region (surgery_chip with Beta-1 physics; no layout, no mask)\n", dc);
+    out("\n6. Chip account for patches and their routing region at d = %s (surgery_chip with Beta-1 physics; no layout, no mask)\n", dists.size() > 1 ? "3 and 5" : "3");
     out("   lines: one XY and one flux line per qubit, one flux line per coupler, two per feedline (as the design reviews count them); feedlines: at most 9 resonators each\n");
     out("   frequencies: distinct design frequencies of the qubits (the 8-frequency plan: 4 data + 4 measure colours); collisions: pairs flagged by the collision rules;\n");
     out("   CZ combinations: distinct (measure, data) frequency pairs among the couplers\n");
-    out("   lattice                               qubits  (data  measure)  couplers  feedlines  lines  frequencies  collisions  CZ combinations  max |ZZ| kHz\n");
     Json jchip = Json::array();
     struct Lay { std::string name, op; int gap; };
     std::vector<Lay> lays;
     for (int gap : gaps) lays.push_back({"2 patches, ZZ" + std::string(gap == 1 ? " (adjacent)" : ", strip " + std::to_string(gap)), "zz", gap});
     for (int gap : gaps) lays.push_back({"2 patches, XX" + std::string(gap == 1 ? " (adjacent)" : ", strip " + std::to_string(gap)), "xx", gap});
     for (int gap : gaps) lays.push_back({"3 patches, CNOT" + std::string(gap == 1 ? " (adjacent)" : ", strips " + std::to_string(gap)), "cnot", gap});
-    auto account = [&](const std::string& name, const ChipDesign& D, const ChipReport& R, int strip) {
+    auto account = [&](const std::string& name, const ChipDesign& D, const ChipReport& R, int d, int strip) {
         int nd = 0; for (const auto& q : D.qubits) nd += q.role == "data";
         std::set<int> feeds, freqs; std::set<std::pair<int, int>> combos;
         for (const auto& q : D.qubits) feeds.insert(q.feedline);
@@ -367,23 +393,27 @@ int main(int argc, char** argv) {
         out("   %-36s  %6d  %5d  %7d   %8d  %9zu  %5d  %11zu  %10d  %15zu  %12.1f\n", name.c_str(), n, nd, n - nd, nc, feeds.size(), lines, freqs.size(), R.n_collisions, combos.size(),
             R.max_abs_zz_kHz);
         Json j = Json::object();
-        j.set("lattice", name); j.set("d", dc); j.set("strip", strip); j.set("qubits", n); j.set("data", nd); j.set("measure", n - nd); j.set("couplers", nc);
+        j.set("lattice", name); j.set("d", d); j.set("strip", strip); j.set("qubits", n); j.set("data", nd); j.set("measure", n - nd); j.set("couplers", nc);
         j.set("feedlines", int(feeds.size())); j.set("lines", lines); j.set("design_frequencies", int(freqs.size())); j.set("collisions", R.n_collisions);
         j.set("cz_frequency_combinations", int(combos.size())); j.set("max_abs_zz_kHz", R.max_abs_zz_kHz);
         return j;
     };
-    {
-        const auto G = beta1(dc);
-        jchip.push(account("1 patch (Beta-1, for reference)", G, analyze(G), 0));
-        if (!opt.smoke) { const auto G7 = gamma1(); jchip.push(account("Gamma-1 (d = 7 memory, reference)", G7, analyze(G7), 0)); }
-    }
-    for (const auto& l : lays) {
-        const auto E = surgery_experiment(l.op, dc, l.op == "xx" ? "++" : "00", 0, {}, l.gap);
-        const auto& [D, R] = chip_of("beta1", l.op, dc, l.gap, E.sched.lat);
-        jchip.push(account(l.name, D, R, l.gap));
+    for (int d : dists) {
+        out("\n   d = %d\n", d);
+        out("   lattice                               qubits  (data  measure)  couplers  feedlines  lines  frequencies  collisions  CZ combinations  max |ZZ| kHz\n");
+        {
+            const auto G = beta1(d);
+            jchip.push(account("1 patch (Beta-1, for reference)", G, analyze(G), d, 0));
+            if (d == 5) { const auto G7 = gamma1(); jchip.push(account("Gamma-1 (d = 7 memory, reference)", G7, analyze(G7), 7, 0)); }
+        }
+        for (const auto& l : lays) {
+            const auto E = surgery_experiment(l.op, d, l.op == "xx" ? "++" : "00", 0, {}, l.gap);
+            const auto& [D, R] = chip_of("beta1", l.op, d, l.gap, E.sched.lat);
+            jchip.push(account(l.name, D, R, d, l.gap));
+        }
     }
     const int fab_n = opt.smoke ? 10 : 100;
-    out("\n   fabrication Monte Carlo on every lattice (junction spread 0.5 %% after trimming and 2 %% as fabricated; %d samples each, seed 7; static collision rules):\n", fab_n);
+    out("\n   fabrication Monte Carlo on every d = %d lattice (junction spread 0.5 %% after trimming and 2 %% as fabricated; %d samples each, seed 7; static collision rules):\n", dc, fab_n);
     Json jfab = Json::array();
     {
         // every chip is built above; the Monte Carlo of each (lattice, spread) is independent and runs on its own thread
@@ -419,7 +449,7 @@ int main(int argc, char** argv) {
 
     Json J = Json::object();
     J.set("schema", "qpuforge-surgery-study");
-    J.set("provenance", review::provenance(opt, "frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X; tableau check seed 77; routing strips: 3000 + 100 d + 10 k + strip length, k = 4 ZZ |++>, 5 XX |00>; merged rounds: 5000 + 100 d + 10 k + rounds; fabrication Monte Carlo seed 7"));
+    J.set("provenance", review::provenance(opt, "frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X; tableau check seed 77; routing strips: 3000 + 100 d + 10 k + strip length, k = 4 ZZ |++>, 5 XX |00>; merged rounds: 5000 + 100 d + 10 k + merged rounds (d merged rounds: the routing seed); fabrication Monte Carlo seed 7"));
     J.set("shots", double(opt.shots));
     J.set("schedule", "1 separate round, d merged rounds per merge, 1 round after the split; qubits joining at a merge prepared just in time");
     J.set("noiseless_check", jcheck);
@@ -452,7 +482,7 @@ int main(int argc, char** argv) {
         j.set("chip", p.chip); j.set("op", p.op); j.set("inputs", p.input); j.set("d", p.d); j.set("strip", p.gap); j.set("decoded_basis", std::string(1, p.basis));
         j.set("seed", double(p.seed)); point_json(j, p);
         j.set("rounds", p.r.rounds); j.set("duration_ns", p.r.total_ns); j.set("detectors", p.r.n_detectors); j.set("fault_mechanisms", double(p.faults));
-        j.set("hyperedge_faults", p.dec[1].hyperedge_faults); j.set("hyperedge_p", p.dec[1].hyperedge_p);
+        j.set("hyperedge_faults", p.dec[1].hyperedge_faults); j.set("hyperedge_p", p.dec[1].hyperedge_p); j.set("undetectable_logical", p.r.undetectable_logical);
         j.set("detection_rate", p.r.detection_rate); j.set("mean_defects", p.r.mean_defects); j.set("max_defects", p.r.max_defects);
         Json jd = Json::array();
         for (const auto& q : p.dec) jd.push(decoder_json(q));

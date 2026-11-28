@@ -9,8 +9,10 @@
 
 Run from the repository root. B is a built tree (Release, any compiler, any OMP_NUM_THREADS). Comparison is bit-for-bit
 after masking only what is measured rather than computed:
-  * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, and the provenance block except its seeds and CZ model version.
-  * text:  the "review complete in N s" line and decode-time figures; lines are compared as a sorted multiset because one
+  * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, `decode_ns_per_shot`, and the provenance block except its seeds
+           and CZ model version.
+  * text:  the "review complete in N s" line and decode-time figures (in `surgery_study.txt` also the decode_us column of
+           section 4, its decode-time ratio and the runtime line); lines are compared as a sorted multiset because one
            banner line is written on stderr and its position relative to stdout varies with buffering.
   * GDS:   the BGNLIB / BGNSTR date fields (set from SOURCE_DATE_EPOCH or the clock), nothing else.
 Everything else must match byte for byte. Exit status 1 on any mismatch; a sha256 of the masked content is printed for
@@ -33,7 +35,7 @@ POLICY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'results_polic
 
 # ---------------------------------------------------------------- masking
 
-VOLATILE_JSON = re.compile(r'^(runtime_s|date_utc|decode_us_per_round.*)$')
+VOLATILE_JSON = re.compile(r'^(runtime_s|date_utc|decode_us_per_round.*|decode_ns_per_shot)$')
 KEEP_PROVENANCE = ('seeds', 'cz_model_version')
 
 
@@ -69,6 +71,15 @@ def norm_text(data):
     return '\n'.join(sorted(lines)).encode()
 
 
+def norm_surgery_text(data):
+    """results/surgery_study.txt: also the wall-clock figures the study prints (informational, not reproducible)."""
+    text = data.decode('utf-8', 'replace')
+    text = re.sub(r'(?m)(\d\.\d{5}\+-\d\.\d{5}\s+\d+\s+\d+\s+\d+\s+)[0-9.]+$', r'\1N', text)   # section 4: decode_us
+    text = re.sub(r'decode time [0-9.]+-[0-9.]+x', 'decode time N-Nx', text)
+    text = re.sub(r'(?m)^runtime \d+ s$', 'runtime N s', text)
+    return norm_text(text.encode())
+
+
 def norm_gds(data):
     out, i = bytearray(data), 0
     while i + 4 <= len(data):
@@ -90,6 +101,8 @@ def normaliser(path):
         return norm_gds
     if path.endswith('.json'):
         return norm_json
+    if path.endswith('surgery_study.txt'):
+        return norm_surgery_text
     if path.endswith(('.txt',)):
         return norm_text
     return norm_exact
@@ -262,12 +275,23 @@ def regen(root, build, tier):
 
 
 # The lattice-surgery study at its committed 100000 shots takes over an hour (results/PROVENANCE.md has the command).
-# The full tier runs it in smoke mode (d = 3, 200 shots) and compares, point by point, everything the shot count does not
-# change: the noiseless checks, and for each Monte Carlo point present in both runs its circuit, schedule and
-# detector-error-model figures. Logical errors and decode times are left out.
+# The full tier runs it in smoke mode (d = 3, strips 1 and 3, 200 shots) and compares, for every entry present in both
+# runs, everything the shot count does not change: the noiseless checks; for each Monte Carlo point (sections 2, 5b and
+# 5c) its circuit, schedule, seed and detector-error-model figures; and the d = 5 chip account of section 6. A listed
+# field missing from either entry fails. Not compared: the logical errors, the decode times and the fabrication Monte
+# Carlo (10 samples in the smoke run, 100 in the committed one).
 SURGERY_POINT_FIELDS = ('rounds', 'duration_ns', 'detectors', 'fault_mechanisms', 'hyperedge_faults', 'hyperedge_p', 'undetectable_logical',
                         'decoded_basis', 'seed', 'qubits', 'data_qubits', 'couplers', 'other_type_detectors', 'joint_edges', 'joint_mixed_edges',
-                        'joint_minority_p', 'correlated_edge_pairs', 'joining_qubits', 'joining_ahead_asap_ns')
+                        'joint_minority_p', 'correlated_edge_pairs', 'joining_qubits', 'joining_ahead_asap_ns', 'duration_asap_ns')
+SURGERY_SECTIONS = (
+    ('noiseless_check', ('op', 'd', 'inputs', 'readout'), ('detectors', 'firings', 'wrong_observables', 'wrong_reference_bits', 'ok')),
+    ('routing_noiseless_check', ('op', 'd', 'strip', 'inputs', 'readout'), ('detectors', 'firings', 'wrong_observables', 'wrong_reference_bits', 'ok')),
+    ('runs', ('chip', 'op', 'inputs', 'd'), SURGERY_POINT_FIELDS),
+    ('routing', ('chip', 'op', 'inputs', 'd', 'strip'), SURGERY_POINT_FIELDS),
+    ('merged_rounds', ('op', 'inputs', 'd', 'strip', 'merged_rounds'), ('seed', 'rounds', 'duration_ns', 'detectors', 'hyperedge_faults', 'hyperedge_p')),
+    ('chip_account', ('lattice', 'd'), ('strip', 'qubits', 'data', 'measure', 'couplers', 'feedlines', 'lines', 'design_frequencies', 'collisions',
+                                       'cz_frequency_combinations', 'max_abs_zz_kHz')),
+)
 
 
 def compare_surgery_points(committed, fresh):
@@ -277,32 +301,31 @@ def compare_surgery_points(committed, fresh):
         b = json.load(f)
     ok = True
     n = 0
-    def key(e, *fields):
+    missing = object()
+    def key(e, fields):
         return tuple(str(e.get(k, '')) for k in fields)
-    for section, fields in (('noiseless_check', ('op', 'd', 'inputs', 'readout')),
-                            ('routing_noiseless_check', ('op', 'd', 'strip', 'inputs', 'readout')),
-                            ('runs', ('chip', 'op', 'inputs', 'd')),
-                            ('routing', ('chip', 'op', 'inputs', 'd', 'strip'))):
-        ca = {key(e, *fields): e for e in a.get(section, [])}
+    for section, keys, fields in SURGERY_SECTIONS:
+        ca = {key(e, keys): e for e in a.get(section, [])}
         common = 0
         for e in b.get(section, []):
-            k = key(e, *fields)
+            k = key(e, keys)
             if k not in ca:
                 continue
             common += 1
             ref = ca[k]
-            names = [x for x in e if x not in ('observables', 'decoders', 'any_wrong', 'any_wrong_sem', 'any_wrong_errors', 'detection_rate',
-                                                'mean_defects', 'max_defects')] if section.endswith('check') else SURGERY_POINT_FIELDS
-            for f in names:
-                if f in ref or f in e:
-                    if ref.get(f) != e.get(f):
-                        print(f"  FAIL results/surgery_study.json {section} {'/'.join(k)}: {f} {ref.get(f)} committed, {e.get(f)} regenerated")
-                        ok = False
+            for f in fields:
+                x, y = ref.get(f, missing), e.get(f, missing)
+                if x is missing or y is missing:
+                    print(f"  FAIL results/surgery_study.json {section} {'/'.join(k)}: field {f} missing from the {'committed' if x is missing else 'regenerated'} file")
+                    ok = False
+                elif x != y:
+                    print(f"  FAIL results/surgery_study.json {section} {'/'.join(k)}: {f} {x} committed, {y} regenerated")
+                    ok = False
         if common == 0:
-            print(f"  FAIL results/surgery_study.json {section}: no point in common with the smoke run")
+            print(f"  FAIL results/surgery_study.json {section}: no entry in common with the smoke run")
             ok = False
         n += common
-    print(f"  {'OK  ' if ok else 'FAIL'} results/surgery_study.json (smoke run, {n} points compared on shot-independent fields)")
+    print(f"  {'OK  ' if ok else 'FAIL'} results/surgery_study.json (smoke run, {n} entries compared on shot-independent fields)")
     return ok
 
 

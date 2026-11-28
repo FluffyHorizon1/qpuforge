@@ -2103,7 +2103,8 @@ struct FluxCoupling {
 // aperture; the line's two gaps 1 A apart), and the film's magnetic energy (mu0/4) sum |k| |g(k)|^2 is minimised by
 // conjugate gradients, with FFTs on a periodic grid that extends the window with film by margin_frac of its larger side
 // (0.1: on AF-17 with a 300 um window margin, 0.25 moves M_cm by 0.0003 pH), and the inverse of the free film's
-// operator (1 / |k|) as preconditioner. The normal field B_z = (mu0/2) |k| g threads the
+// operator (1 / |k|) as preconditioner, to a relative residual of tol (1e-7: 1e-8 moves M and M_cm by about 1e-6 pH on
+// the AF-17 windows of the flux_reference test). The normal field B_z = (mu0/2) |k| g threads the
 // apertures. Every output value is formed in a fixed order whatever the thread count. tools/flux_check.py is the same
 // method in numpy (the two agree to the last printed digit).
 // The owner's etch beyond its cut-out: further than kFluxZone_um outside the owner's metal (its bounding box), its
@@ -2111,7 +2112,7 @@ struct FluxCoupling {
 // M_cm weights them as where they leave that zone. FluxGrid::zone_um changes it for a grid solve (a sensitivity check;
 // larger than the chip: no branch rule, the polar angle everywhere).
 inline constexpr double kFluxZone_um = 40.0;
-struct FluxGrid { double cell_um{0.5}; double margin_frac{0.1}; double tol{1e-8}; int maxit{300}; double zone_um{kFluxZone_um}; };
+struct FluxGrid { double cell_um{0.5}; double margin_frac{0.1}; double tol{1e-7}; int maxit{300}; double zone_um{kFluxZone_um}; };
 namespace detail {
 struct C2 { double re, im; };
 inline C2 cmul(C2 a, C2 b) { return {a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re}; }

@@ -342,6 +342,8 @@ list(APPEND QPUFORGE_TESTS "materials:unit")
 list(APPEND QPUFORGE_TESTS "flux_line:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
+# the grid flux solver on five AF-17 windows against recorded values (a guard for changes made for speed; about a minute)
+list(APPEND QPUFORGE_TESTS "flux_reference:smoke")
 foreach(t ${QPUFORGE_TESTS})
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)

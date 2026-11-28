@@ -3106,14 +3106,14 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
         if (B.separate_xy) {
             const double ceff = c.C_xy_eff("Q" + std::to_string(c.qubit), f, C_nt);
             upd(line_T1_us(c.C_sigma_fF, ceff, f, Z0), B.min_T1_drive_us, B.min_ratio_drive, B.worst_drive_qubit);
-            B.drive_power_dBm = std::max(B.drive_power_dBm, drive_power_dBm(ceff, c.C_sigma_fF, rq.n01));
+            B.drive_power_dBm = std::max(B.drive_power_dBm, drive_power_dBm(ceff, c.C_sigma_fF, rq.n01, kRabiMHz, Z0));
             if (c.C_xy_fF != 0) {
                 const double mf = (ceff - c.C_xy_fF) / c.C_xy_fF;
                 B.min_mediated_fraction = std::min(B.min_mediated_fraction, mf); B.max_mediated_fraction = std::max(B.max_mediated_fraction, mf);
             }
         } else {                                           // driven through the flux line: the common mode is the drive port
             upd(tcm, B.min_T1_drive_us, B.min_ratio_drive, B.worst_drive_qubit);
-            B.drive_power_dBm = std::max(B.drive_power_dBm, flux_drive_power_dBm(c.flux.M_cm_pH - own_f * mb, rq.EJ, rq.EC));
+            B.drive_power_dBm = std::max(B.drive_power_dBm, flux_drive_power_dBm(c.flux.M_cm_pH - own_f * mb, rq.EJ, rq.EC, kRabiMHz, Z0));
         }
     }
     for (const LineCell* c : {&B.meas, &B.data}) {

@@ -2696,6 +2696,26 @@ static void test_layout_checks() {
             }
             CHECK(ok, "the coupler's own flux line is not gated in both modes, or the gate on convergence does not hold");
         }
+        // the line impedance enters the drive power as it enters the drive port's T1 limit: at twice Z0 the flux line's
+        // common mode needs 3 dB more power (P = I^2 Z0 / 8) and its T1 limit doubles; an XY line needs 3 dB less
+        // (P = V^2 / (8 Z0)) and its T1 limit halves
+        {
+            bool ok = true;
+            for (const bool sep : {false, true}) {
+                LineBudget P = B; P.separate_xy = sep;
+                for (LineCell* c : {&P.meas, &P.data}) {
+                    c->win.C.names = {"Q" + std::to_string(c->qubit), "XY" + std::to_string(c->qubit)};
+                    c->win.C.n = 2; c->win.C.C_fF = {c->C_sigma_fF, -0.15, -0.15, 20.0}; c->C_xy_fF = 0.15;
+                }
+                LineBudget P2 = P; P2.Z0 = 100;
+                line_budget_evaluate(P, D, R, L, m); line_budget_evaluate(P2, D, R, L, m);
+                const double dP = P2.drive_power_dBm - P.drive_power_dBm, expect = (sep ? -10 : 10) * std::log10(2.0);
+                std::printf("  drive port at Z0 100 Ohm against 50 Ohm (%s): power %+.4f dB, T1 limit x%.4f\n", sep ? "XY lines" : "combined lines", dP,
+                            P2.min_ratio_drive / P.min_ratio_drive);
+                ok = ok && P.drive_power_dBm < 0 && std::abs(dP - expect) < 1e-9 && std::abs(P2.min_ratio_drive / P.min_ratio_drive - (sep ? 0.5 : 2.0)) < 1e-9;
+            }
+            CHECK(ok, "the drive power does not follow the line impedance as the drive port's T1 limit does");
+        }
     }
     {   // (7) formulas. T1 of a coupling C into a matched line: C_sigma / (omega^2 C^2 Z0); the shorted line's weight
         // sin(beta z) makes the effective capacitance proportional to f, so that limit goes as f^-4, not f^-2.

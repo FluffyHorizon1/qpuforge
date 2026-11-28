@@ -2231,9 +2231,13 @@ inline void grid_cells(double lo, double hi, double origin, double h, int n, int
 }
 // The grid solve of flux_coupling: the line's 1 A stream function, then the normal field. Returns the field (tesla per
 // ampere) on the grid and the grid's geometry; `cells` lists, per aperture index, the cells it covers.
-struct GridField { int nx{0}, ny{0}; double x0{0}, y0{0}, h{0}; std::vector<double> B; std::vector<int> lab; int iterations{0}; double residual{0}; };
+// g: the solved stream function (amperes) on the grid, the fixed gap values included.
+struct GridField { int nx{0}, ny{0}; double x0{0}, y0{0}, h{0}; std::vector<double> B, g; std::vector<int> lab; int iterations{0}; double residual{0}; };
+// warm: a solve of the same window on another grid (in practice twice the cell); its stream function, taken at each cell
+// centre (the nearest cell beyond its edge), is where the conjugate gradients start instead of zero. The stopping test
+// is the same relative residual, so the result agrees with a cold start to the tolerance.
 inline GridField grid_field(const Rect& W, const Rect& loop, const std::vector<Rect>& E, const std::vector<int>& comp, int n_ap, int ga, int gb, bool fa, bool fb,
-                            const FluxGrid& G) {
+                            const FluxGrid& G, const GridField* warm = nullptr) {
     GridField R;
     const double h = G.cell_um, m = G.margin_frac * std::max(W.w(), W.h());
     const double gx0 = loop.x0 - h * std::ceil((loop.x0 - (W.x0 - m)) / h), gy0 = loop.y0 - h * std::ceil((loop.y0 - (W.y0 - m)) / h);   // aligned to the loop
@@ -2306,6 +2310,23 @@ inline GridField grid_field(const Rect& W, const Rect& loop, const std::vector<R
     for (auto& v : b) v = -v;
     auto precondition = [&](const std::vector<double>& rv, std::vector<double>& zv) { expand(rv, gbuf, true); apply(gbuf, Kinv, obuf); gather(obuf, zv, true); };
     r = b;
+    if (warm && warm->nx > 0 && warm->ny > 0 && warm->g.size() == std::size_t(warm->nx) * std::size_t(warm->ny)) {
+        // the start: the warm solve's g at each cell centre, less the fixed part; an aperture's unknown is the mean over
+        // its cells. r = b - A u.
+#pragma omp parallel for schedule(static)
+        for (int j = 0; j < ny; ++j) {
+            const int jc = std::clamp(int(std::floor((gy0 + (j + 0.5) * h - warm->y0) / warm->h)), 0, warm->ny - 1);
+            for (int i = 0; i < nx; ++i) {
+                const int ic = std::clamp(int(std::floor((gx0 + (i + 0.5) * h - warm->x0) / warm->h)), 0, warm->nx - 1);
+                const std::size_t c = std::size_t(j) * std::size_t(nx) + std::size_t(i);
+                gbuf[c] = warm->g[std::size_t(jc) * std::size_t(warm->nx) + std::size_t(ic)] - g0[c];
+            }
+        }
+        gather(gbuf, u, true);
+        expand(u, gbuf, false); apply(gbuf, K, obuf); gather(obuf, Ap, false);
+#pragma omp parallel for schedule(static)
+        for (std::size_t i = 0; i < nu; ++i) r[i] = b[i] - Ap[i];
+    }
     precondition(r, z);
     p = z;
     double rz = det_dot(r, z);
@@ -2331,6 +2352,7 @@ inline GridField grid_field(const Rect& W, const Rect& loop, const std::vector<R
     apply(gbuf, K, R.B);
     const double scale = (4e-7 * PI / 2) * 1e6;               // B_z (tesla) for g in amperes and |k| in 1/um
     for (auto& v : R.B) v *= scale;
+    R.g = std::move(gbuf);
     return R;
 }
 // The bounding box of the aperture that holds (x, y) on the whole chip: the connected etch with the ground straps'
@@ -2447,7 +2469,8 @@ struct FluxWindow {
     double loop_sign{1};
 };
 inline FluxCoupling flux_coupling_impl(const ChipLayout& L, const std::string& owner, const std::string& flux_line, const MeshOptions* mo, const FluxGrid* grid,
-                                       double margin, double reach, double local_um, FluxWindow* fw) {
+                                       double margin, double reach, double local_um, FluxWindow* fw, const detail::GridField* warm = nullptr,
+                                       detail::GridField* field_out = nullptr) {
     FluxCoupling F;
     const int iq = L.island(owner), line_island = L.island(flux_line);
     if (iq < 0 || line_island < 0) { F.note = "no island " + owner + " or flux line " + flux_line; return F; }
@@ -2583,7 +2606,7 @@ inline FluxCoupling flux_coupling_impl(const ChipLayout& L, const std::string& o
     std::vector<std::pair<std::size_t, double>> other_flux;       // other junction regions in the window: index, flux (pH)
     const auto t0 = std::chrono::steady_clock::now();
     if (grid) {
-        const detail::GridField G = detail::grid_field(W, loop, E, comp, n, ga, gb, fa, fb, *grid);
+        detail::GridField G = detail::grid_field(W, loop, E, comp, n, ga, gb, fa, fb, *grid, warm);
         F.panels = G.nx * G.ny;
         const double cell = G.h * 1e-6 * G.h * 1e-6 * 1e12;      // m^2, and Wb -> pH for 1 A
         auto rect_flux = [&](const Rect& r) {
@@ -2613,6 +2636,7 @@ inline FluxCoupling flux_coupling_impl(const ChipLayout& L, const std::string& o
         }
         for (std::size_t k = 0; k < L.jj.size(); ++k) if (int(k) != own && W.covers(L.jj[k])) other_flux.push_back({k, rect_flux(L.jj[k])});
         F.iterations = G.iterations; F.residual = G.residual;
+        if (field_out) *field_out = std::move(G);
     } else {
         std::vector<Conductor> cs(static_cast<std::size_t>(n));
         for (int k = 0; k < n; ++k) cs[std::size_t(k)].name = "a" + std::to_string(k);
@@ -2688,6 +2712,18 @@ inline FluxCoupling flux_coupling(const ChipLayout& L, int qubit_id, const FluxG
 }
 inline FluxCoupling flux_coupling(const ChipLayout& L, int qubit_id, const MeshOptions& mo, double margin = 150, double reach = 0) {
     return flux_coupling(L, "Q" + std::to_string(qubit_id), "FQ" + std::to_string(qubit_id), mo, margin, reach);
+}
+// The flux coupling on grid.cell_um cells and on cells twice the size, as the gate on convergence needs them: the coarse
+// solve runs first and its stream function is where the fine solve starts (fewer iterations to the same residual; the
+// flux_reference test holds both to the cold-start values within 1e-4 pH). Each result's seconds are its own solve's.
+struct FluxPair { FluxCoupling fine, coarse; };
+inline FluxPair flux_coupling_pair(const ChipLayout& L, const std::string& owner, const std::string& flux_line, const FluxGrid& grid, double margin = kFluxMargin_um) {
+    FluxPair P;
+    FluxGrid coarse = grid; coarse.cell_um *= 2;
+    detail::GridField G;
+    P.coarse = flux_coupling_impl(L, owner, flux_line, nullptr, &coarse, margin, 0, 0, nullptr, nullptr, &G);
+    P.fine = flux_coupling_impl(L, owner, flux_line, nullptr, &grid, margin, 0, 0, nullptr, G.g.empty() ? nullptr : &G);
+    return P;
 }
 // M_cm by reciprocity with the island's own charge: a check of the even spread that M_cm assumes (layout_gates reports
 // it; the gates use the even spread). The displacement current of the qubit's charge mode leaves the island at each
@@ -3133,10 +3169,10 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
         if (c.qubit < 0) { B.note = "no qubit of one role"; return false; }
         c.win = control_window(L, c.qubit, mo);
         if (!c.win.ok) { B.note = c.win.note; return false; }
-        c.flux = flux_coupling(L, c.qubit, flux);
+        const FluxPair P = flux_coupling_pair(L, "Q" + std::to_string(c.qubit), "FQ" + std::to_string(c.qubit), flux);
+        c.flux = P.fine;
         if (!c.flux.ok) { B.note = c.flux.note; return false; }
-        FluxGrid coarse = flux; coarse.cell_um *= 2;
-        mesh_check(c.flux, flux_coupling(L, c.qubit, coarse));
+        mesh_check(P.fine, P.coarse);
         const std::string qn = "Q" + std::to_string(c.qubit), xn = "XY" + std::to_string(c.qubit);
         c.separate_xy = c.win.has(xn);
         c.C_sigma_fF = meas ? m.C_sigma_m : m.C_sigma_d;
@@ -3155,9 +3191,9 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
     // representative coupler: one of the measure qubit's
     for (const auto& c : D.couplings) if (c.a == B.meas.qubit || c.b == B.meas.qubit) { B.coupler = std::to_string(c.a) + "-" + std::to_string(c.b); break; }
     if (!B.coupler.empty()) {
-        B.coupler_flux = flux_coupling(L, "C" + B.coupler, "FC" + B.coupler, flux);
-        FluxGrid coarse = flux; coarse.cell_um *= 2;
-        mesh_check(B.coupler_flux, flux_coupling(L, "C" + B.coupler, "FC" + B.coupler, coarse));
+        const FluxPair P = flux_coupling_pair(L, "C" + B.coupler, "FC" + B.coupler, flux);
+        B.coupler_flux = P.fine;
+        mesh_check(P.fine, P.coarse);
     }
     B.solved = true;
     line_budget_evaluate(B, D, R, L, m);

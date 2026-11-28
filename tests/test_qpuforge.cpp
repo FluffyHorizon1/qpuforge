@@ -2404,6 +2404,42 @@ static void test_layout_checks() {
             for (std::size_t i = 0; i < x.size(); ++i) worst_fft = std::max(worst_fft, std::hypot(x[i].re - ref[i].re, x[i].im - ref[i].im));
         }
         CHECK(worst_fft < 1e-11, "FFT against the direct transform: error %.2e", worst_fft);
+        {   // the aperture rule at the window's edge. The same chip on a large outline with two slots, one on each side of
+            // the line, that reach beyond a 150 um window but not beyond a 300 um one. Every aperture is a bounded hole, so
+            // M_cm is the same with either window. Held at the potential of infinity where the window clips them (the earlier
+            // model), the two are forced to one stream function and M_cm moves by about 0.1 pH. (On the periodic grid one held
+            // aperture is the same as a bounded one, the field's mean being zero; two are not.) A sliver of etch narrower
+            // than a cell has no cell and so no unknown: it changes nothing.
+            auto make_wide = [&](const std::vector<Rect>& extra) {
+                ChipLayout L; L.outline = {-1000, -1000, 1600, 1600};
+                std::vector<Rect> fm, fh;
+                detail::cpw_path({{300, 80}, {300, 206}}, 10, 6, fm, fh, true);
+                fm.push_back(rect_c(300, 60, 36, 36)); fh.push_back(rect_c(300, 60, 52, 52));
+                L.islands = {{"Q1", {{250, 250, 350, 350}}}, {"FQ1", fm}};
+                L.holes = {{220, 220, 380, 380}}; L.holes.insert(L.holes.end(), fh.begin(), fh.end()); L.holes.insert(L.holes.end(), extra.begin(), extra.end());
+                L.jj = {{320, 220, 340, 250}}; L.jj_owner = {0};
+                L.bumps = {rect_c(300, 60, 30, 30)}; L.bump_island = {1};
+                finish(L);
+                return L;
+            };
+            const std::vector<Rect> slots{{330, 120, 700, 130}, {-100, 120, 270, 130}};
+            std::vector<Rect> sliver = slots; sliver.push_back({450.6, 300, 450.8, 350});
+            const FluxGrid g1{1.0};
+            const ChipLayout Lw = make_wide(slots);
+            FluxWindow w150, w300;
+            const auto a = flux_coupling(Lw, "Q1", "FQ1", g1, 150, 0, 0, &w150), b = flux_coupling(Lw, "Q1", "FQ1", g1, 300, 0, 0, &w300);
+            const auto c = flux_coupling(make_wide(sliver), "Q1", "FQ1", g1, 150);
+            auto clipped = [](const FluxWindow& w) {
+                int n = 0;
+                for (const auto& r : w.pieces) if (r.x0 <= w.window.x0 + 1e-6 || r.x1 >= w.window.x1 - 1e-6 || r.y0 <= w.window.y0 + 1e-6 || r.y1 >= w.window.y1 - 1e-6) ++n;
+                return n;
+            };
+            std::printf("  window edge: two slots clipped by a 150 um window (%d pieces on its edge), whole in a 300 um one (%d): M_cm %+.4f / %+.4f pH; with a 0.2 um sliver %+.4f pH\n",
+                        clipped(w150), clipped(w300), a.M_cm_signed_pH, b.M_cm_signed_pH, c.M_cm_signed_pH);
+            CHECK(a.ok && b.ok && c.ok && clipped(w150) >= 2 && clipped(w300) == 0 && std::abs(a.M_cm_signed_pH - b.M_cm_signed_pH) < 0.01 && std::isfinite(c.M_cm_signed_pH) &&
+                  std::abs(c.M_cm_signed_pH - a.M_cm_signed_pH) < 1e-9, "apertures on the window's edge: M_cm %+.4f / %+.4f pH at 150 / 300 um, %+.4f pH with a sliver",
+                  a.M_cm_signed_pH, b.M_cm_signed_pH, c.M_cm_signed_pH);
+        }
     }
     {   // (6) control-line window. Q1 (a cross-free square island) with a coupler pad C1-2 beside it and its XY line:
         // (a) ending outside the qubit's cut-out behind 64 um of ground, (b) ending inside the cut-out, (c) as (a) but
@@ -2543,7 +2579,7 @@ static void test_layout_checks() {
                 ex.push_back(fwe.cell_x[it->second]); ey.push_back(fwe.cell_y[it->second]); eqc.push_back(1.0);
             }
             const double even = flux_cm_by_charge(fwe, ex, ey, eqc);
-            const double one_side = flux_cm_by_charge(fwe, {ex[0]}, {ey[0]}, {1.0});
+            const double one_side = ex.empty() ? 0.0 : flux_cm_by_charge(fwe, {ex[0]}, {ey[0]}, {1.0});   // no solve: the check below fails
             std::printf("  M_cm from the window's cells %+.4f pH (solve %+.4f pH); by reciprocity with an even charge %+.4f pH, with all of it beside the SQUID %+.4f pH\n", again,
                         Fe.M_cm_signed_pH, even, one_side);
             CHECK(fwe.cell_x.size() > 1000 && std::abs(again - Fe.M_cm_signed_pH) < 1e-9 * (1 + std::abs(again)) && std::abs(even - Fe.M_cm_signed_pH) < 0.02 * std::abs(Fe.M_cm_signed_pH) &&
@@ -2627,8 +2663,14 @@ static void test_layout_checks() {
                 std::printf("  coupler through its own flux line (%s): %.0fx with M_cm 0.02 pH (flux %s), %.2fx with 2 pH (flux %s)\n", sep ? "XY lines" : "combined lines",
                             C.ratio_coupler_flux, C.flux_ok() ? "ok" : "NOT ok", H.ratio_coupler_flux, H.flux_ok() ? "ok" : "NOT ok");
                 ok = ok && C.flux_ok() && !H.flux_ok() && std::abs(H.ratio_coupler_flux / expect - 1) < 1e-12;
+                // the gate on convergence: a solve that moves by more than 0.05 pH in M_cm, or 5 % in M, from twice its cell
+                // fails the flux gate whatever else passes
+                LineBudget Mc = C, Mm = C, Mok = C;
+                Mc.flux_mesh_change_pH = 0.06; Mm.flux_mesh_change_rel = 0.06; Mok.flux_mesh_change_pH = 0.04; Mok.flux_mesh_change_rel = 0.04;
+                for (LineBudget* x : {&Mc, &Mm, &Mok}) line_budget_evaluate(*x, D, R, L, m);
+                ok = ok && !Mc.flux_ok() && !Mm.flux_ok() && Mok.flux_ok();
             }
-            CHECK(ok, "the coupler's own flux line is not gated in both modes");
+            CHECK(ok, "the coupler's own flux line is not gated in both modes, or the gate on convergence does not hold");
         }
     }
     {   // (7) formulas. T1 of a coupling C into a matched line: C_sigma / (omega^2 C^2 Z0); the shorted line's weight

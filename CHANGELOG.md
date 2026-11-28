@@ -31,12 +31,15 @@ union-find on one graph whose edges carry an observable mask); a two-pass correl
 of both Pauli types; operations between patches that are not adjacent, through a routing strip; and a chip account for
 two and three d = 5 patches with their routing region. `surgery_study` sections 4 to 6.
 
-The next decoding items of Phase Gamma: herald weights derived from the leakage model instead of fixed factors,
-heralding of data-qubit leakage through DQLR (measured, and found to cost more than it recovers), and an
-operation-count model of the streaming union-find decoder with two stated hardware cost models. The hardware part is a
-model: nothing was synthesised or run on an FPGA. At d = 7 and ten times Gamma-1's leakage the derived weights give 199
-failures in 200,000 shots against 227 for the fixed factors and 375 without heralds; a serial block-RAM decoder at
-250 MHz keeps up on average and falls up to 1205 rounds behind in its tail, and parallel cluster growth stays within 4.7. Study: `examples/decoder_study2.cpp` ->
+The next decoding items of Phase Gamma: herald weights derived from the leakage model, as an option beside the fixed
+factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never
+better than DQLR that dumps the leakage on a resolved difference); and an operation-count model of the streaming
+union-find decoder with two stated hardware cost models. The hardware part is a model: nothing was synthesised or run
+on an FPGA. At d = 7 and ten times Gamma-1's leakage the derived weights give 199 failures in 200,000 shots against 227
+for the fixed factors (3.4 standard errors, shot by shot) and 375 without heralds. In the operation-count model, at
+d = 7 and the chip's own noise with a 10-round window, a serial block-RAM decoder at 250 MHz keeps up on average, and
+the largest backlog seen in 50,000 shots was 1205 rounds; with parallel cluster growth it was 4.7 rounds (the largest
+values seen, not bounds). Runs on the same shots are compared shot by shot. Study: `examples/decoder_study2.cpp` ->
 `results/decoder_study2.{txt,json}`.
 
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
@@ -234,11 +237,13 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   - `frame_detail::leak_chain` (`LeakChain`): one leakage excitation followed through the circuit with the sampler's
     transitions (forward pass, backward smoothing per readout, forward continuation).
   - `fault_signatures(F, E, list, steps)`: the linear-time enumeration for any list of mechanisms.
-  - `qpuforge qec --herald --herald-weights fixed|derived` (`--herald-factor` and `--herald-rule` apply to `fixed`).
+  - `qpuforge qec --herald --herald-weights fixed|derived` (default `fixed`; `--herald-factor` and `--herald-rule`
+    apply to `fixed` only).
 - Data-qubit leakage heralding (docs/design/data-leakage-herald.md): `LeakageSpec::dqlr_transfer` (`dqlr_transfer` in
   the chip JSON, written only when set), `NoiseModel::dqlr_transfer`, `FrameProgram::dqlr_transfer`,
   `FrameProgram::FMoment::dqlr_to`. The DQLR pulse leaves the leakage on the measure qubit, and that qubit's next
-  3-state readout heralds it. `qpuforge qec --leakage-removal lrr+dqlr --herald --dqlr-herald`.
+  3-state readout heralds it. `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived --dqlr-herald`
+  (without `--herald-weights derived` the fixed factors are used, which re-weight only the heralded qubit's own round).
 - `unionfind.hpp`, for the hardware model (docs/design/streaming-union-find-fpga.md):
   - `UFOpCounts` and `UnionFindDecoder::decode_counted`: loads, growth steps, edge visits and updates, finds, pointer
     hops, unions, peeling steps, corrections. The plain `decode()` is the same template with an empty counter.
@@ -248,11 +253,16 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   - `UFCostModel`, with `serial_bram()` and `parallel_growth()`: cycles per window from the counts.
 - `qec.hpp`: `run_stream_profile` and `StreamProfile`: histograms per window of every counter, of the cycles per
   committed round and of the queueing latency, for a list of cost models.
+- `qec.hpp`: `ShotRecord` and `syndrome_hash`; `FrameRunOptions::record` and an optional last argument of
+  `run_stream_profile`: the outcome and a hash of the syndrome of every shot, filled by shot index (independent of the
+  thread count), so that two runs on the same shots can be compared shot by shot. `decoder_study2` gives every such
+  comparison with its paired standard error.
 - `examples/decoder_study2.cpp` and `results/decoder_study2.{txt,json}`; `docs/design/derived-herald-weights.md`,
   `data-leakage-herald.md`, `streaming-union-find-fpga.md`.
-- Tests: groups `herald_weights` (7 checks), `dqlr_herald` (6) and `stream_ops` (5), label `qec`: 18 checks on top of
+- Tests: groups `herald_weights` (8 checks), `dqlr_herald` (7) and `stream_ops` (6), label `qec`: 21 checks on top of
   the 500 below (`results/test_output.txt` predates them). The thread-count determinism digest also covers the herald
-  model, derived weights through the batch and the streaming decoder, DQLR with heralding, and the operation profile.
+  model, derived weights through the batch and the streaming decoder, DQLR with heralding, the operation profile, and
+  the per-shot records of two runs.
   CLI guards for the two new options, and `cli_herald_stream` (below).
 - 504 validation checks in all: 500 on `main` (`results/test_output.txt`, not regenerated for the mask-connectivity work) and
   four more from it (below). Of the 500: 346 on `main` before the decoding work (the 321 of 0.4.0
@@ -418,8 +428,10 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   streaming decoder (they were decoded by the batch one). The streaming decoder must then be built from the setup's
   own detector error model; `run_memory_frame` throws otherwise.
 - `unionfind.hpp` adds `UFOpCounts`, `UFCostModel`, `StreamOptions` and the `uf_detail` namespace to `qpuforge`;
-  `qec.hpp` adds `HeraldModel`, `StreamProfile`, `fault_signatures`, `build_herald_model`, `prepare_herald_model`,
-  `run_stream_profile`, and `frame_detail::LeakChain` / `leak_chain`.
+  `qec.hpp` adds `HeraldModel`, `StreamProfile`, `ShotRecord`, `fault_signatures`, `build_herald_model`,
+  `prepare_herald_model`, `run_stream_profile`, `syndrome_hash`, and `frame_detail::LeakChain` / `leak_chain`.
+  `FrameRunOptions` has a new member `record` (default `nullptr`) and `run_stream_profile` an optional last parameter
+  `record`; calls written before compile unchanged and give the same results.
 - `BurstSpec` is now defined before `FrameRunOptions` (same members, plus `radius`, default 0).
 - `frame_detail::FaultDesc` (internal) gained `owner`.
 - `enumerate_faults(F, E, long* steps = nullptr)` and `optimize_cz(S, fluxc_on, t_rise, dt, max_eval, leak_weight = 0,

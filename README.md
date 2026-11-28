@@ -46,9 +46,9 @@ constant of 30–100 ns costs each CZ of the Alpha-1 v1.1 cycle 1.3e-3 when the 
 | Heralded leakage | `qec.hpp` | 3-state readout of the measure qubits (`HeraldSpec`: herald fidelity, false-herald rate); the decoder lowers the weights of the edges of the heralded qubit's round, with exact matching on the per-shot re-weighted graph (`decode_scaled`). `qpuforge qec --herald`. With the leakage-removing reset on Gamma-1 d = 7: -10% logical error at the chip's own leakage, -46% at 10x |
 | Impact veto | `qec.hpp` | Per-shot impact injection at a random time and place (`ImpactSpec`, deterministic per (seed, shot)), a sliding space-time window veto calibrated to a false-veto rate (`VetoSpec`, `calibrate_veto`), and the floor over the burst profile with the veto (`burst_floor_veto`). `qpuforge qec --bursts --veto` |
 | Linear-time setup | `qec.hpp` | Single-fault enumeration is linear in the number of rounds (per-qubit tails from each measurement cut): Gamma-1 d = 7 at 50 rounds in 1.4 s against 44 s for the 0.4 routine, identical output |
-| Derived herald weights | `qec.hpp` | `HeraldSpec::derived`, `qpuforge qec --herald --herald-weights derived`: the weights of the edges a herald points at come from the frame simulator's leakage model (one excitation followed through the circuit: where it started, what it did to each CZ partner, how long the removal scheme lets it last) instead of fixed factors. Gamma-1, 14 rounds, same syndromes, exact matching, failures without heralds / fixed factors / derived: d = 5 at the chip's leakage 225 / 226 / 207, d = 7 at 10x leakage 375 / 227 / 199. At d = 3 and the chip's leakage the fixed factors are worse than no heralds (1177 against 1111); the derived weights are not (1092) |
-| Data-qubit leakage herald | `qec.hpp` | `LeakageSpec::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --dqlr-herald`: DQLR leaves a data qubit's leakage on its measure qubit, whose next 3-state readout heralds it. Measured result: negative. The heralds remove 36-59% of that scheme's failures at 10x leakage, but DQLR that dumps the leakage is better in every case tried (d = 7, data qubits leaking, 10x: 94 failures against 146), because a measure qubit leaked for a round costs more than the herald recovers. Off by default |
-| Decoder operation model | `unionfind.hpp`, `qec.hpp` | Operation counters in the union-find decoders (`UFOpCounts`; the plain decode pays nothing), `run_stream_profile`, and two stated hardware cost models at 250 MHz (`UFCostModel`). **A model, not hardware.** Gamma-1 d = 7, window 10 / commit 5, cycles per committed round (mean / 99.9th / max) against a round of 183 cycles: serial block-RAM design 142 / 2083 / 22157, with a backlog of up to 1205 rounds; parallel cluster growth 10.8 / 58 / 173, backlog at most 4.7 rounds. An isolated-pair pre-decoder clears 31% of those windows, does not shorten the tail and costs logical errors at d = 7 (85 -> 115 failures) |
+| Derived herald weights | `qec.hpp` | `HeraldSpec::derived`, `qpuforge qec --herald --herald-weights derived` (opt-in; the fixed factors stay the default): the weights of the edges a herald points at come from the frame simulator's leakage model (one excitation followed through the circuit: where it started, what it did to each CZ partner, how long the removal scheme lets it last) instead of fixed factors. Gamma-1, 14 rounds, same syndromes, exact matching, failures without heralds / fixed factors / derived: d = 5 at the chip's leakage 225 / 226 / 207, d = 7 at 10x leakage 375 / 227 / 199 (200,000 shots; derived against fixed, shot by shot, -28 ± 8.2). At d = 3 and the chip's leakage the fixed factors are worse than no heralds (1177 against 1111, +66 ± 13.0 shot by shot); the derived weights are better (1092, -19 ± 6.2) |
+| Data-qubit leakage herald | `qec.hpp` | `LeakageSpec::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived --dqlr-herald`: DQLR leaves a data qubit's leakage on its measure qubit, whose next 3-state readout heralds it. Measured result: negative. The heralds remove 36-59% of that scheme's failures at 10x leakage, but with heralds the transfer is never better than DQLR that dumps the leakage on a resolved difference. Compared shot by shot, the dump is better in all four cases at 10x leakage (d = 7, data qubits leaking: 94 failures against 146, +52 ± 14.2) and in one of the four at the chip's own leakage; the other three are level or not resolved. A measure qubit leaked for a round costs more than the herald recovers. Off by default |
+| Decoder operation model | `unionfind.hpp`, `qec.hpp` | Operation counters in the union-find decoders (`UFOpCounts`; the plain decode pays nothing), `run_stream_profile`, and two stated hardware cost models at 250 MHz (`UFCostModel`). **A model, not hardware.** Gamma-1 d = 7 at its own noise, window 10 / commit 5, cycles per committed round (mean / 99.9th / max) against a round of 183 cycles: serial block-RAM design 142 / 2083 / 22157, largest backlog seen 1205 rounds; parallel cluster growth 10.8 / 58 / 173, largest backlog seen 4.7 rounds (in 50,000 shots, about 1.9 s of chip time; not bounds). An isolated-pair pre-decoder clears 30% of those windows (31% of those with defects), does not shorten the tail of the cost per window and costs logical errors at d = 7 (85 -> 115 failures on the same syndromes, +30 ± 7.1) |
 
 Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decoder_study.cpp`); for the last three rows
 [`results/decoder_study2.txt`](results/decoder_study2.txt) (`examples/decoder_study2.cpp`). Design notes:
@@ -235,14 +235,16 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * Heralded leakage: matching on a re-weighted graph equals brute force on 300 random cases (to 9e-16); at d = 5 with
   stressed measure-qubit leakage, heralds cut failures from 928 to 694 (exact) and from 984 to 763 (union-find) on
   the same syndromes.
-* Derived herald weights: the leakage model's count of true heralds per shot matches the sampler to 0.1% (d = 5 test
-  chip), its 8-round look-back leaves at most 0.006 of a herald unexplained, and on the same syndromes the derived
-  weights give 685 failures against 694 for the fixed factors (exact) and 732 against 763 (union-find). One streaming
-  window over the whole shot reproduces the batch decoder with heralds exactly.
-* DQLR with heralding: sampler and model agree on the true heralds per shot (1.309 against 1.319); the heralds cut that
-  scheme's failures from 1541 to 988, and the plain DQLR on the same chip has 918.
+* Derived herald weights (d = 5 test chip): the leakage model's count of true heralds per shot is within 5% of the
+  sampler's, its 8-round look-back leaves less than 0.05 of a herald unexplained, and on the same syndromes the derived
+  weights give at most 1.02 times the failures of the fixed factors and fewer than 0.8 times those without heralds,
+  with exact matching and with union-find. One streaming window over the whole shot reproduces the batch decoder with
+  heralds exactly, and the per-shot records show the same syndrome on every shot of the three runs.
+* DQLR with heralding: sampler and model agree on the true heralds per shot to within 5%, the heralds lower that
+  scheme's failures by more than 30%, and the flag alone (without DQLR) leaves every shot unchanged.
 * Operation counters: counted and plain decoding agree on 3,000 syndromes, the pre-decoder's corrections clear every
-  syndrome, and the profile runner reproduces `run_memory_frame`'s failure count.
+  syndrome, and the profile runner fails on exactly the shots on which `run_memory_frame` fails. (The counts these
+  three groups print are not in `results/test_output.txt`, which predates them.)
 * Impact veto: impacts without excess noise leave every shot unchanged; a calibrated threshold holds its false-veto
   rate on fresh data; the veto catches 69% of chip-wide impacts at d = 5 and removes most of their excess error.
 * Memory-X: noiseless runs are deterministic, the detector error model is graph-like, and every single fault is
@@ -318,7 +320,8 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
   estimate, not a many-qubit pulse simulation.
 * Leakage is modelled at the frame level (flags, phase scrambling, transport, seepage, removal), not with 3-level
   dynamics in the QEC circuits. Heralds come from the measure qubits' 3-state readout only; data-qubit leakage is seen
-  when it reaches a measure qubit (by transport, or by the DQLR transfer, which costs more than it gains). The derived
+  when it reaches a measure qubit (by transport, or by the DQLR transfer, which with heralds is never better than DQLR
+  that dumps the leakage on a resolved difference). The derived
   herald weights are first order in the leakage, treat each herald on its own, and add no leakage prior to shots
   without heralds (`docs/design/derived-herald-weights.md`).
 * The FPGA figures for the streaming decoder are operation counts of the software decoder priced by two assumed

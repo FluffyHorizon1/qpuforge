@@ -79,11 +79,13 @@ and without heralds (`results/decoder_study.txt`, section 3):
 
 | d | leakage | heralds per shot (leaked) | exact: ε without → with | union-find: ε without → with |
 |---|---|---|---|---|
-| 5 | ×1 | 0.40 (16%) | 1.68e-4 → 1.57e-4 (−6%) | 1.85e-4 → 1.74e-4 (−6%) |
-| 5 | ×10 | 0.95 (65%) | 6.30e-4 → 3.95e-4 (−37%) | 6.71e-4 → 4.20e-4 (−37%) |
-| 7 | ×1 | 0.81 (17%) | 3.25e-5 → 2.93e-5 (−10%) | 3.65e-5 → 3.14e-5 (−14%) |
-| 7 | ×10 | 2.00 (66%) | 2.16e-4 → 1.17e-4 (−46%) | 2.27e-4 → 1.26e-4 (−45%) |
+| 5 | ×1 | 0.39 (14%) | 1.61e-4 → 1.62e-4 (+0%) | 1.75e-4 → 1.77e-4 (+1%) |
+| 5 | ×10 | 0.85 (61%) | 4.33e-4 → 2.98e-4 (−31%) | 4.58e-4 → 3.19e-4 (−30%) |
+| 7 | ×1 | 0.79 (14%) | 2.57e-5 → 2.32e-5 (−10%) | 2.72e-5 → 2.32e-5 (−14%) |
+| 7 | ×10 | 1.76 (62%) | 1.34e-4 → 8.12e-5 (−40%) | 1.36e-4 → 8.40e-5 (−38%) |
 
 At the chip's own leakage most heralds are false (the false-herald rate of 1e-3 per readout dominates), and the
-gains at ×1 rest on 9 to 15 failures out of about 90 to 260: they are within two standard errors. At ×10 the gain is
+changes at ×1 are small: from 3 failures more (d = 5, union-find) to 11 fewer (d = 7, union-find), out of about 65
+to 250. The study gives totals, not the shot-by-shot (paired) counts that would say whether they are significant.
+At ×10 the gain is
 large and clear.

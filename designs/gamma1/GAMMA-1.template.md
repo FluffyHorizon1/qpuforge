@@ -138,17 +138,17 @@ the review does not use; what is still open is named in each item:
 - **Leakage-aware decoding.** Implemented (`HeraldSpec`, `qpuforge qec --herald`,
   `../../docs/design/heralded-leakage.md`): three-state readout heralds a leaked measure qubit and the matching is
   re-weighted. At d = 7 with the leakage-removing reset and exact matching, heralds lower the logical error by 10 % at
-  the chip's own CZ leakage and by 46 % at ten times that (`../../results/decoder_study.txt` §3).
-- **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 0.98–1.10× the logical error of
-  exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.16× of batch
-  union-find with a 10-round window committing 5, and takes 1.5–1.8 µs per committed round at d = 7, against a round of
+  the chip's own CZ leakage and by 40 % at ten times that (`../../results/decoder_study.txt` §3).
+- **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 1.00–1.13× the logical error of
+  exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.08× of batch
+  union-find with a 10-round window committing 5, and takes 1.7–1.8 µs per committed round at d = 7, against a round of
   0.73 µs in that 50-round run (`../../results/decoder_study.txt` §2, §5). §3 gives the exact-matching reference. Open:
   a decoder under 1 µs per round on an FPGA, and a faster, pipelined window scheme.
 - **Impact veto.** Implemented in software (`qpuforge qec --bursts --veto`, `../../docs/design/impact-veto.md`): at
-  d = 7 a 3-round × radius-2 window catches 90–95 % of impacts and removes 98–99.5 % of the failures in impacted
-  shots. Shot-by-shot discard leaves the floor of §4 at 3.7e-08 per round; holding the chip for 7 recovery times (T1
-  burst) or 10 (dephasing burst) after a veto brings it below what the study resolves, at 1.8 % and 0.1 % dead time
-  (`../../results/decoder_study.txt` §4). Open: the restart protocol on hardware.
+  d = 7 a 3-round × radius-2 window catches 90–95 % of impacts and removes 97–99.5 % of the failures in impacted shots.
+  Shot-by-shot discard leaves the floor of §4 at 3.7e-08 per round; holding the chip for 7 recovery times (T1 burst) or
+  10 (dephasing burst) after a veto brings it below what the study resolves (an extrapolated 3.2e-10 for the dephasing
+  burst), at 1.8 % and 0.1 % dead time (`../../results/decoder_study.txt` §4). Open: the restart protocol on hardware.
 
 ## 10. Assumptions and limitations
 

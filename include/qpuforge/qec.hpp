@@ -21,6 +21,11 @@
 #include <cstdio>
 #include <limits>
 #include <unordered_map>
+#ifdef QPUFORGE_GPU   // opt-in GPU frame sampler (CMake -DQPUFORGE_GPU=ON; docs/design/gpu-frame-sampler.md)
+#include "frame_gpu_abi.h"
+#include <cstdlib>
+#include <mutex>
+#endif
 
 namespace qpuforge {
 
@@ -1055,6 +1060,10 @@ struct FrameRunOptions {
     HeraldSpec herald;
     ImpactSpec impact;
     VetoSpec veto;
+    // Frame sampling on the GPU (builds with -DQPUFORGE_GPU=ON only; ignored otherwise): 1 on, 0 off, -1 on if the
+    // environment variable QPUFORGE_FRAME_GPU is 1. The result is the same bit for bit either way
+    // (docs/design/gpu-frame-sampler.md); runs with heralds or impact injection always sample on the CPU.
+    int gpu{-1};
 };
 
 inline double eps_from_PL(double PL, int R) { return PL < 0.5 ? 0.5 * (1 - std::pow(1 - 2 * PL, 1.0 / R)) : 0.5; }
@@ -1578,6 +1587,126 @@ inline void sample_shot(const FrameProgram& F, const std::vector<char>& is_data,
 }
 } // namespace frame_detail
 
+#ifdef QPUFORGE_GPU
+// Host side of the opt-in GPU frame sampler (gpu/frame_sampler.cu, C interface in frame_gpu_abi.h). The device runs
+// sample_shot for every shot; the host keeps everything else (detectors, decoding, tallies) and folds each shot's
+// result in at the place where sample_shot would have run, in the same order, so run_memory_frame's result is the
+// same bit for bit. A shot whose leaked-count list did not fit on the device is sampled again here with sample_shot.
+namespace frame_gpu {
+inline bool requested(int opt) {
+    if (opt >= 0) return opt != 0;
+    const char* v = std::getenv("QPUFORGE_FRAME_GPU");
+    return v && std::string(v) == "1";
+}
+// FrameProgram as flat arrays (qf_gpu_program points into them)
+struct Flat {
+    std::vector<int32_t> op_begin, op_code, op_a, op_b, op_quarter, op_cbit, op_ref, op_mover;
+    std::vector<double> op_p, op_pleak;
+    std::vector<int32_t> ctrl1_begin, ctrl1_q, ctrl2_begin, ctrl2_a, ctrl2_b;
+    std::vector<double> ctrl2_p;
+    std::vector<int32_t> zz_begin, zz_a, zz_b;
+    std::vector<double> zz_pa, zz_pb, zz_pab;
+    std::vector<int32_t> deco_begin, deco_q;
+    std::vector<double> deco_px, deco_py, deco_pz;
+    std::vector<int32_t> dqlr_begin, dqlr_q, dqlr_to;
+    std::vector<double> seep_p;
+    std::vector<uint8_t> is_data;
+    qf_gpu_program prog{};
+};
+inline void flatten(const FrameProgram& F, const std::vector<char>& is_data, Flat& f) {
+    for (const auto& fm : F.moments) {
+        f.op_begin.push_back(int32_t(f.op_code.size()));
+        for (const auto& o : fm.ops) {
+            f.op_code.push_back(int32_t(o.op)); f.op_a.push_back(o.a); f.op_b.push_back(o.b); f.op_quarter.push_back(o.quarter);
+            f.op_cbit.push_back(o.cbit); f.op_ref.push_back(o.ref); f.op_mover.push_back(o.mover);
+            f.op_p.push_back(o.p); f.op_pleak.push_back(o.pleak);
+        }
+        f.ctrl1_begin.push_back(int32_t(f.ctrl1_q.size()));
+        for (int q : fm.ctrl1) f.ctrl1_q.push_back(q);
+        f.ctrl2_begin.push_back(int32_t(f.ctrl2_a.size()));
+        for (const auto& c : fm.ctrl2) { f.ctrl2_a.push_back(c.a); f.ctrl2_b.push_back(c.b); f.ctrl2_p.push_back(c.p); }
+        f.zz_begin.push_back(int32_t(f.zz_a.size()));
+        for (const auto& t : fm.zz) { f.zz_a.push_back(t.a); f.zz_b.push_back(t.b); f.zz_pa.push_back(t.pa); f.zz_pb.push_back(t.pb); f.zz_pab.push_back(t.pab); }
+        f.deco_begin.push_back(int32_t(f.deco_q.size()));
+        for (const auto& d : fm.deco) { f.deco_q.push_back(d.q); f.deco_px.push_back(d.px); f.deco_py.push_back(d.py); f.deco_pz.push_back(d.pz); }
+        f.dqlr_begin.push_back(int32_t(f.dqlr_q.size()));
+        for (std::size_t i = 0; i < fm.dqlr.size(); ++i) { f.dqlr_q.push_back(fm.dqlr[i]); f.dqlr_to.push_back(i < fm.dqlr_to.size() ? fm.dqlr_to[i] : -1); }
+        // the expression of sample_shot, evaluated here (host libm) so the device never calls exp
+        if (F.leakage) for (int q = 0; q < F.n; ++q) f.seep_p.push_back(1 - std::exp(-fm.duration_ns * F.seep_rate[std::size_t(q)]));
+    }
+    f.op_begin.push_back(int32_t(f.op_code.size())); f.ctrl1_begin.push_back(int32_t(f.ctrl1_q.size()));
+    f.ctrl2_begin.push_back(int32_t(f.ctrl2_a.size())); f.zz_begin.push_back(int32_t(f.zz_a.size()));
+    f.deco_begin.push_back(int32_t(f.deco_q.size())); f.dqlr_begin.push_back(int32_t(f.dqlr_q.size()));
+    f.is_data.assign(std::size_t(F.n), 0);
+    for (int q = 0; q < F.n && std::size_t(q) < is_data.size(); ++q) f.is_data[std::size_t(q)] = is_data[std::size_t(q)] ? 1 : 0;
+    qf_gpu_program& p = f.prog;
+    p.abi_version = QF_GPU_ABI_VERSION; p.n = F.n; p.nclbits = F.nclbits; p.nmoments = int32_t(F.moments.size());
+    p.leakage = F.leakage; p.reset_removes_leakage = F.reset_removes_leakage; p.dqlr_transfer = F.dqlr_transfer;
+    p.p1 = F.p1; p.leak_1q = F.leak_1q; p.transport = F.transport; p.dqlr_eff = F.dqlr_eff; p.dqlr_err = F.dqlr_err;
+    auto ptr = [](const auto& v) { return v.empty() ? nullptr : v.data(); };
+    p.op_begin = ptr(f.op_begin); p.op_code = ptr(f.op_code); p.op_a = ptr(f.op_a); p.op_b = ptr(f.op_b); p.op_quarter = ptr(f.op_quarter);
+    p.op_cbit = ptr(f.op_cbit); p.op_ref = ptr(f.op_ref); p.op_mover = ptr(f.op_mover); p.op_p = ptr(f.op_p); p.op_pleak = ptr(f.op_pleak);
+    p.ctrl1_begin = ptr(f.ctrl1_begin); p.ctrl1_q = ptr(f.ctrl1_q);
+    p.ctrl2_begin = ptr(f.ctrl2_begin); p.ctrl2_a = ptr(f.ctrl2_a); p.ctrl2_b = ptr(f.ctrl2_b); p.ctrl2_p = ptr(f.ctrl2_p);
+    p.zz_begin = ptr(f.zz_begin); p.zz_a = ptr(f.zz_a); p.zz_b = ptr(f.zz_b); p.zz_pa = ptr(f.zz_pa); p.zz_pb = ptr(f.zz_pb); p.zz_pab = ptr(f.zz_pab);
+    p.deco_begin = ptr(f.deco_begin); p.deco_q = ptr(f.deco_q); p.deco_px = ptr(f.deco_px); p.deco_py = ptr(f.deco_py); p.deco_pz = ptr(f.deco_pz);
+    p.dqlr_begin = ptr(f.dqlr_begin); p.dqlr_q = ptr(f.dqlr_q); p.dqlr_to = ptr(f.dqlr_to);
+    p.seep_p = ptr(f.seep_p); p.is_data = ptr(f.is_data);
+}
+// The device's samples of shots [0, shots) of one frame program and seed.
+struct Samples {
+    int words{0}, run_cap{32};
+    long shots{0}, resampled{0};
+    std::vector<uint32_t> flips, runs;
+    std::vector<int32_t> leak_ev, nrun;
+    std::vector<double> duration_ns;   // per moment (host replay of the leaked-time sums)
+    // Fold shot s in where sample_shot(F, ...) would have run: the same flips, leak_ev and leaked-time additions in the
+    // same order. False if the device could not record the shot (the caller then runs sample_shot).
+    bool replay(long s, std::vector<std::uint8_t>& fl, long& leak_ev_acc, double& leak_d, double& leak_m) const {
+        if (nrun[std::size_t(s)] < 0) return false;
+        const uint32_t* row = flips.data() + std::size_t(s) * std::size_t(words);
+        for (std::size_t c = 0; c < fl.size(); ++c) fl[c] = std::uint8_t((row[c / 32] >> (c % 32)) & 1u);
+        leak_ev_acc += leak_ev[std::size_t(s)];
+        const uint32_t* r = runs.data() + std::size_t(s) * std::size_t(run_cap);
+        const int nr = nrun[std::size_t(s)];
+        for (int k = 0; k < nr; ++k) {
+            const int nd = int((r[k] >> 8) & 0xFF), nmq = int(r[k] & 0xFF);
+            if (nd == 0 && nmq == 0) continue;   // sample_shot adds nothing here (or adds 0.0, which changes nothing)
+            const std::size_t m_end = k + 1 < nr ? std::size_t(r[k + 1] >> 16) : duration_ns.size();
+            for (std::size_t m = std::size_t(r[k] >> 16); m < m_end; ++m) { leak_d += duration_ns[m] * nd; leak_m += duration_ns[m] * nmq; }
+        }
+        return true;
+    }
+};
+inline std::string device_info() {
+    char buf[256] = {0};
+    return qf_gpu_device_info(buf, int32_t(sizeof buf)) == 0 ? std::string(buf) : std::string();
+}
+// Sample on the device; false (with the reason) if it cannot, and the caller samples on the CPU.
+inline bool sample(const FrameProgram& F, const std::vector<char>& is_data, std::uint64_t seed, long shots, Samples& S, std::string& why) {
+    if (qf_gpu_abi_version() != QF_GPU_ABI_VERSION) { why = "GPU library ABI version differs from the headers"; return false; }
+    if (F.moments.size() >= 65536) { why = "more than 65535 time slices"; return false; }
+    const std::string dev = device_info();
+    if (dev.empty()) { why = "no usable CUDA device"; return false; }
+    Flat f; flatten(F, is_data, f);
+    // test knob: a smaller run list makes shots overflow, which exercises the CPU fallback (gpu_frame_equivalence)
+    if (const char* cap = std::getenv("QPUFORGE_FRAME_GPU_RUN_CAP")) S.run_cap = std::max(1, std::atoi(cap));
+    S.shots = shots; S.words = (std::max(F.nclbits, 1) + 31) / 32;
+    S.flips.assign(std::size_t(shots) * std::size_t(S.words), 0u);
+    S.leak_ev.assign(std::size_t(shots), 0); S.nrun.assign(std::size_t(shots), 0);
+    S.runs.assign(std::size_t(shots) * std::size_t(S.run_cap), 0u);
+    S.duration_ns.clear(); for (const auto& fm : F.moments) S.duration_ns.push_back(fm.duration_ns);
+    qf_gpu_output out{S.flips.data(), S.words, S.leak_ev.data(), S.nrun.data(), S.runs.data(), S.run_cap};
+    char err[256] = {0};
+    const std::uint64_t key = splitmix64_mix(seed ^ 0x6A09E667F3BCC909ULL);   // frame_shot_seed(seed, 0)
+    if (qf_gpu_sample(&f.prog, key, 0, shots, &out, err, int32_t(sizeof err)) != 0) { why = err; return false; }
+    static std::once_flag said;
+    std::call_once(said, [&] { std::fprintf(stderr, "frame sampler: GPU (%s)\n", dev.c_str()); });
+    return true;
+}
+} // namespace frame_gpu
+#endif
+
 inline constexpr long kFrameBlock = 1024;
 inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint64_t seed, const FrameRunOptions& opt = {}) {
     const auto& F = M.frame;
@@ -1639,6 +1768,17 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
     const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
     std::vector<Tally> part(static_cast<std::size_t>(nblocks));
     std::vector<long> by_round(n_layers, 0);
+#ifdef QPUFORGE_GPU
+    // opt-in: every shot's frame sampled on the device up front, folded in below where sample_shot would run
+    frame_gpu::Samples gpu_samples;
+    bool use_gpu = false;
+    if (shots > 0 && frame_gpu::requested(opt.gpu)) {
+        std::string why;
+        if (HS.on || inject) why = "heralds and impact injection are sampled on the CPU only";
+        else use_gpu = frame_gpu::sample(F, M.is_data, seed, shots, gpu_samples, why);
+        if (!use_gpu) std::fprintf(stderr, "frame sampler: CPU for this run (%s)\n", why.c_str());
+    }
+#endif
 #pragma omp parallel
     {
         Xoshiro256 rng(0);
@@ -1677,6 +1817,9 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                 frame_detail::ShotHooks hooks;
                 if (HS.on) { hooks.herald = &HS; hooks.heralded = &heralded; hooks.heralds = &T_.heralds; hooks.heralds_true = &T_.heralds_true; }
                 if (hit) { hooks.hit = true; hooks.t_hit = t_hit; hooks.t_start = t_start.data(); hooks.impact = &IS; hooks.g = &g; hooks.irng = &irng; }
+#ifdef QPUFORGE_GPU
+                if (!(use_gpu && gpu_samples.replay(s, flips, T_.leak_ev, T_.leak_d, T_.leak_m)))
+#endif
                 frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, T_.leak_ev, T_.leak_d, T_.leak_m, hooks);
                 fired.clear();
                 for (std::size_t d = 0; d < M.exp.detectors.size(); ++d) {

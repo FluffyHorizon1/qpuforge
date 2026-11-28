@@ -2404,6 +2404,30 @@ static void test_layout_checks() {
             for (std::size_t i = 0; i < x.size(); ++i) worst_fft = std::max(worst_fft, std::hypot(x[i].re - ref[i].re, x[i].im - ref[i].im));
         }
         CHECK(worst_fft < 1e-11, "FFT against the direct transform: error %.2e", worst_fft);
+        {   // the real 2D transform of the grid solver on the half spectrum against the direct transform, odd and even
+            // sizes, and back
+            double worst_half = 0, worst_back = 0;
+            for (const auto& [nx, ny] : std::vector<std::pair<int, int>>{{2, 3}, {6, 5}, {9, 10}, {15, 8}, {12, 12}, {1, 4}}) {
+                std::vector<double> x(std::size_t(nx) * std::size_t(ny)), back(x.size());
+                for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::sin(0.37 * double(i) + 0.1) + 0.5 * std::cos(1.7 * double(i));
+                detail::RealFft2 R(nx, ny);
+                const int H = nx / 2 + 1;
+                std::vector<detail::C2> S(std::size_t(ny) * std::size_t(H));
+                R.forward(x, S);
+                for (int ky = 0; ky < ny; ++ky) for (int kx = 0; kx < H; ++kx) {
+                    double re = 0, im = 0;
+                    for (int yy = 0; yy < ny; ++yy) for (int xx = 0; xx < nx; ++xx) {
+                        const double ang = -2 * PI * (double(kx) * xx / nx + double(ky) * yy / ny), v = x[std::size_t(yy) * std::size_t(nx) + std::size_t(xx)];
+                        re += v * std::cos(ang); im += v * std::sin(ang);
+                    }
+                    const detail::C2 sv = S[std::size_t(ky) * std::size_t(H) + std::size_t(kx)];
+                    worst_half = std::max(worst_half, std::hypot(sv.re - re, sv.im - im));
+                }
+                R.inverse(S, back);
+                for (std::size_t i = 0; i < x.size(); ++i) worst_back = std::max(worst_back, std::abs(back[i] - x[i]));
+            }
+            CHECK(worst_half < 1e-11 && worst_back < 1e-12, "real 2D FFT against the direct transform: error %.2e, and back %.2e", worst_half, worst_back);
+        }
         {   // the aperture rule at the window's edge. The same chip on a large outline with two slots, one on each side of
             // the line, that reach beyond a 150 um window but not beyond a 300 um one. Every aperture is a bounded hole, so
             // M_cm is the same with either window. Held at the potential of infinity where the window clips them (the earlier

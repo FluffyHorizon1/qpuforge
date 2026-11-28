@@ -3235,7 +3235,7 @@ static void test_surgery_joint() {
         bool ok = o01 >= 0 && o1b >= 0 && e01 >= 0 && e12 >= 0 && M.correlated.size() == M.other_uf->edge.size() && M.correlated_pairs == 2 && std::abs(M.correlated_p - 0.015) < 1e-15;
         ok = ok && M.correlated[std::size_t(o01)].size() == 1 && M.correlated[std::size_t(o1b)].size() == 1;
         ok = ok && M.correlated[std::size_t(o01)][0].first == e01 && std::abs(M.correlated[std::size_t(o01)][0].second - f1) < 1e-12;
-        ok = ok && M.correlated[std::size_t(o1b)][0].first == e12 && std::abs(M.correlated[std::size_t(o1b)][0].second - f2) < 1e-12;
+        ok = ok && M.correlated[std::size_t(o1b)][0].first == e12 && std::abs(M.correlated[std::size_t(o1b)][0].second / f2 - 1) < 1e-9;   // f2 is 7.6e-13: relative
         auto factor = [&](int o) { return o >= 0 && std::size_t(o) < M.correlated.size() && !M.correlated[std::size_t(o)].empty() ? M.correlated[std::size_t(o)][0].second : -1.0; };
         CHECK(ok, "build_correlations on a hand-made list: factors %.6f / %.3e expected %.6f / %.3e (%d pairs, p %.3g)", factor(o01), factor(o1b), f1, f2,
               M.correlated_pairs, M.correlated_p);
@@ -3468,12 +3468,42 @@ static void test_surgery_routing() {
         auto E = surgery_parity(3, 'Z', '0', '0');
         auto C = surgery_cnot(3, '0', '0');
         SurgeryRounds p0; p0.pre = 0;
-        bool joins = E.joining.size() == 7 && C.joining.size() == 14 && surgery_parity(3, 'Z', '0', '0', p0).joining.empty() && surgery_memory(3, 3, 'Z').joining.empty();
+        SurgeryRounds p2; p2.pre = 2;
+        auto C2 = surgery_cnot(3, '0', '0', 0, p2);   // two separate rounds: the ZZ merge's releases delay what the XX merge waits for
+        bool joins = E.joining.size() == 7 && C.joining.size() == 14 && C2.joining.size() == 14 && surgery_parity(3, 'Z', '0', '0', p0).joining.empty() &&
+                     surgery_memory(3, 3, 'Z').joining.empty();
         for (const auto& j : E.joining) joins = joins && j.phase == 1 && j.region == 0;
         int c1 = 0, c2 = 0;
         for (const auto& j : C.joining) { c1 += j.phase == 1 && j.region == 0; c2 += j.phase == 2 && j.region == 1; }
         CHECK(joins && c1 == 7 && c2 == 7, "joining qubits: %zu (ZZ), %zu (CNOT: %d at the ZZ merge, %d at the XX merge)", E.joining.size(), C.joining.size(), c1, c2);
-        for (auto* X : {&E, &C}) {
+        // how long before its region has finished the previous phase a joining qubit is prepared in schedule S (the
+        // largest margin, negative if every one is ready only after): written out here, apart from retime_joining
+        auto lead_of = [](const std::vector<ScheduledOp>& S, const SurgeryExperiment& X) {
+            const std::size_t nq = std::size_t(X.circuit.n);
+            std::vector<std::size_t> at(X.joining.size(), S.size());
+            std::vector<int> nres(nq, 0);
+            for (std::size_t i = 0; i < S.size(); ++i) {
+                if (S[i].g.op != Op::RESET) continue;
+                const int q = S[i].g.q[0], k = nres[std::size_t(q)]++;
+                for (std::size_t j = 0; j < X.joining.size(); ++j) if (X.joining[j].qubit == q && X.joining[j].reset == k) at[j] = i;
+            }
+            double lead = -std::numeric_limits<double>::infinity();
+            for (std::size_t j = 0; j < X.joining.size(); ++j) {
+                if (at[j] == S.size()) return std::numeric_limits<double>::infinity();
+                const auto& R = X.sched.phases[std::size_t(X.joining[j].phase)].regions[std::size_t(X.joining[j].region)];
+                std::set<int> mates, region;   // the qubits that join with this one, and the rest of the region
+                std::size_t b = at[j];
+                for (std::size_t k = 0; k < X.joining.size(); ++k)
+                    if (X.joining[k].phase == X.joining[j].phase && X.joining[k].region == X.joining[j].region) { mates.insert(X.joining[k].qubit); b = std::min(b, at[k]); }
+                for (int y = R.j0; y < R.j0 + R.h; ++y) for (int x = R.i0; x < R.i0 + R.w; ++x) { const int q = X.sched.lat.data_qubit(x, y); if (q >= 0 && !mates.count(q)) region.insert(q); }
+                for (const auto& f : region_faces(R, X.sched.lat.at)) if (f.qubit >= 0 && !mates.count(f.qubit)) region.insert(f.qubit);
+                double done = 0;
+                for (std::size_t i = 0; i < b; ++i) for (int q : S[i].g.q) if (region.count(q)) done = std::max(done, S[i].end);
+                lead = std::max(lead, done - S[at[j]].end);
+            }
+            return lead;
+        };
+        for (auto* X : {&E, &C, &C2}) {
             const auto D = surgery_chip(X->sched.lat, "beta1"); const auto R = analyze(D);
             const auto G = chip_graph(D, R);
             std::vector<ScheduledOp> asap, jit, again;
@@ -3504,18 +3534,58 @@ static void test_surgery_routing() {
             // the hook that only measures leaves compile()'s output as it is
             CompileOptions plain; plain.layout = "trivial";
             CompileOptions measure = plain;
-            measure.retime = [&](std::vector<ScheduledOp>& P) { surgery_detail::retime_joining(P, *X, false); };
+            SurgeryTiming Tm;
+            measure.retime = [&](std::vector<ScheduledOp>& P) { Tm = surgery_detail::retime_joining(P, *X, false); };
             const auto a = compile(X->circuit, G, plain), b = compile(X->circuit, G, measure);
             bool inert = a.moments.size() == b.moments.size() && a.duration_ns == b.duration_ns;
             for (std::size_t k = 0; inert && k < a.moments.size(); ++k) inert = a.moments[k].duration_ns == b.moments[k].duration_ns && a.moments[k].ops.size() == b.moments[k].ops.size() && a.moments[k].busy == b.moments[k].busy;
-            std::printf("  %s: %d joining qubits, prepared up to %.0f ns ahead of their region as soon as possible, %.0f just in time; %d ops delayed; duration %.1f -> %.1f ns\n",
-                        X->sched.name.c_str(), T.joining, T.ahead_asap_ns, T.ahead_ns, T.moved, a.duration_ns, prog.duration_ns);
-            CHECK(same && later && inert, "%s: the just-in-time schedule moved an op earlier, changed a duration, or the ASAP re-run differs", X->sched.name.c_str());
-            CHECK(T.ahead_asap_ns > (X == &E ? 500.0 : 2500.0) && T.ahead_ns <= 0 && T.moved > 0 && early_moved == 0 && first_release > 400.0,
-                  "%s: joining qubits ahead by %.0f ns as soon as possible, %.0f just in time; first release %.0f ns, %d ops before it moved", X->sched.name.c_str(),
-                  T.ahead_asap_ns, T.ahead_ns, first_release, early_moved);
-            CHECK(prog.duration_ns >= a.duration_ns && prog.duration_ns <= 1.02 * a.duration_ns, "%s: just in time takes %.1f ns against %.1f", X->sched.name.c_str(), prog.duration_ns, a.duration_ns);
+            std::printf("  %s%s: %d joining qubits, prepared up to %.0f ns ahead of their region as soon as possible, %.0f just in time; %d ops delayed; duration %.1f -> %.1f ns\n",
+                        X->sched.name.c_str(), X == &C2 ? " (two separate rounds)" : "", T.joining, T.ahead_asap_ns, T.ahead_ns, T.moved, a.duration_ns, prog.duration_ns);
+            CHECK(same && later && inert, "%s: the just-in-time schedule moved an op earlier or changed a duration (%d), the ASAP re-run differs (%d), or the hook that only "
+                  "measures changed compile()'s output (%d)", X->sched.name.c_str(), int(later), int(same), int(inert));
+            const double lead_asap = lead_of(asap, *X), lead_jit = lead_of(jit, *X);
+            CHECK(T.ahead_asap_ns > (X == &E ? 500.0 : 2500.0) && std::abs(T.ahead_asap_ns - lead_asap) < 1e-6 && T.ahead_ns < 1e-6 && lead_jit < 1e-6 && T.moved > 0 &&
+                  early_moved == 0 && first_release > 400.0,
+                  "%s: joining qubits ahead by %.0f ns as soon as possible (%.0f counted here), %.3g just in time (%.3g counted here); first release %.0f ns, %d ops before it moved",
+                  X->sched.name.c_str(), T.ahead_asap_ns, lead_asap, T.ahead_ns, lead_jit, first_release, early_moved);
+            CHECK(prog.duration_ns >= a.duration_ns && prog.duration_ns <= 1.02 * a.duration_ns && std::abs(T.duration_asap_ns - a.duration_ns) < 1e-6,
+                  "%s: just in time takes %.1f ns against %.1f (%.1f recorded)", X->sched.name.c_str(), prog.duration_ns, a.duration_ns, T.duration_asap_ns);
+            // measuring only: nothing moves, and the margin is the one of the ASAP schedule
+            CHECK(Tm.moved == 0 && std::abs(Tm.ahead_ns - lead_asap) < 1e-6 && std::abs(Tm.ahead_asap_ns - lead_asap) < 1e-6 && std::abs(Tm.duration_asap_ns - a.duration_ns) < 1e-6,
+                  "%s: the measuring hook reports %d ops moved, %.1f / %.1f ns ahead against %.1f", X->sched.name.c_str(), Tm.moved, Tm.ahead_ns, Tm.ahead_asap_ns, lead_asap);
         }
+    }
+    // compile() refuses a retime hook that breaks its contract, and an empty hook changes nothing
+    {
+        Circuit C; C.n = 2; C.nclbits = 2;
+        C.h(0); C.cz(0, 1); C.h(0); C.measure(0, 0); C.reset(0); C.h(0); C.cz(0, 1); C.measure(0, 1);
+        ChipGraph G; G.n = 2; G.adj = {{1}, {0}}; G.t_cz_ns[{0, 1}] = 40; G.finalize();
+        auto first_physical = [](std::vector<ScheduledOp>& P) -> ScheduledOp& { for (auto& o : P) if (o.g.op != Op::RZ) return o; return P[0]; };
+        const std::vector<std::function<void(std::vector<ScheduledOp>&)>> bad = {
+            [](std::vector<ScheduledOp>& P) { P.pop_back(); },
+            [&](std::vector<ScheduledOp>& P) { auto& o = first_physical(P); o.start = o.end = std::nan(""); },
+            [](std::vector<ScheduledOp>& P) { for (auto& o : P) if (o.g.op == Op::MEASURE) { o.g.cbit = 1 - o.g.cbit; break; } },
+            [](std::vector<ScheduledOp>& P) { for (auto& o : P) if (o.g.op == Op::RZ) { o.g.theta += 0.1; break; } },
+            [](std::vector<ScheduledOp>& P) { for (auto& o : P) if (o.g.op == Op::MEASURE) { o.g.q[0] = 1; break; } },
+            [](std::vector<ScheduledOp>& P) { for (auto& o : P) if (o.g.op == Op::RESET) { o.start -= 10; o.end -= 10; break; } },
+            [](std::vector<ScheduledOp>& P) { for (auto& o : P) if (o.g.op == Op::RESET) { o.end += 10; break; } },
+            [](std::vector<ScheduledOp>& P) { for (auto& o : P) if (o.g.op == Op::MEASURE) { o.start += 50; o.end += 50; break; } },   // into the reset after it
+        };
+        int refused = 0;
+        for (const auto& h : bad) {
+            CompileOptions co; co.layout = "trivial"; co.retime = h;
+            try { (void)compile(C, G, co); } catch (const std::runtime_error&) { ++refused; }
+        }
+        CompileOptions plain; plain.layout = "trivial";
+        CompileOptions idle = plain; idle.retime = [](std::vector<ScheduledOp>&) {};
+        const auto a = compile(C, G, plain), b = compile(C, G, idle);
+        bool same = a.moments.size() == b.moments.size() && a.duration_ns == b.duration_ns;
+        for (std::size_t k = 0; same && k < a.moments.size(); ++k) {
+            same = a.moments[k].duration_ns == b.moments[k].duration_ns && a.moments[k].ops.size() == b.moments[k].ops.size();
+            for (std::size_t i = 0; same && i < a.moments[k].ops.size(); ++i) same = a.moments[k].ops[i].op == b.moments[k].ops[i].op && a.moments[k].ops[i].q == b.moments[k].ops[i].q;
+        }
+        CHECK(refused == int(bad.size()) && same, "compile() refused %d of %zu hooks that break the retime contract; an empty hook %s the output", refused, bad.size(),
+              same ? "keeps" : "changes");
     }
     // the chip account of the study at d = 5 for two adjacent patches (109 qubits): the qubit, coupler, feedline and line
     // counts of a d x (2d+1) region, and Beta-1's frequency plan on it without a collision
@@ -3536,8 +3606,8 @@ static void test_surgery_routing() {
                     n, nd, D.couplings.size(), feeds.size(), lines, freqs.size(), combos.size(), R.n_collisions, R.max_abs_zz_kHz);
         CHECK(n == 109 && nd == 55 && int(D.couplings.size()) == couplers && couplers == 188 && int(feeds.size()) == (n + 8) / 9 && lines == 432,
               "d=5 chip account: %d qubits, %d data, %zu couplers, %zu feedlines, %d lines", n, nd, D.couplings.size(), feeds.size(), lines);
-        CHECK(freqs.size() == 8 && combos.size() == 16 && R.n_collisions == 0 && R.max_abs_zz_kHz < 5.5, "d=5 chip account: %zu frequencies, %zu CZ combinations, %d collisions",
-              freqs.size(), combos.size(), R.n_collisions);
+        CHECK(freqs.size() == 8 && combos.size() == 16 && R.n_collisions == 0 && R.max_abs_zz_kHz < 5.5, "d=5 chip account: %zu frequencies, %zu CZ combinations, %d collisions, "
+              "max |ZZ| %.2f kHz", freqs.size(), combos.size(), R.n_collisions, R.max_abs_zz_kHz);
     }
     // d = 3, strips of length 3 on a Beta-1 physics chip: decoded observables, DEM, single-fault distance (separate and
     // joint decoders), and the cost of the strip

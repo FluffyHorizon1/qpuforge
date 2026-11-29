@@ -63,6 +63,13 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- Hard fill-proof ground-strip gate, `tests/test_layout_strip.cpp`, two CTest entries (`ctest -L gate`):
+  `gate_ground_strip` (every ground strip between an XY line and a coupler or bus pad, in the final mask after the
+  ground-sliver fill, at least 4 µm, on AF-17, BF-49 and GF-97) and `gate_strip_measure` (the same widths, printed;
+  that entry passes). The threshold is a literal in the test; the hard gate also fails if the library sliver
+  threshold is looser. A violation prints `FAIL ` and exits 1. Until the scs-bot corrected geometry lands, the
+  committed masks fail the gate by design (narrowest strip 0 µm on each chip), so `gate_ground_strip` is registered
+  with `WILL_FAIL TRUE` and the label `expected_fail`; those must be removed when the geometry is fixed.
 - `tools/gds_preview.py` writes reproducible SVG/PDF files (fixed `svg.hashsalt`, no `Date` metadata): two renders of
   the same GDS are byte-identical (matplotlib 3.10.9). The committed SVGs are re-rendered with the next mask regeneration.
 - `spectator.hpp` (included by `pulse.hpp`): `SpectatorQubit`, `make_spectator`, `designed_g12`, `SpectatorCZSystem`

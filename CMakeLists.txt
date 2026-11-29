@@ -509,3 +509,20 @@ if(QPUFORGE_GPU)
            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_gpu_digests.cmake)
   set_tests_properties(gpu_frame_digest PROPERTIES LABELS gpu)
 endif()
+
+# CI slow-test label. The asan+ubsan jobs on pull_request and push run `ctest -LE slow`
+# so PR sanitizer jobs keep their headroom. The scheduled (and workflow_dispatch) nightly
+# sanitizer job runs the full set, including these. Threshold: more than about 60 s in the
+# main CI gcc job (run 46312271970 on 9b3b54d, 29 Nov 2026). APPEND so existing labels
+# (unit, qec, pulse, layout, ...) are kept.
+# When qa/gate-crosstalk-t1-v2 lands, gate_lines_measure must also be labelled `slow`
+# (that test exists only on that branch; it is a long measure test, ~552 s under gcc
+# ASan on earlier timings, and well over 60 s). The conditional applies the label
+# automatically once the test is registered, so a merge of that branch does not need
+# a follow-up CMake edit.
+set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
+             cz_spectators pulse_cz determinism surgery_joint
+             APPEND PROPERTY LABELS slow)
+if(TEST gate_lines_measure)
+  set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)
+endif()

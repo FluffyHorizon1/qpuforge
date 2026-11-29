@@ -405,6 +405,39 @@ set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;har
 set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
                      FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
 
+# Fabrication gates (include/qpuforge/fab_gates.hpp, tests/test_fab_gates.cpp). A violation prints "FAIL " and exits 1.
+#   fab_gates_mutants   synthetic reference layout passes the LVS plane-ground, strap and flux-reach gates; the mutants
+#                       (shared strap, too-far flux short, SQUID on the XY pad / on the shorted flux line) are each
+#                       caught. A normal test.
+#   gate_lvs_plane      LVS plane-ground rule on the committed AF-17 v1.1 mask: every junction landed island-to-plane and
+#                       touching no other island, every qubit / coupler SQUID ground and qubit flux short on plane metal
+#   gate_strap_load     strap load / inductance on AF-17: at most 1 return per ground strap, at most 30 pH of series strap
+#                       inductance in any return path, no ground without a path to plane metal
+#   gate_flux_reach     flux reach on AF-17: every qubit flux line gives Phi0/2 in its SQUID loop with at most 2 mA
+#   fab_gates_measure   the AF-17 LVS / strap numbers, printed; passes (it does not gate)
+# The committed AF-17 mask fails gate_lvs_plane, gate_strap_load and gate_flux_reach BY DESIGN (shared ground bridge,
+# flux lines that cannot tune the qubits: docs/design/mask-connectivity.md). They are registered WILL_FAIL with the
+# label expected_fail as TEMPORARY hard gates pending the scs-bot/fab-readiness geometry, not relaxed gates: nothing in
+# them is loosened. When that geometry lands, REMOVE WILL_FAIL and expected_fail so that a regression fails CI.
+# Run:  ctest -L fab   (or -L gate)
+add_executable(test_fab_gates tests/test_fab_gates.cpp)
+target_link_libraries(test_fab_gates PRIVATE qpuforge)
+target_compile_options(test_fab_gates PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+if(NOT OpenMP_CXX_FOUND)
+  target_compile_options(test_fab_gates PRIVATE -Wno-unknown-pragmas)
+endif()
+target_compile_definitions(test_fab_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME fab_gates_mutants COMMAND test_fab_gates mutants)
+add_test(NAME gate_lvs_plane COMMAND test_fab_gates lvs)
+add_test(NAME gate_strap_load COMMAND test_fab_gates strap)
+add_test(NAME gate_flux_reach COMMAND test_fab_gates flux)
+add_test(NAME fab_gates_measure COMMAND test_fab_gates measure)
+set_tests_properties(fab_gates_mutants PROPERTIES LABELS "fab;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
+set_tests_properties(fab_gates_measure PROPERTIES LABELS "fab;gate;layout;measure" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
+# WILL_FAIL TRUE / expected_fail: temporary hard gates pending the scs-bot geometry (see above), not relaxed gates.
+# FAIL_REGULAR_EXPRESSION is not set on these: with WILL_FAIL the exit status 1 of a violated gate is the expected result.
+set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES LABELS "fab;gate;expected_fail;hard;layout" WILL_FAIL TRUE TIMEOUT 300)
+
 
 # Opt-in GPU frame sampler (docs/design/gpu-frame-sampler.md): -DQPUFORGE_GPU=ON. Off by default, so the CPU build, CI
 # and every committed result are unaffected. The CUDA library is built by nvcc as a shared library with a plain C

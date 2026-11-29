@@ -183,7 +183,7 @@ jobs:
 
       - name: Test
         working-directory: build
-        run: ctest -LE smoke --output-on-failure --timeout 2400
+        run: ctest -j2 -LE smoke --output-on-failure --timeout 2400
 
   # End-to-end review programs (alpha1_v11_review, beta1_review --smoke) against the committed CZ cache.
   # Scheduled / manual only: with a stale cache they re-calibrate (minutes).

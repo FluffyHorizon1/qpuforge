@@ -13,7 +13,7 @@ assumptions listed in each design spec. They are design targets, not measured pe
 
 | Phase | Chip | Purpose | Simulation gate | Hardware gate |
 |---|---|---|---|---|
-| 0 — Tooling | atomforge, qpuforge v0.1–v0.4 | Materials and processor emulation, validated physics | done (541 validation checks) | n/a |
+| 0 — Tooling | atomforge, qpuforge v0.1–v0.4 | Materials and processor emulation, validated physics | done (717 validation checks) | n/a |
 | **Alpha** | **AF-17 (Alpha-1 v1.1)** | First error-correction-ready chip: distance-3 surface code, 17 qubits | passed (designs/alpha1-v11); mask DRC and the metal-connectivity check are clean in the model, but the connectivity has open review findings (docs/design/mask-connectivity.md) and no foundry DRC has been run: not fabrication-ready | open: fabricate and characterise |
 | **Beta** | **BF-49 (Beta-1 rev C)** | Show logical error falling with code size: distance 5, 49 qubits | criteria met in simulation; mask DRC and the metal-connectivity check clean in the model, with open review findings on the connectivity; control-line budget missed by the flux line (9.7× vs 10×); foundry DRC not yet run: not fabrication-ready (designs/beta1) | open |
 | **Gamma** | **GF-97 (Gamma-1)** + 2×d5 | Distance 7; logical operations (lattice surgery); real-time decoding | memory criteria met in simulation; mask DRC and the metal-connectivity check clean in the model, with open review findings on the connectivity; control-line budget missed by the flux line (9.7× vs 10×); foundry DRC not yet run: not fabrication-ready (designs/gamma1). Lattice-surgery ZZ, XX and CNOT simulated at d = 3, 5 (results/surgery_study.txt) | planned |
@@ -188,10 +188,10 @@ the chip in the same data file.
   larger lattices lower. Still open: a layout and control-line routing for these chips (none exists), routes with
   bends, real-time feed-forward of the corrections, and a correlated decoder fast enough for real time.
 - Real-time decoding at < 1 µs per round: FPGA first, then an ASIC. The exact software decoder is the reference.
-  Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.1× of the exact decoder's
+  Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)
-  version (`StreamingUnionFind`): at d = 7 it is within 1.16x of batch union-find once the window extends about d
-  rounds past the commit region. In software it takes 1.5-1.8 us per committed round against a 0.73 us round. Open:
+  version (`StreamingUnionFind`): at d = 7 it is within 1.08x of batch union-find once the window extends about d
+  rounds past the commit region. In software it takes 1.7-1.8 us per committed round against a 0.73 us round. Open:
   the hardware (and a faster, pipelined window scheme).
 - Wiring: about 380 coaxial lines at distance 7. High-density flex lines or multiplexed flux control are needed before
   this chip can be operated.
@@ -218,8 +218,8 @@ the chip in the same data file.
   assumptions.
 - An impact veto: per-shot impact injection, a sliding space-time window veto calibrated to a false-veto rate, and the
   floor with shot-by-shot discard or a latched hold. See `docs/design/impact-veto.md`.
-- Linear-time fault enumeration: setup cost linear in the number of rounds (Gamma-1, d = 7, 50 rounds: 1.4 s against
-  44 s for the 0.4 routine on four threads).
+- Linear-time fault enumeration: setup cost linear in the number of rounds (Gamma-1, d = 7, 50 rounds: 1.3 s against
+  42 s for the 0.4 routine on four threads).
 
 **Main risks.**
 - Wiring scale (above).

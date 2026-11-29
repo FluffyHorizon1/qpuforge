@@ -10,7 +10,7 @@ the commands below to reproduce them.
 | `designs/gamma1/gamma1_review.{json,txt}`, `gamma1.json`, `GF97.gds` | `gamma1_review 100000` (`.txt` = stdout and stderr) | same | g++ 13.3.0 | 4 (informational) | 2026-11-28T07:08:45Z | 2205 s (in parallel) |
 | `designs/beta1/BETA-1.md`, `designs/gamma1/GAMMA-1.md` | `python3 tools/fill_spec.py beta`, `python3 tools/fill_spec.py gamma` (review JSON + template) | `fill_spec.py` and templates as committed with them | — | — | — | — |
 | `results/design_study.{csv,txt}` | `design_study > results/design_study.txt` from the repository root (default: 300 trajectories; the program writes the CSV itself) | `802ceb7d5cb230879c79d054633b23bc422938f5` | g++ 13.3.0 | 4 (informational) | 2026-11-27 (time not recorded) | 31 s |
-| `results/test_output.txt` | `test_qpuforge` (no arguments: every group in turn, in one process; 500 checks, 0 failed) | `8de7512` (clean tree a0a5686: `main` after #21 and #24) | g++ 13.3.0 | 4 (informational) | 2026-11-28T05:47:52Z | 918 s |
+| `results/test_output.txt` | `test_qpuforge` (no arguments: every group in turn, in one process; 717 checks in 48 groups, 0 failed) | `fdc946928530c37b115b14c2ed1c272a9a43ff29` (clean tree: `main` after #51 and #52) | g++ 13.3.0 | 4 (informational) | 2026-11-28T21:43:56Z | 1111 s |
 | `designs/alpha1-v11/layout_cells.json` | `qpuforge gds designs/alpha1-v11/alpha1_v11.json <out.gds> --cells <cells.json> --synthesize --from designs/alpha1-v11/layout_cells.json` (warm start from the previous committed cell file, `git show 0629252:designs/alpha1-v11/layout_cells.json`), output copied to the committed path | `xmon` with the SQUID ground lead (`layout.hpp` as in `b889856` minus the XY-line move, which does not enter the cells) | g++ 13.3.0 | 2 | 2026-11-28T05:00Z | 1318 s (two syntheses in parallel) |
 | `designs/beta1/layout_cells.json` (also used by GF-97) | same, with `designs/beta1/beta1.json` and the previous committed Beta-1 cell file | same | g++ 13.3.0 | 2 | 2026-11-28T05:00Z | 1301 s |
 | `designs/alpha1-v11/AF17_v11.gds` | `qpuforge gds designs/alpha1-v11/alpha1_v11.json designs/alpha1-v11/AF17_v11.gds --cells designs/alpha1-v11/layout_cells.json --cell AF17_V11` (exit status 0: DRC and connectivity clean) | `da83b64` (clean tree; `layout.hpp` unchanged since) | g++ 13.3.0 | — | 2026-11-28T05:05:02Z | 208 s |
@@ -20,7 +20,7 @@ the commands below to reproduce them.
 | `results/surgery_study.{txt,json}` | `OMP_NUM_THREADS=4 surgery_study 100000` (CZ model v4; the qubits that join at a merge are prepared just in time, so every figure of an operation with a merge differs from the `c772823` run, where they waited from the start of the program) | `9bce7852e505a8185fbe58d52d27ff646fa52047` (`scs-bot/surgery-next`; clean tree, fresh build directory) | g++ 13.3.0 | 4 (informational) | 2026-11-28T21:46:25Z | 4673 s |
 | `results/cz_cache.json` | `qpuforge cz designs/alpha1-v11/alpha1_v11.json --cache results/cz_cache.json` from an empty cache (16 calibrations simulated); every review reuses it (0 simulated, 16 cached) | CZ model version 4 (`pulse.hpp` and `src/` as committed with this file) | g++ 13.3.0 | 2 | 2026-11-28T01:32:18Z | 259 s |
 | `results/alpha1_review.{json,txt}` (= `designs/alpha1/alpha1_review.{json,txt}`), Alpha-1 v1.0, **historical: pre-PR #2 model, not regenerated** (see `designs/alpha1/README.md`) | `alpha1_review` (default: 100000 frame shots, 300 statevector shots) | binary `examples/alpha1_review` as committed in `3fe4d23` (not rebuilt from source; see below) | g++ 13.3.0 (Ubuntu 24.04), built with AVX-512/FMA code generation, i.e. not the CMake flags | 2 | 2026-11-25 (not recorded) | 421 s |
-| `results/decoder_study.{json,txt}` | `decoder_study 100000` (`OMP_NUM_THREADS=4 ./build/decoder_study 100000`) | `86bfdab97c68960fa308e82c6ca28d914abf1a47` (clean tree) | g++ 13.3.0 | 4 (informational) | 2026-11-28T02:28:50Z | 2671 s |
+| `results/decoder_study.{json,txt}` | `decoder_study 100000` (`OMP_NUM_THREADS=4 ./build/decoder_study 100000`) | `fdc946928530c37b115b14c2ed1c272a9a43ff29` (clean tree) | g++ 13.3.0 | 4 (informational) | 2026-11-28T21:23:55Z | 2829 s |
 | `results/decoder_sweeps.{json,txt}` | `decoder_sweeps` (`OMP_NUM_THREADS=4 ./build/decoder_sweeps`) | `5e69544f153985be9ae2b042b467f762f06f85d2` (clean tree) | g++ 13.3.0 | 4 (informational) | 2026-11-28T02:30:44Z | 57 s |
 | `results/decoder_study2.{json,txt}` | `decoder_study2 100000` (`OMP_NUM_THREADS=4 ./build-study/decoder_study2 100000`, in a clean checkout of the source commit with a build directory configured there) | `07ecada6e054b092ed907f549bf3c7f064466bed` (clean tree; the commits after it that add these results and their notes change documents only, so the study's code is the same at the branch head. A run at `ee8efec`, before two printed descriptions were corrected in `07ecada`, gave the same value in every JSON field but the run time, commit and date; it is not committed) | g++ 13.3.0 | 4 (informational) | 2026-11-28T21:28:11Z | 5902 s |
 | `results/flux_distortion_study.{txt,json}` | `flux_distortion_study` (`OMP_NUM_THREADS=2 ./build/flux_distortion_study`; pulse simulations only, no Monte Carlo; CZ model v4) | `a1fcda1d95b8428bac9372e0f5a6ff4a9c4de4f7` (clean tree) | g++ 13.3.0 | 2 (informational) | 2026-11-28T10:40:55Z | 976 s |
@@ -30,9 +30,8 @@ the commands below to reproduce them.
   commit: each review JSON says `source_commit: ae46662…`, `source_tree_dirty: false`. Its review and layout code is the
   code of `56ba3e4`, where an earlier run of the same three reviews gave the same output except for the machine-dependent
   fields. `results/design_study.*` does not use the pulse-level CZ or the layout and is kept from `802ceb7`.
-  `results/test_output.txt` was not regenerated for PR #28: it is `main`'s, made from `8de7512` (clean tree a0a5686, which
-  `main` has after #21 and #24): its 500 checks are `main`'s. With the four checks this PR adds, `test_qpuforge` runs 504
-  (the per-group counts of a full ctest run on g++ 14.2 sum to 504, 0 failed).
+  `results/test_output.txt` was not regenerated for PR #28; it has since been regenerated from `fdc9469` (the table
+  above).
 - **Source stamp.** The review and study programs write the commit they were built from into their JSON
   (`provenance.source_commit`), and `provenance.source_tree_dirty`: `true` if tracked files differed from that commit
   when the program was built (untracked files do not count). The stamp is taken by every build that brings a
@@ -113,7 +112,5 @@ the commands below to reproduce them.
   `leak_weight` 10; `docs/design/cz-leakage.md`). The cache keys encode all of these, and a cache from another model
   version is rejected. 15 of the 16 entries are bit-identical to version 2.
 - **GDS dates:** the GDS files carry the real write date; the previews are rendered from them by `tools/gds_preview.py`.
-- **Test log:** `results/test_output.txt` is the output of `test_qpuforge` (all groups, serial) built from `8de7512`
-  (tree a0a5686, which `main` has after #21 and #24): 500 checks passed, 0 failed.
-  The `flux_predistortion` group (32 checks, `fluxline.hpp`) was added after this log; it has not been regenerated
-  for it.
+- **Test log:** `results/test_output.txt` is the output of `test_qpuforge` (all groups, serial) built from `fdc9469`
+  (clean tree, `main` after #51 and #52): 717 checks in 48 groups passed, 0 failed.

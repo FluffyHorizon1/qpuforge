@@ -9,9 +9,11 @@
 //   gate_flux_reach     flux-reach gate on the committed AF-17 v1.1 mask (hard)
 //   fab_gates_measure   the same numbers on AF-17, printed; passes unless the measurement cannot be made
 //
-// A violation prints "FAIL " and the program exits 1. The AF-17 gates that fail on the committed mask by design are
-// registered WILL_FAIL in CMakeLists.txt: TEMPORARY hard gates pending the scs-bot/fab-readiness geometry, not relaxed
-// gates. Remove WILL_FAIL (and the expected_fail label) when that geometry lands, so that a regression fails CI.
+// A violation prints "FAIL " and the program exits 1. An AF-17 gate that has fully run (after its AF-17 count asserts)
+// and found a violation also prints "GATE_VIOLATION <gate> AF-17 <value>". The committed mask fails these gates by
+// design, so CMakeLists.txt registers them with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" (no WILL_FAIL: a crash or an
+// early exit prints no such line and fails): TEMPORARY hard gates pending the scs-bot/fab-readiness geometry, not
+// relaxed gates. When that geometry lands, drop the regex and the expected_fail label so the gate is a normal exit-0 test.
 //
 // Run:  test_fab_gates mutants | lvs | strap | flux | measure
 #include "qpuforge/qpuforge.hpp"
@@ -181,13 +183,31 @@ static int run_chip(const std::string& gate) {
     std::printf("[gate_%s] %s on the committed AF-17 v1.1 mask (hard gate)\n", gate.c_str(),
                 gate == "lvs" ? "LVS plane-ground rule" : gate == "strap" ? "strap load / inductance gate" : "flux-reach gate");
     ChipLayout L; if (!load_af17(L)) return 1;
+    const int setup_failures = g_fail;                 // the AF-17 count asserts above: no GATE_VIOLATION after any of them fails
     const FabGates G = fab_gates(L, gate == "flux" ? &kFluxMesh : nullptr);
     print("AF-17", G);
-    if (gate == "lvs") GATE(G.lvs_ok(), "AF-17: LVS plane-ground rule violated (%zu offenders listed)", G.lvs_offenders.size());
-    if (gate == "strap") GATE(G.strap_ok(), "AF-17: strap gate violated: max returns per strap %d (limit %d), %.1f pH in %s (limit %.0f pH)", G.max_returns_per_strap,
-                              kMaxReturnsPerStrap, G.max_path_pH, G.worst_path.c_str(), kMaxReturnStrap_pH);
-    if (gate == "flux") GATE(G.flux_ok(), "AF-17: %d of %d flux lines need more than %.1f mA for Phi0/2 (largest %.3g mA, %s)", G.flux_too_far, G.flux_qubits,
-                             kMaxHalfFluxQuantum_mA, G.max_I_half_mA, G.worst_flux.c_str());
+    // A gate that has fully run and found a violation prints "GATE_VIOLATION <gate> <chip> <value>": CTest requires that
+    // line (PASS_REGULAR_EXPRESSION) while the gate is an expected failure, so a crash or an early exit cannot pass.
+    bool ok = true; char value[96] = "";
+    if (gate == "lvs") {
+        ok = G.lvs_ok();
+        GATE(ok, "AF-17: LVS plane-ground rule violated (%zu offenders listed)", G.lvs_offenders.size());
+        std::snprintf(value, sizeof value, "%d/%d-qubit-SQUIDs-on-plane,%d/%d-coupler,%d/%d-flux-shorts,%d-junctions-on-lines", G.qubit_squids_on_plane, G.qubit_squids,
+                      G.coupler_squids_on_plane, G.coupler_squids, G.flux_shorts_on_plane, G.flux_lines, G.junctions_on_lines);
+    } else if (gate == "strap") {
+        ok = G.strap_ok();
+        GATE(ok, "AF-17: strap gate violated: max returns per strap %d (limit %d), %.1f pH in %s (limit %.0f pH)", G.max_returns_per_strap,
+             kMaxReturnsPerStrap, G.max_path_pH, G.worst_path.c_str(), kMaxReturnStrap_pH);
+        std::snprintf(value, sizeof value, "%.0fpH,%d-returns-per-strap", G.max_path_pH, G.max_returns_per_strap);
+    } else {
+        ok = G.flux_ok();
+        GATE(ok, "AF-17: %d of %d flux lines need more than %.1f mA for Phi0/2 (largest %s mA, %s)", G.flux_too_far, G.flux_qubits,
+             kMaxHalfFluxQuantum_mA, fmt_mA(G.max_I_half_mA).c_str(), G.worst_flux.c_str());
+        const std::string I = fmt_mA(G.max_I_half_mA);
+        std::snprintf(value, sizeof value, "%s%s,%d/%d-lines-too-far", I.c_str(), I == "inf" ? "" : "mA", G.flux_too_far, G.flux_qubits);
+    }
+    const std::string name = gate == "lvs" ? "lvs_plane" : gate == "strap" ? "strap_load" : "flux_reach";
+    if (!ok && setup_failures == 0) std::printf("GATE_VIOLATION %s AF-17 %s\n", name.c_str(), value);
     return g_fail ? 1 : 0;
 }
 

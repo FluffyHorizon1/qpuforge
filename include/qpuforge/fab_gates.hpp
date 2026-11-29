@@ -5,7 +5,7 @@
 // Not in qpuforge.hpp; include it with layout.hpp. These gates are HARD: nothing here is relaxed to make a mask pass.
 // The masks committed on main (AF-17 v1.1) fail the LVS and strap gates by design (the shared ground bridge of the
 // review, docs/design/mask-connectivity.md) until the corrected geometry of scs-bot/fab-readiness lands; the CTest
-// entries that run them on AF-17 are registered WILL_FAIL until then (see CMakeLists.txt, tests/test_fab_gates.cpp).
+// entries that run them on AF-17 are registered as expected failures (PASS_REGULAR_EXPRESSION "GATE_VIOLATION") until then (see CMakeLists.txt, tests/test_fab_gates.cpp).
 #pragma once
 #include "qpuforge/layout.hpp"
 #include <algorithm>
@@ -20,9 +20,9 @@ namespace qpuforge::layout {
 // line end). A strap shared by two returns is the "shared ground bridge" finding: the qubit plasma current and the flux
 // line's 50-ohm return through one inductance.
 inline constexpr int kMaxReturnsPerStrap = 1;
-// Strap inductance: the series strap inductance in any circuit's return path at most kMaxReturnStrap_pH. ASSUMPTION
-// (not from a measurement or a foundry rule): 30 pH, about 0.3 % of a 9 nH junction inductance, the size of a single
-// short bridge (~50 um x 10 um). To be replaced by a value from the T1 budget of the shared-return channel.
+// Strap inductance: the series strap inductance in any circuit's return path at most kMaxReturnStrap_pH = 30 pH:
+// Finnian's decision, 29 Nov 2026 (about 0.3 % of a 9 nH junction inductance, the size of a single short bridge,
+// ~50 um x 10 um).
 inline constexpr double kMaxReturnStrap_pH = 30.0;
 // Strap metal thickness for the inductance estimate. ASSUMPTION: 0.5 um, a typical airbridge film; not modelled in GDS.
 inline constexpr double kStrapThickness_um = 0.5;
@@ -60,6 +60,7 @@ struct FabGates {
     double max_I_half_mA{0};
     std::string worst_flux, flux_note;
 
+    // coupler SQUIDs must sit on plane metal like qubit SQUIDs: Finnian's decision, 29 Nov 2026
     bool lvs_ok() const {
         return junctions_landed == junctions && junction_owner_errors == 0 && junctions_on_lines == 0 && qubit_squids_on_plane == qubit_squids &&
                coupler_squids_on_plane == coupler_squids && flux_shorts_on_plane == flux_lines && flux_returns_continuous == flux_lines;
@@ -145,6 +146,11 @@ inline FabGates fab_gates(const ChipLayout& L, const MeshOptions* flux_mo = null
     return G;
 }
 
+// a current for the report: "inf" when no current reaches the loop (flux_coupling's 1e300 sentinel)
+inline std::string fmt_mA(double mA) {
+    if (!(mA < 1e299)) return "inf";
+    char b[32]; std::snprintf(b, sizeof b, "%.3g", mA); return b;
+}
 inline std::string fab_gates_summary(const FabGates& G) {
     char b[1024];
     std::snprintf(b, sizeof b,
@@ -158,8 +164,8 @@ inline std::string fab_gates_summary(const FabGates& G) {
                   G.worst_path.empty() ? "-" : G.worst_path.c_str(), kMaxReturnStrap_pH, G.unreachable_grounds);
     std::string s = b;
     if (G.flux_evaluated) {
-        std::snprintf(b, sizeof b, "\nflux-reach gate %s: %d flux lines, %d above %.1f mA for Phi0/2, largest %.3g mA (%s)%s%s", G.flux_ok() ? "PASS" : "FAIL",
-                      G.flux_qubits, G.flux_too_far, kMaxHalfFluxQuantum_mA, G.max_I_half_mA, G.worst_flux.empty() ? "-" : G.worst_flux.c_str(),
+        std::snprintf(b, sizeof b, "\nflux-reach gate %s: %d flux lines, %d above %.1f mA for Phi0/2, largest %s mA (%s)%s%s", G.flux_ok() ? "PASS" : "FAIL",
+                      G.flux_qubits, G.flux_too_far, kMaxHalfFluxQuantum_mA, fmt_mA(G.max_I_half_mA).c_str(), G.worst_flux.empty() ? "-" : G.worst_flux.c_str(),
                       G.flux_note.empty() ? "" : "; ", G.flux_note.c_str());
         s += b;
     }

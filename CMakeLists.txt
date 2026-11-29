@@ -16,7 +16,7 @@ endif()
 # enough to change eps from 0.01200 to 0.01223 at 8 threads (see results/PROVENANCE.md).
 # Every target, including the fp_contract guard, must use this list (see tests/check_fp_contract_flags.cmake).
 set(QPUFORGE_COMPILE_OPTIONS -Wall -Wextra -O3 -ffp-contract=off)
-foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
+foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)
   list(GET parts 1 src)
@@ -58,7 +58,7 @@ target_compile_definitions(qpuforge_git_stamp PUBLIC QPUFORGE_GIT_STAMP)   # git
 target_compile_options(qpuforge_git_stamp PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
 # Every program that includes git_stamp.hpp (through review_io.hpp) belongs in this list. One that is left out says
 # "unknown" in its outputs; the CTest guard git_stamp_wiring fails for it.
-foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study flux_distortion_study)
+foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study flux_distortion_study cz_spectator_study)
   target_link_libraries(${name} PRIVATE qpuforge_git_stamp)
 endforeach()
 # the materials group reads its forge.materials.v0 sidecar fixtures from the source tree
@@ -360,6 +360,8 @@ list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")
 list(APPEND QPUFORGE_TESTS "materials:unit")
 # q18 opt-in flux-line distortion term (docs/design/flux-line-distortion.md); reads a copy of results/cz_cache.json
 list(APPEND QPUFORGE_TESTS "flux_line:pulse")
+# q36 CZ with spectator qubits (docs/design/cz-spectators.md): decoupled limit, Landau-Zener, opt-in term; reads a copy of results/cz_cache.json
+list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
 foreach(t ${QPUFORGE_TESTS})

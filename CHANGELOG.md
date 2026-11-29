@@ -54,7 +54,26 @@ A model of the flux lines and of their digital correction (`fluxline.hpp`), and 
 Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> `results/flux_distortion_study.{txt,json}`,
 `docs/design/flux-line-predistortion.md`). The calibration does not use the model: no cache entry or review number changes.
 
+The CZ with its spectator qubits (issue #36, `spectator.hpp`, `docs/design/cz-spectators.md`): the calibrated pair pulse
+run with the nearest neighbours of mover and target, each behind its own parked coupler, against the pair-only model and
+the analytic Landau-Zener term. It finds one channel the pair model misses: with the target at 5.11 GHz and a mover
+neighbour at 5.29 GHz, |2_m 1_s> and |1_m 2_s> are 40 MHz apart during the flat top, and the CZ leaks 4-5e-4 per gate
+(4 of 24 Alpha-1 v1.1 pairs). An opt-in budget term (`tunable_coupler.spectators`, off by default) adds the simulated
+spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_spectator_study.cpp` ->
+`results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
+
 ### Added
+- `spectator.hpp` (included by `pulse.hpp`): `SpectatorQubit`, `make_spectator`, `designed_g12`, `SpectatorCZSystem`
+  (pair + k spectators with their couplers; parity blocks; optional cap on the summed level number), `spectator_dressed`,
+  `spectator_cz_crossing`, `carry_pulse` (moves the calibrated interaction flux by the shift of the |11>-|20> crossing),
+  `simulate_cz_spectators` (dense or Chebyshev propagation; pair-block, traced and whole-register metrics),
+  `process_fidelity_free_z`, `cz_err_2q_free_z`, `spectator_crossing` (one Landau-Zener passage, simulated and predicted),
+  `cz_spectator_term`.
+- `device.hpp`: `SpectatorCZSpec` / `ChipDesign::spectators` (design JSON `tunable_coupler.spectators`, written only when
+  enabled). `pulse.hpp`: `CZCalibration::spectators_modeled`, `err_spectator`, `leak_spectator_sim` (calibration JSON
+  keys only when enabled); `qpuforge cz` reports the term when on.
+- `examples/cz_spectator_study.cpp` (no smoke test; `--smoke` runs a reduced set).
+- Tests: group `cz_spectators` (label `pulse`, 21 checks, 155 s on 16 threads with g++ 16.2.0; the whole `pulse` label 317 s).
 - `fluxline.hpp`:
   - `FluxLine` (first-order sections, `FluxSection`, in cascade with the step response 1 + a exp(-t / tau), a
     single-pole low-pass, a delay), `FluxLineFilter` (its response to a held drive in closed form), `FluxAwg` (sample-and-hold, DAC resolution),

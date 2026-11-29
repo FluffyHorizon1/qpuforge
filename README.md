@@ -99,6 +99,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ./build/gamma1_review          # Gamma-1 review       -> designs/gamma1/gamma1_review.json
 ./build/surgery_study          # lattice surgery      -> results/surgery_study.{txt,json}
 ./build/flux_distortion_study  # flux-line requirements -> results/flux_distortion_study.{txt,json}
+./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
 python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data (also: gamma)
 ```
 
@@ -202,6 +203,11 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   (36.2 vs 34.9 MHz). The designed g12 nulls the parked exchange (< 1e-5 MHz). Calibrated CZ: 40 ns, 1−F = 1.0e-4,
   leakage 6.6e-5, |φ−π| < 2e-3. Halving dt changes F by 6e-7. With 4/4/4 levels, one more coupler level changes the CZ
   phase by 6e-5 rad and one more qubit level by 2e-4 rad. The earlier default of 3 coupler levels was off by 4e-3 rad.
+* CZ with spectators (`spectator.hpp`): with the spectators decoupled, every spectator state reproduces `simulate_cz`
+  (1e-13 in F and leakage, 1e-11 rad, k = 1 and 2), and the deviation falls smoothly as the couplings are scaled to zero.
+  One Landau-Zener passage through a constructed mover-spectator crossing matches π²Δ²/v to 0.03 %, and
+  `calibrate_chip_cz`'s analytic formula is within 1.3 % of two passages. The dense and Chebyshev propagators agree to
+  1e-11; the cap on the summed level number changes F by 6e-9.
 * Flux lines: the partial fractions of a cascade with a low-pass match a step-by-step integration of the sections (8e-7), and
   a section followed by its inverse is the identity. A pulse keeps its area through a line, and two pulses give the sum of
   each. Predistortion at 1 GS/s is exact for one section. The CZ on a drive reproduces `simulate_cz` (3e-16). A slow 1 %
@@ -371,8 +377,9 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
 See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on the tooling side:
 
 1. Full-wave/FEM cross-check of the cells; participation ratios → TLS-limited T1 per element.
-2. Multi-qubit pulse simulation of spectator crossings; a net-zero (bipolar) CZ and a flux-line term in the calibration
-   (the line model and its study are in `fluxline.hpp`).
+2. Simultaneous CZs on neighbouring pairs and flux-line tails in the spectator model (the single-CZ spectator model and
+   its opt-in budget term are in `spectator.hpp`, docs/design/cz-spectators.md); a net-zero (bipolar) CZ and a
+   flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
 3. For the streaming union-find decoder: a synthesis of the parallel-growth design to test the timing assumptions of
    its cost model, and its tail under bursts. For lattice surgery: routes with bends and a router for more than three
    patches, a correlated decoder fast enough for real time, and a layout for the patches and their routing region.

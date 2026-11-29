@@ -376,3 +376,59 @@ foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_dis
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(smoke_${name} PROPERTIES LABELS smoke TIMEOUT 1800)
 endforeach()
+
+# Opt-in GPU frame sampler (docs/design/gpu-frame-sampler.md): -DQPUFORGE_GPU=ON. Off by default, so the CPU build, CI
+# and every committed result are unaffected. The CUDA library is built by nvcc as a shared library with a plain C
+# interface (include/qpuforge/frame_gpu_abi.h), because on Windows nvcc needs MSVC as its host compiler while the rest
+# of the project may be built with another compiler. -fmad=false is the device counterpart of -ffp-contract=off.
+# run_memory_frame then samples on the GPU when FrameRunOptions::gpu is 1 or the environment has QPUFORGE_FRAME_GPU=1;
+# its result is the same bit for bit (CTest gpu_frame_equivalence).
+option(QPUFORGE_GPU "Build the opt-in CUDA frame sampler (needs nvcc)" OFF)
+if(QPUFORGE_GPU)
+  find_program(QPUFORGE_NVCC nvcc HINTS ENV CUDA_PATH PATH_SUFFIXES bin REQUIRED)
+  set(QPUFORGE_CUDA_ARCH "61" CACHE STRING "CUDA compute capability to build for, without the dot (61: Pascal, e.g. GTX 1080)")
+  set(QPUFORGE_NVCC_CCBIN "" CACHE PATH "nvcc host compiler (-ccbin); empty: nvcc's default (on Windows the installed MSVC)")
+  set(nvcc_flags -O3 -std=c++17 -fmad=false -shared -gencode arch=compute_${QPUFORGE_CUDA_ARCH},code=[sm_${QPUFORGE_CUDA_ARCH},compute_${QPUFORGE_CUDA_ARCH}]
+      -I${CMAKE_CURRENT_SOURCE_DIR}/include)
+  if(QPUFORGE_NVCC_CCBIN)
+    list(APPEND nvcc_flags -ccbin ${QPUFORGE_NVCC_CCBIN})
+  endif()
+  if(WIN32)
+    set(gpu_lib ${CMAKE_CURRENT_BINARY_DIR}/qpuforge_gpu.dll)
+    set(gpu_implib ${CMAKE_CURRENT_BINARY_DIR}/qpuforge_gpu.lib)
+    # static C runtime, as in nvcc's static cudart: the DLL needs only the NVIDIA driver at run time
+    list(APPEND nvcc_flags -Xcompiler /MT)
+  else()
+    set(gpu_lib ${CMAKE_CURRENT_BINARY_DIR}/libqpuforge_gpu.so)
+    set(gpu_implib ${gpu_lib})
+    list(APPEND nvcc_flags -Xcompiler -fPIC)
+  endif()
+  add_custom_command(OUTPUT ${gpu_lib}
+    COMMAND ${QPUFORGE_NVCC} ${nvcc_flags} -o ${gpu_lib} ${CMAKE_CURRENT_SOURCE_DIR}/gpu/frame_sampler.cu
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gpu/frame_sampler.cu ${CMAKE_CURRENT_SOURCE_DIR}/include/qpuforge/frame_gpu_abi.h
+    COMMENT "nvcc: CUDA frame sampler (sm_${QPUFORGE_CUDA_ARCH})"
+    VERBATIM)
+  add_custom_target(qpuforge_gpu_build DEPENDS ${gpu_lib})
+  add_library(qpuforge_gpu SHARED IMPORTED)
+  set_target_properties(qpuforge_gpu PROPERTIES IMPORTED_LOCATION ${gpu_lib} IMPORTED_IMPLIB ${gpu_implib})
+  target_link_libraries(qpuforge INTERFACE qpuforge_gpu)
+  target_compile_definitions(qpuforge INTERFACE QPUFORGE_GPU)
+  add_executable(test_gpu_frame tests/test_gpu_frame.cpp)
+  target_link_libraries(test_gpu_frame PRIVATE qpuforge)
+  target_compile_options(test_gpu_frame PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+  target_compile_definitions(test_gpu_frame PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  # every program links the library, so every program waits for it
+  get_property(all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(t ${all_targets})
+    get_target_property(type ${t} TYPE)
+    if(type STREQUAL "EXECUTABLE")
+      add_dependencies(${t} qpuforge_gpu_build)
+    endif()
+  endforeach()
+  add_test(NAME gpu_frame_equivalence COMMAND test_gpu_frame)
+  # the same with a one-entry run list, so that every shot with leakage falls back to the CPU sampler
+  add_test(NAME gpu_frame_fallback COMMAND test_gpu_frame)
+  set_tests_properties(gpu_frame_fallback PROPERTIES ENVIRONMENT QPUFORGE_FRAME_GPU_RUN_CAP=1)
+  set_tests_properties(gpu_frame_equivalence gpu_frame_fallback PROPERTIES LABELS gpu FAIL_REGULAR_EXPRESSION "FAIL "
+                       SKIP_REGULAR_EXPRESSION "gpu_frame_equivalence: skipped")
+endif()

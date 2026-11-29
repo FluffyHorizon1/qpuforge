@@ -15,16 +15,29 @@ Profile of `run_memory_frame` (single thread, g++ `-O3 -ffp-contract=off`, the r
 
 Decoding is the remaining 7-9 %. The sampler works on bytes (Pauli frames, leakage flags) and draws from a
 per-shot counter-keyed xoshiro256 stream (`frame_shot_seed`, docs/design/deterministic-mc.md), so every shot is
-independent: one GPU thread per shot. The decoder stays on the CPU.
+independent: one GPU thread per shot. The decoder stays on the CPU. `run_surgery_frame` shares `sample_shot` and uses
+the same device path.
 
 ## Design
 
 - `gpu/frame_sampler.cu`: `frame_detail::sample_shot` transcribed line by line (same draws in the same order, same
-  short-circuits, same left-to-right sums), without the herald and impact hooks. Built with `-fmad=false`, the device
+  short-circuits, same left-to-right sums), including the herald and impact hooks. Built with `-fmad=false`, the device
   counterpart of `-ffp-contract=off`. Every remaining floating-point operation is an IEEE add, multiply, compare or exact
   integer-to-double conversion, which the device rounds as the host does.
-- The one transcendental of `sample_shot`, the seepage probability `1 - exp(-duration * rate)`, does not depend on the
-  shot; the host evaluates it and passes the table in, so the device never calls `exp`.
+- The device never calls `exp`. The seepage probability `1 - exp(-duration * rate)` does not depend on the shot; the
+  host evaluates it once and passes the table in.
+- Heralds (`FrameRunOptions::herald`): one draw from the shot's stream after each measure-qubit measurement, as on the
+  host. The device returns, per shot, one flag per classical bit and the count of heralds whose qubit was leaked; the
+  host rebuilds the heralded list in program order (the order `sample_shot` appends it in, which the decoder's weight
+  rules see). A program that measures a classical bit twice would need more than a flag and samples on the CPU (none
+  of the current builders does).
+- Impact injection (`FrameRunOptions::impact`): the impact's draws come from a second per-shot generator
+  (`impact_shot_seed`) and its channel probabilities need `exp` of shot-dependent arguments. The host draws each shot's
+  onset (`frame_detail::impact_onset`, the same code `run_memory_frame` uses), and for every impacted shot evaluates
+  the channel of every qubit in every slice from the onset on (`impact_active`, `impact_decay`, `impact_channel`, also
+  shared with `sample_shot`, OpenMP-parallel over shots). The device gets the table and the impact generator's state
+  after the onset draws, and makes the same draws against the same probabilities. Tables are built for groups of shots
+  of at most 2^23 entries (about 140 MB), one `qf_gpu_sample` call per group.
 - `include/qpuforge/frame_gpu_abi.h`: a plain C interface with fixed-width types, because on Windows nvcc needs MSVC
   while the project is built with g++ (or any other compiler). The library links the CUDA runtime statically and
   needs only the NVIDIA driver at run time.
@@ -34,21 +47,38 @@ independent: one GPU thread per shot. The decoder stays on the CPU.
   run list of (moment, leaked data, leaked measure) changes per shot and the host replays the additions in the CPU's
   order. A shot whose run list does not fit (32 entries) is sampled again on the CPU with `sample_shot`, which gives
   the same result because its stream depends only on (seed, shot).
-- Selection: `FrameRunOptions::gpu` (1 on, 0 off, -1: on if `QPUFORGE_FRAME_GPU=1`). Runs with heralds or impact
-  injection always sample on the CPU and say so on stderr.
+- Users: `run_memory_frame` (every option: heralds with any weight rule, impact injection, veto, streaming decoder,
+  per-shot records) and `run_surgery_decoders` / `run_surgery_frame`. `run_stream_profile` still samples on the CPU.
+- Selection: `FrameRunOptions::gpu`, and the `gpu` argument of `run_surgery_frame` / `run_surgery_decoders` (1 on, 0
+  off, -1: on if `QPUFORGE_FRAME_GPU=1`). If the device cannot be used the run samples on the CPU and says so on stderr.
 
 ## Exactness
 
 The GPU path gives the same result **bit for bit**:
 
-- `gpu_frame_equivalence` (CTest, GPU builds): eight setups (Alpha-1 v1.1 leakage variants incl. DQLR with transfer,
-  memory X, 50 rounds without leakage removal, Beta-1 d = 5, Gamma-1 d = 7). Shot by shot: flips, leakage-injection
-  counts and leaked-time sums; end to end: every `MemoryResult` field except the wall-clock decode time. 64 checks.
+- `gpu_frame_equivalence` (CTest, GPU builds), 243 checks:
+  - eight memory setups without hooks (Alpha-1 v1.1 leakage variants incl. DQLR with transfer, memory X, 50 rounds
+    without leakage removal, Beta-1 d = 5, Gamma-1 d = 7);
+  - ten memory setups with hooks: heralds with footprint, detector-rule and derived weights, a low-fidelity herald not
+    used by the decoder, derived heralds with DQLR transfer; impact injection local (p_shot 0.1, radius 1.5), chip-wide
+    with decay and dephasing (p_shot 0.5, a burst that ends within the shot), with a calibrated veto; heralds + impacts
+    + veto on Alpha-1 v1.1 d = 3, heralds + impacts on Beta-1 d = 5 (5k-20k shots each, up to 9929 impacted shots);
+  - three surgery operations with leakage on (d = 3 ZZ measurement, d = 3 CNOT, XX through a routing strip of 3),
+    5000 shots each, every surgery decoder.
+
+  Shot by shot: flips, leakage-injection counts, leaked-time sums, the heralded bits in order and the herald counts,
+  against `sample_shot` with the same hooks. End to end: every `MemoryResult` field except the wall-clock times (herald,
+  impact and veto tallies and the veto histogram included) and the per-shot `ShotRecord`; every `SurgeryResult` field
+  except `decode_ns`.
 - `gpu_frame_fallback`: the same with a one-entry run list (`QPUFORGE_FRAME_GPU_RUN_CAP=1`), so every shot with
-  leakage takes the CPU fallback (304-1064 shots per case); still identical.
-- The whole suite with `QPUFORGE_FRAME_GPU=1` (every `run_memory_frame` on the GPU), `determinism` and
-  `determinism_env` included: the same results as the CPU build.
-- Soaks: more than 400 million GPU-sampled shots compared with the CPU sampler, 0 differences.
+  leakage takes the CPU fallback (with its herald and impact hooks); still identical.
+- `gpu_frame_digest`: the `test_determinism` digest (memory with fixed and derived heralds, DQLR transfer, streaming
+  decoder, impact injection with a calibrated veto; surgery ZZ, CNOT and routing strip with every decoder) with
+  `QPUFORGE_FRAME_GPU=0` and `=1`: identical. The CPU build's digest is also byte-identical to that of the CPU build
+  before this change.
+- Before heralds, impacts and surgery moved over (#55): the whole suite with `QPUFORGE_FRAME_GPU=1`, and soaks of more
+  than 400 million GPU-sampled shots without hooks, 0 differences. No soak was run for the hook paths; their coverage
+  is the tests above.
 
 ## Measured speed (GTX 1080, i7-7820X, 16 OpenMP threads)
 
@@ -61,14 +91,30 @@ The GPU path gives the same result **bit for bit**:
 With the sampler on the GPU, CPU-side decoding and host work dominate again, so a faster card (or an overclock:
 +16-20 % sampler throughput measured) changes the end-to-end time little.
 
+Sampling only, as printed by `gpu_frame_equivalence` (CPU: `sample_shot` on one thread; GPU: `frame_gpu::sample`
+including transfers and, for impacts, the host-side tables built with 16 OpenMP threads):
+
+| case | shots | CPU, 1 thread | GPU |
+|---|---|---|---|
+| Alpha-1 v1.1 d = 3, 25 rounds, heralds | 20000 | 3.13 s | 0.05 s |
+| Alpha-1 v1.1 d = 3, 25 rounds, impacts p_shot 0.1, local | 20000 | 3.81 s | 0.58 s |
+| Alpha-1 v1.1 d = 3, 25 rounds, impacts p_shot 0.5, chip-wide | 20000 | 5.93 s | 2.30 s |
+| surgery d = 3 ZZ | 5000 | 0.25 s | 0.02 s |
+| surgery d = 3 CNOT | 5000 | 0.73 s | 0.05 s |
+
+Heralds cost the device almost nothing. With impacts, the host's tables (two `exp` per qubit and slice of every
+impacted shot, the same evaluations the CPU sampler makes) dominate, so the gain shrinks as p_shot grows.
+
 ## Limits
 
-- Heralds and impact injection are CPU-only; so is `run_surgery_frame` (it shares `sample_shot` and is the natural
-  next user).
-- The device code is a transcription: a change to `sample_shot` has to be made in `frame_sampler.cu` as well; the
-  CTest entries above fail if the two disagree.
-- Built and tested for compute capability 6.1 (Pascal) with CUDA 12.6 on Windows; other GPUs need
-  `-DQPUFORGE_CUDA_ARCH=<cc>`. CUDA 13 drops Pascal.
+- The decoder, detectors and tallies stay on the CPU, and so does `run_stream_profile`'s sampling.
+- Impact injection: the channel probabilities are evaluated on the host, so runs with a large p_shot gain much less
+  than quiet runs (table above).
+- The device code is a transcription: a change to `sample_shot` (including its herald or impact hooks) has to be made
+  in `frame_sampler.cu` as well; the CTest entries above fail if the two disagree.
+- Built and tested for compute capability 6.1 (Pascal) with CUDA 12.6 on Windows only. Linux GPU builds (the
+  `libqpuforge_gpu.so` branch of CMakeLists.txt) have not been built or run; CI has no CUDA toolkit or GPU and builds
+  the CPU configuration only. Other GPUs need `-DQPUFORGE_CUDA_ARCH=<cc>`. CUDA 13 drops Pascal.
 - A GPU without ECC can corrupt results silently when run beyond its limits; on the test card an overclock that did not
   crash produced wrong samples, which the equivalence tests caught. Run `gpu_frame_equivalence` after any change to
   clocks or drivers.

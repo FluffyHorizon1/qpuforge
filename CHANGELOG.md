@@ -63,6 +63,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
+  leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
+  with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The
+  impact's channel probabilities (which need `exp`) are evaluated on the host per impacted shot and the device draws
+  against them from the shot's impact generator. Results stay bit-identical to the CPU sampler; decoding stays on the
+  CPU. New GPU-build CTest entry `gpu_frame_digest` (the determinism digest with `QPUFORGE_FRAME_GPU=0` and `=1`);
+  `gpu_frame_equivalence` / `gpu_frame_fallback` cover heralds, impacts and three surgery operations (243 checks).
+  Default CPU build: no change in behaviour, results, cache keys or model versions.
 - Hard fill-proof ground-strip gate, `tests/test_layout_strip.cpp`, two CTest entries (`ctest -L gate`):
   `gate_ground_strip` (every ground strip between an XY line and a coupler or bus pad, in the final mask after the
   ground-sliver fill, at least 4 µm, on AF-17, BF-49 and GF-97) and `gate_strip_measure` (the same widths, printed;
@@ -509,6 +517,11 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
+  `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
+  `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
+  out unchanged). GPU builds: the C interface `frame_gpu_abi.h` is at version 2 (herald fields, `qf_gpu_impact`, an
+  extra `qf_gpu_sample` argument); `frame_gpu::sample` takes optional `frame_gpu::Hooks`.
 - `surgery.hpp`: `prepare_surgery` has a sixth parameter `correlated` (default `false`), `run_surgery_frame` a fourth
   parameter `decoder` (default `SurgeryDecoder::Separate`), and `surgery_parity`, `surgery_cnot`, `surgery_experiment`
   and `surgery_cnot_reference` a last parameter `gap` (default 1). Calls written for the earlier signatures compile

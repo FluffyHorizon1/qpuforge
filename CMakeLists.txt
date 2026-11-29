@@ -410,8 +410,9 @@ set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;s
 # and every committed result are unaffected. The CUDA library is built by nvcc as a shared library with a plain C
 # interface (include/qpuforge/frame_gpu_abi.h), because on Windows nvcc needs MSVC as its host compiler while the rest
 # of the project may be built with another compiler. -fmad=false is the device counterpart of -ffp-contract=off.
-# run_memory_frame then samples on the GPU when FrameRunOptions::gpu is 1 or the environment has QPUFORGE_FRAME_GPU=1;
-# its result is the same bit for bit (CTest gpu_frame_equivalence).
+# run_memory_frame (heralds and impact injection included) and run_surgery_frame then sample on the GPU when
+# FrameRunOptions::gpu (or run_surgery_frame's gpu argument) is 1 or the environment has QPUFORGE_FRAME_GPU=1; the
+# result is the same bit for bit (CTest gpu_frame_equivalence, gpu_frame_digest). Decoding stays on the CPU.
 option(QPUFORGE_GPU "Build the opt-in CUDA frame sampler (needs nvcc)" OFF)
 if(QPUFORGE_GPU)
   find_program(QPUFORGE_NVCC nvcc HINTS ENV CUDA_PATH PATH_SUFFIXES bin REQUIRED)
@@ -460,4 +461,8 @@ if(QPUFORGE_GPU)
   set_tests_properties(gpu_frame_fallback PROPERTIES ENVIRONMENT QPUFORGE_FRAME_GPU_RUN_CAP=1)
   set_tests_properties(gpu_frame_equivalence gpu_frame_fallback PROPERTIES LABELS gpu FAIL_REGULAR_EXPRESSION "FAIL "
                        SKIP_REGULAR_EXPRESSION "gpu_frame_equivalence: skipped")
+  # the determinism digest (memory with heralds, impacts and veto; surgery) with the frame sampler on the CPU and the GPU
+  add_test(NAME gpu_frame_digest COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:test_determinism>
+           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_gpu_digests.cmake)
+  set_tests_properties(gpu_frame_digest PROPERTIES LABELS gpu)
 endif()

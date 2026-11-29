@@ -1078,7 +1078,7 @@ struct FrameRunOptions {
     VetoSpec veto;
     // Frame sampling on the GPU (builds with -DQPUFORGE_GPU=ON only; ignored otherwise): 1 on, 0 off, -1 on if the
     // environment variable QPUFORGE_FRAME_GPU is 1. The result is the same bit for bit either way
-    // (docs/design/gpu-frame-sampler.md); runs with heralds or impact injection always sample on the CPU.
+    // (docs/design/gpu-frame-sampler.md), heralds and impact injection included. Decoding stays on the CPU.
     int gpu{-1};
     ShotRecord* record{nullptr};                     // if set, filled with every shot's outcome and syndrome hash
 };
@@ -1488,6 +1488,45 @@ struct ShotHooks {
     const std::vector<double>* g{nullptr};
     Xoshiro256* irng{nullptr};
 };
+// The onset of shot s's impact (ImpactSpec), drawn from irng (seeded here with impact_shot_seed(seed, s)): whether the
+// shot has one, its time t_hit and its spatial profile g by sim qubit (positions xy). irng is left after the onset
+// draws; sample_shot continues it. Shared by run_memory_frame and the GPU sampler's host side (frame_gpu).
+inline bool impact_onset(const ImpactSpec& IS, const FrameProgram& F, const std::vector<std::pair<double, double>>& xy, std::uint64_t seed,
+                         long s, Xoshiro256& irng, double& t_hit, std::vector<double>& g) {
+    irng = Xoshiro256(impact_shot_seed(seed, std::uint64_t(s)));
+    if (!(irng.uniform() < IS.p_shot)) return false;
+    t_hit = irng.uniform() * F.duration_ns;
+    const int c = std::min(F.n - 1, int(irng.uniform() * F.n));
+    const double r = IS.burst.radius;
+    for (int q = 0; q < F.n; ++q) {
+        const double dx = xy[std::size_t(q)].first - xy[std::size_t(c)].first;
+        const double dy = xy[std::size_t(q)].second - xy[std::size_t(c)].second;
+        g[std::size_t(q)] = r > 0 ? std::exp(-(dx * dx + dy * dy) / (2 * r * r)) : 1.0;
+    }
+    return true;
+}
+// Is the impact (onset t_hit) acting during slice mi (start t_start, duration dur)?
+inline bool impact_active(double t_start, double dur, double t_hit) { return dur > 0 && t_start + 0.5 * dur >= t_hit; }
+// Severity factor of the impact over slice mi (multiplied by g[q] per qubit)
+inline double impact_decay(const ImpactSpec& I, double t_start, double dur, double t_hit) {
+    const double tmid = t_start + 0.5 * dur;
+    return std::exp(-(tmid - t_hit) / (I.burst.tau_ms * 1e6));
+}
+// The impact's channel on one qubit over one slice, state-aware as in build_frame_program: kind 0 none (no draw),
+// 1 bit flip with probability a (qubit known in |1>), 2 X / Y / Z with probabilities a, a, b (state unknown).
+struct ImpactChannel { int kind{0}; double a{0}, b{0}; };
+inline ImpactChannel impact_channel(const ImpactSpec& I, double decay, double gq, int kq, double dur) {
+    ImpactChannel ch;
+    const double sv = decay * gq;
+    if (sv < 1e-9 || kq == 0) return ch;
+    const double r1 = I.burst.t1_peak_us > 0 ? sv / (I.burst.t1_peak_us * 1e3) : 0.0;
+    const double rphi = I.burst.tphi_peak_us > 0 ? sv / (I.burst.tphi_peak_us * 1e3) : 0.0;
+    const double gamma = 1 - std::exp(-dur * r1);
+    if (kq == 1) { ch.kind = 1; ch.a = gamma; return ch; }
+    const double px = gamma / 4, pz = std::max(0.0, (1 - std::exp(-dur * (0.5 * r1 + rphi))) / 2 - px);
+    ch.kind = 2; ch.a = px; ch.b = pz;
+    return ch;
+}
 // One shot of the frame Monte Carlo through every time slice of F: Pauli frames x/z, measurement flips and leakage flags
 // L (all zero on entry), drawing from rng (already seeded for this shot). Shared by run_memory_frame and
 // run_surgery_frame (surgery.hpp), so both sample the same noise model with the same draws. leak_ev counts leakage
@@ -1558,24 +1597,19 @@ inline void sample_shot(const FrameProgram& F, const std::vector<char>& is_data,
             else if (r < dq.px + dq.py) { x[std::size_t(dq.q)] ^= 1; z[std::size_t(dq.q)] ^= 1; }
             else if (r < dq.px + dq.py + dq.pz) z[std::size_t(dq.q)] ^= 1;
         }
-        if (h.hit && fm.duration_ns > 0 && h.t_start[mi] + 0.5 * fm.duration_ns >= h.t_hit) {
+        if (h.hit && impact_active(h.t_start[mi], fm.duration_ns, h.t_hit)) {
             // excess decay / dephasing of the impact, state-aware as in build_frame_program
-            const double tmid = h.t_start[mi] + 0.5 * fm.duration_ns, dur = fm.duration_ns;
-            const double decay = std::exp(-(tmid - h.t_hit) / (h.impact->burst.tau_ms * 1e6));
+            const double decay = impact_decay(*h.impact, h.t_start[mi], fm.duration_ns, h.t_hit);
             for (int q = 0; q < F.n; ++q) {
-                const double sv = decay * (*h.g)[std::size_t(q)];
-                if (sv < 1e-9) continue;
-                const int kq = fm.known[std::size_t(q)];
-                if (kq == 0) continue;
-                const double r1 = h.impact->burst.t1_peak_us > 0 ? sv / (h.impact->burst.t1_peak_us * 1e3) : 0.0;
-                const double rphi = h.impact->burst.tphi_peak_us > 0 ? sv / (h.impact->burst.tphi_peak_us * 1e3) : 0.0;
-                const double gamma = 1 - std::exp(-dur * r1);
-                if (kq == 1) { if (h.irng->uniform() < gamma) x[std::size_t(q)] ^= 1; continue; }
-                const double px = gamma / 4, pz = std::max(0.0, (1 - std::exp(-dur * (0.5 * r1 + rphi))) / 2 - px);
-                const double u = h.irng->uniform();
-                if (u < px) x[std::size_t(q)] ^= 1;
-                else if (u < 2 * px) { x[std::size_t(q)] ^= 1; z[std::size_t(q)] ^= 1; }
-                else if (u < 2 * px + pz) z[std::size_t(q)] ^= 1;
+                const int kq = std::size_t(q) < fm.known.size() ? fm.known[std::size_t(q)] : 0;
+                const ImpactChannel ch = impact_channel(*h.impact, decay, (*h.g)[std::size_t(q)], kq, fm.duration_ns);
+                if (ch.kind == 1) { if (h.irng->uniform() < ch.a) x[std::size_t(q)] ^= 1; }
+                else if (ch.kind == 2) {
+                    const double px = ch.a, pz = ch.b, u = h.irng->uniform();
+                    if (u < px) x[std::size_t(q)] ^= 1;
+                    else if (u < 2 * px) { x[std::size_t(q)] ^= 1; z[std::size_t(q)] ^= 1; }
+                    else if (u < 2 * px + pz) z[std::size_t(q)] ^= 1;
+                }
             }
         }
         if (F.leakage) {
@@ -1606,15 +1640,22 @@ inline void sample_shot(const FrameProgram& F, const std::vector<char>& is_data,
 
 #ifdef QPUFORGE_GPU
 // Host side of the opt-in GPU frame sampler (gpu/frame_sampler.cu, C interface in frame_gpu_abi.h). The device runs
-// sample_shot for every shot; the host keeps everything else (detectors, decoding, tallies) and folds each shot's
-// result in at the place where sample_shot would have run, in the same order, so run_memory_frame's result is the
-// same bit for bit. A shot whose leaked-count list did not fit on the device is sampled again here with sample_shot.
+// sample_shot for every shot, with its herald and impact hooks; the host keeps everything else (detectors, decoding,
+// tallies) and folds each shot's result in at the place where sample_shot would have run, in the same order, so
+// run_memory_frame's and run_surgery_frame's results are the same bit for bit. A shot whose leaked-count list did not
+// fit on the device is sampled again here with sample_shot.
 namespace frame_gpu {
 inline bool requested(int opt) {
     if (opt >= 0) return opt != 0;
     const char* v = std::getenv("QPUFORGE_FRAME_GPU");
     return v && std::string(v) == "1";
 }
+// The optional sample_shot hooks of a run (run_memory_frame's FrameRunOptions::herald and ::impact)
+struct Hooks {
+    const HeraldSpec* herald{nullptr};
+    const ImpactSpec* impact{nullptr};
+    const std::vector<std::pair<double, double>>* sim_xy{nullptr};   // qubit positions (impact injection)
+};
 // FrameProgram as flat arrays (qf_gpu_program points into them)
 struct Flat {
     std::vector<int32_t> op_begin, op_code, op_a, op_b, op_quarter, op_cbit, op_ref, op_mover;
@@ -1630,7 +1671,7 @@ struct Flat {
     std::vector<uint8_t> is_data;
     qf_gpu_program prog{};
 };
-inline void flatten(const FrameProgram& F, const std::vector<char>& is_data, Flat& f) {
+inline void flatten(const FrameProgram& F, const std::vector<char>& is_data, Flat& f, const HeraldSpec* herald = nullptr) {
     for (const auto& fm : F.moments) {
         f.op_begin.push_back(int32_t(f.op_code.size()));
         for (const auto& o : fm.ops) {
@@ -1660,6 +1701,8 @@ inline void flatten(const FrameProgram& F, const std::vector<char>& is_data, Fla
     p.abi_version = QF_GPU_ABI_VERSION; p.n = F.n; p.nclbits = F.nclbits; p.nmoments = int32_t(F.moments.size());
     p.leakage = F.leakage; p.reset_removes_leakage = F.reset_removes_leakage; p.dqlr_transfer = F.dqlr_transfer;
     p.p1 = F.p1; p.leak_1q = F.leak_1q; p.transport = F.transport; p.dqlr_eff = F.dqlr_eff; p.dqlr_err = F.dqlr_err;
+    p.herald = herald ? 1 : 0;
+    p.herald_fidelity = herald ? herald->fidelity : 0.0; p.herald_false_rate = herald ? herald->false_rate : 0.0;
     auto ptr = [](const auto& v) { return v.empty() ? nullptr : v.data(); };
     p.op_begin = ptr(f.op_begin); p.op_code = ptr(f.op_code); p.op_a = ptr(f.op_a); p.op_b = ptr(f.op_b); p.op_quarter = ptr(f.op_quarter);
     p.op_cbit = ptr(f.op_cbit); p.op_ref = ptr(f.op_ref); p.op_mover = ptr(f.op_mover); p.op_p = ptr(f.op_p); p.op_pleak = ptr(f.op_pleak);
@@ -1673,16 +1716,30 @@ inline void flatten(const FrameProgram& F, const std::vector<char>& is_data, Fla
 // The device's samples of shots [0, shots) of one frame program and seed.
 struct Samples {
     int words{0}, run_cap{32};
-    long shots{0}, resampled{0};
+    long shots{0}, resampled{0}, impacts{0};
     std::vector<uint32_t> flips, runs;
     std::vector<int32_t> leak_ev, nrun;
     std::vector<double> duration_ns;   // per moment (host replay of the leaked-time sums)
+    // heralds: per shot, the heralded bits (same layout as flips) and how many of them were leaked; herald_order is
+    // the classical bit of every measure-qubit measurement in program order, the order sample_shot records them in
+    bool herald{false};
+    std::vector<uint32_t> hflags;
+    std::vector<int32_t> htrue;
+    std::vector<int> herald_order;
     // Fold shot s in where sample_shot(F, ...) would have run: the same flips, leak_ev and leaked-time additions in the
-    // same order. False if the device could not record the shot (the caller then runs sample_shot).
-    bool replay(long s, std::vector<std::uint8_t>& fl, long& leak_ev_acc, double& leak_d, double& leak_m) const {
+    // same order, and (with heralds) the same heralded bits appended to *heralded in the same order and the same
+    // counts. False if the device could not record the shot (the caller then runs sample_shot).
+    bool replay(long s, std::vector<std::uint8_t>& fl, long& leak_ev_acc, double& leak_d, double& leak_m,
+                std::vector<int>* heralded = nullptr, long* heralds = nullptr, long* heralds_true = nullptr) const {
         if (nrun[std::size_t(s)] < 0) return false;
         const uint32_t* row = flips.data() + std::size_t(s) * std::size_t(words);
         for (std::size_t c = 0; c < fl.size(); ++c) fl[c] = std::uint8_t((row[c / 32] >> (c % 32)) & 1u);
+        if (herald && heralded) {
+            const uint32_t* hrow = hflags.data() + std::size_t(s) * std::size_t(words);
+            for (int c : herald_order)
+                if ((hrow[std::size_t(c) / 32] >> (std::size_t(c) % 32)) & 1u) { heralded->push_back(c); *heralds += 1; }
+            *heralds_true += htrue[std::size_t(s)];
+        }
         leak_ev_acc += leak_ev[std::size_t(s)];
         const uint32_t* r = runs.data() + std::size_t(s) * std::size_t(run_cap);
         const int nr = nrun[std::size_t(s)];
@@ -1700,23 +1757,127 @@ inline std::string device_info() {
     return qf_gpu_device_info(buf, int32_t(sizeof buf)) == 0 ? std::string(buf) : std::string();
 }
 // Sample on the device; false (with the reason) if it cannot, and the caller samples on the CPU.
-inline bool sample(const FrameProgram& F, const std::vector<char>& is_data, std::uint64_t seed, long shots, Samples& S, std::string& why) {
+// Impact injection: the host draws each shot's onset (impact_onset, the same generator and draws as the CPU run) and
+// evaluates the impact's channel probabilities for every later slice and qubit (impact_channel: the exp calls stay on
+// the host, as the seepage table does); the device then draws from the shot's impact generator, continued from the
+// state after the onset. The tables are built for a bounded group of shots at a time.
+struct ImpactTables {
+    std::vector<int32_t> hit, m0;
+    std::vector<int64_t> off;
+    std::vector<uint64_t> state;
+    std::vector<uint8_t> kind;
+    std::vector<double> pa, pb;
+    qf_gpu_impact view{};
+};
+// Build the tables of shots [s0, s_end) up to about max_entries entries; returns the end of the group.
+inline long build_impact_tables(const FrameProgram& F, const ImpactSpec& IS, const std::vector<std::pair<double, double>>& xy,
+                                const std::vector<double>& t_start, std::uint64_t seed, long s0, long s_end, std::size_t max_entries,
+                                ImpactTables& T) {
+    const int n = F.n; const int nm = int(F.moments.size());
+    T.hit.clear(); T.m0.clear(); T.off.clear(); T.state.clear();
+    std::vector<double> t_hits, gs;
+    std::vector<double> g(static_cast<std::size_t>(n), 0.0);
+    Xoshiro256 irng(0);
+    std::size_t entries = 0;
+    long s = s0;
+    for (; s < s_end && (s == s0 || entries < max_entries); ++s) {
+        double t_hit = 0;
+        int idx = -1;
+        if (frame_detail::impact_onset(IS, F, xy, seed, s, irng, t_hit, g)) {
+            int m0 = 0;
+            while (m0 < nm && !frame_detail::impact_active(t_start[std::size_t(m0)], F.moments[std::size_t(m0)].duration_ns, t_hit)) ++m0;
+            if (m0 < nm) {
+                idx = int(T.m0.size());
+                T.m0.push_back(m0); T.off.push_back(int64_t(entries));
+                for (std::uint64_t w : irng.s) T.state.push_back(w);
+                t_hits.push_back(t_hit); gs.insert(gs.end(), g.begin(), g.end());
+                entries += std::size_t(nm - m0) * std::size_t(n);
+            }
+        }
+        T.hit.push_back(idx);
+    }
+    T.kind.assign(entries, 0); T.pa.assign(entries, 0.0); T.pb.assign(entries, 0.0);
+    const long nimp = long(T.m0.size());
+#pragma omp parallel for schedule(dynamic, 1)
+    for (long k = 0; k < nimp; ++k) {
+        std::size_t e = std::size_t(T.off[std::size_t(k)]);
+        const double t_hit = t_hits[std::size_t(k)];
+        const double* gk = gs.data() + std::size_t(k) * std::size_t(n);
+        for (int mi = T.m0[std::size_t(k)]; mi < nm; ++mi, e += std::size_t(n)) {
+            const auto& fm = F.moments[std::size_t(mi)];
+            if (!frame_detail::impact_active(t_start[std::size_t(mi)], fm.duration_ns, t_hit)) continue;   // kind 0: no draws
+            const double decay = frame_detail::impact_decay(IS, t_start[std::size_t(mi)], fm.duration_ns, t_hit);
+            for (int q = 0; q < n; ++q) {
+                const int kq = std::size_t(q) < fm.known.size() ? fm.known[std::size_t(q)] : 0;
+                const frame_detail::ImpactChannel ch = frame_detail::impact_channel(IS, decay, gk[q], kq, fm.duration_ns);
+                T.kind[e + std::size_t(q)] = uint8_t(ch.kind); T.pa[e + std::size_t(q)] = ch.a; T.pb[e + std::size_t(q)] = ch.b;
+            }
+        }
+    }
+    auto ptr = [](const auto& v) { return v.empty() ? nullptr : v.data(); };
+    T.view.hit = ptr(T.hit); T.view.m0 = ptr(T.m0); T.view.off = ptr(T.off); T.view.state = ptr(T.state);
+    T.view.kind = ptr(T.kind); T.view.pa = ptr(T.pa); T.view.pb = ptr(T.pb);
+    T.view.nimpacts = int32_t(nimp); T.view.nentries = int64_t(entries);
+    return s;
+}
+// Sample on the device; false (with the reason) if it cannot, and the caller samples on the CPU. hk: the run's herald
+// and impact hooks (run_memory_frame), sampled on the device too.
+inline bool sample(const FrameProgram& F, const std::vector<char>& is_data, std::uint64_t seed, long shots, Samples& S, std::string& why,
+                   const Hooks& hk = {}) {
     if (qf_gpu_abi_version() != QF_GPU_ABI_VERSION) { why = "GPU library ABI version differs from the headers"; return false; }
     if (F.moments.size() >= 65536) { why = "more than 65535 time slices"; return false; }
+    if (hk.impact && (!hk.sim_xy || hk.sim_xy->size() != std::size_t(F.n))) { why = "impact injection needs qubit positions"; return false; }
+    S.herald = hk.herald != nullptr;
+    S.herald_order.clear();
+    if (S.herald) {
+        // the device records heralds as one flag per classical bit, so a bit may be heralded at most once
+        std::vector<char> seen(std::size_t(std::max(F.nclbits, 1)), 0);
+        for (const auto& fm : F.moments)
+            for (const auto& o : fm.ops)
+                if (o.op == Op::MEASURE && !is_data[std::size_t(o.a)]) {
+                    if (o.cbit < 0 || o.cbit >= F.nclbits || seen[std::size_t(o.cbit)]) { why = "a classical bit is measured twice (heralds)"; return false; }
+                    seen[std::size_t(o.cbit)] = 1; S.herald_order.push_back(o.cbit);
+                }
+    }
     const std::string dev = device_info();
     if (dev.empty()) { why = "no usable CUDA device"; return false; }
-    Flat f; flatten(F, is_data, f);
+    Flat f; flatten(F, is_data, f, hk.herald);
     // test knob: a smaller run list makes shots overflow, which exercises the CPU fallback (gpu_frame_equivalence)
     if (const char* cap = std::getenv("QPUFORGE_FRAME_GPU_RUN_CAP")) S.run_cap = std::max(1, std::atoi(cap));
-    S.shots = shots; S.words = (std::max(F.nclbits, 1) + 31) / 32;
+    S.shots = shots; S.words = (std::max(F.nclbits, 1) + 31) / 32; S.impacts = 0;
     S.flips.assign(std::size_t(shots) * std::size_t(S.words), 0u);
     S.leak_ev.assign(std::size_t(shots), 0); S.nrun.assign(std::size_t(shots), 0);
     S.runs.assign(std::size_t(shots) * std::size_t(S.run_cap), 0u);
+    S.hflags.assign(S.herald ? std::size_t(shots) * std::size_t(S.words) : 0, 0u);
+    S.htrue.assign(S.herald ? std::size_t(shots) : 0, 0);
     S.duration_ns.clear(); for (const auto& fm : F.moments) S.duration_ns.push_back(fm.duration_ns);
-    qf_gpu_output out{S.flips.data(), S.words, S.leak_ev.data(), S.nrun.data(), S.runs.data(), S.run_cap};
     char err[256] = {0};
     const std::uint64_t key = splitmix64_mix(seed ^ 0x6A09E667F3BCC909ULL);   // frame_shot_seed(seed, 0)
-    if (qf_gpu_sample(&f.prog, key, 0, shots, &out, err, int32_t(sizeof err)) != 0) { why = err; return false; }
+    auto out_at = [&](long s0) {
+        qf_gpu_output out{};
+        out.flips = S.flips.data() + std::size_t(s0) * std::size_t(S.words); out.words = S.words;
+        out.leak_ev = S.leak_ev.data() + s0; out.nrun = S.nrun.data() + s0;
+        out.runs = S.runs.data() + std::size_t(s0) * std::size_t(S.run_cap); out.run_cap = S.run_cap;
+        out.heralded = S.herald ? S.hflags.data() + std::size_t(s0) * std::size_t(S.words) : nullptr;
+        out.herald_true = S.herald ? S.htrue.data() + s0 : nullptr;
+        return out;
+    };
+    if (!hk.impact || !(hk.impact->p_shot > 0)) {
+        const qf_gpu_output out = out_at(0);
+        if (qf_gpu_sample(&f.prog, key, 0, shots, &out, nullptr, err, int32_t(sizeof err)) != 0) { why = err; return false; }
+    } else {
+        std::vector<double> t_start(F.moments.size(), 0.0);   // as run_memory_frame computes it
+        for (std::size_t m = 1; m < F.moments.size(); ++m) t_start[m] = t_start[m - 1] + F.moments[m - 1].duration_ns;
+        ImpactTables T;
+        const std::size_t max_entries = std::size_t(1) << 23;   // ~140 MB of tables per group
+        for (long s0 = 0; s0 < shots;) {
+            const long s1 = build_impact_tables(F, *hk.impact, *hk.sim_xy, t_start, seed, s0, shots, max_entries, T);
+            S.impacts += T.view.nimpacts;
+            const qf_gpu_output out = out_at(s0);
+            if (qf_gpu_sample(&f.prog, key, s0, s1 - s0, &out, &T.view, err, int32_t(sizeof err)) != 0) { why = err; return false; }
+            s0 = s1;
+        }
+    }
     static std::once_flag said;
     std::call_once(said, [&] { std::fprintf(stderr, "frame sampler: GPU (%s)\n", dev.c_str()); });
     return true;
@@ -1795,8 +1956,10 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
     bool use_gpu = false;
     if (shots > 0 && frame_gpu::requested(opt.gpu)) {
         std::string why;
-        if (HS.on || inject) why = "heralds and impact injection are sampled on the CPU only";
-        else use_gpu = frame_gpu::sample(F, M.is_data, seed, shots, gpu_samples, why);
+        frame_gpu::Hooks hk;
+        if (HS.on) hk.herald = &HS;
+        if (inject) { hk.impact = &IS; hk.sim_xy = &M.sim_xy; }
+        use_gpu = frame_gpu::sample(F, M.is_data, seed, shots, gpu_samples, why, hk);
         if (!use_gpu) std::fprintf(stderr, "frame sampler: CPU for this run (%s)\n", why.c_str());
     }
 #endif
@@ -1821,25 +1984,14 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                 heralded.clear();
                 bool hit = false; double t_hit = 0;
                 if (inject) {
-                    irng = Xoshiro256(impact_shot_seed(seed, std::uint64_t(s)));
-                    hit = irng.uniform() < IS.p_shot;
-                    if (hit) {
-                        T_.impacts += 1;
-                        t_hit = irng.uniform() * F.duration_ns;
-                        const int c = std::min(F.n - 1, int(irng.uniform() * F.n));
-                        const double r = IS.burst.radius;
-                        for (int q = 0; q < F.n; ++q) {
-                            const double dx = M.sim_xy[std::size_t(q)].first - M.sim_xy[std::size_t(c)].first;
-                            const double dy = M.sim_xy[std::size_t(q)].second - M.sim_xy[std::size_t(c)].second;
-                            g[std::size_t(q)] = r > 0 ? std::exp(-(dx * dx + dy * dy) / (2 * r * r)) : 1.0;
-                        }
-                    }
+                    hit = frame_detail::impact_onset(IS, F, M.sim_xy, seed, s, irng, t_hit, g);
+                    if (hit) T_.impacts += 1;
                 }
                 frame_detail::ShotHooks hooks;
                 if (HS.on) { hooks.herald = &HS; hooks.heralded = &heralded; hooks.heralds = &T_.heralds; hooks.heralds_true = &T_.heralds_true; }
                 if (hit) { hooks.hit = true; hooks.t_hit = t_hit; hooks.t_start = t_start.data(); hooks.impact = &IS; hooks.g = &g; hooks.irng = &irng; }
 #ifdef QPUFORGE_GPU
-                if (!(use_gpu && gpu_samples.replay(s, flips, T_.leak_ev, T_.leak_d, T_.leak_m)))
+                if (!(use_gpu && gpu_samples.replay(s, flips, T_.leak_ev, T_.leak_d, T_.leak_m, &heralded, &T_.heralds, &T_.heralds_true)))
 #endif
                 frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, T_.leak_ev, T_.leak_d, T_.leak_m, hooks);
                 fired.clear();

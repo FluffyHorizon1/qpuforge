@@ -738,6 +738,12 @@ static int cmd_cz(const Args& a) {
         std::printf("  flux-line distortion (opt-in, on top of residual %.1e): eps_eff %.1e mean, error %.2e mean / %.2e worst pair\n",
                     D.coupler.residual_ctrl_err, me2 / n, md / n, wd);
     }
+    if (D.spectators.enabled) {   // q36, opt-in (tunable_coupler.spectators): included in ctrl, leak and total above
+        double ms = 0, ws = 0, ml2 = 0, wl = 0;
+        for (const auto& c : cal) { ms += c.err_spectator; ws = std::max(ws, c.err_spectator); ml2 += c.leak_spectator_sim; wl = std::max(wl, c.leak_spectator_sim); }
+        std::printf("  spectators (opt-in, simulated, %s): error %.2e mean / %.2e worst pair, leakage %.2e mean / %.2e worst pair per CZ\n",
+                    D.spectators.target_side ? "mover and target side" : "mover side", ms / n, ws, ml2 / n, wl);
+    }
     if (const auto out = a.text("--out"); !out.empty()) { write_json_file(out, cz_calibration_json(cal)); std::printf("  wrote %s\n", out.c_str()); }
     return 0;
 }

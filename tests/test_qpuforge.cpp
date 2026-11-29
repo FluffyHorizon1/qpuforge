@@ -3791,6 +3791,15 @@ static void test_flux_line() {
 // from the committed cache; nothing is calibrated here.
 static void test_cz_spectators() {
     std::puts("[pulse] q36 CZ with spectators: decoupled limit = simulate_cz, Landau-Zener crossing, propagators, truncation, opt-in term");
+    // Reduced mode, for sanitizer builds only (CMake sets QPUFORGE_SANITIZER_REDUCED on this entry when CMAKE_CXX_FLAGS
+    // has -fsanitize): every check below still runs, on less work. The test's own propagations use a 0.4 ns ramp step
+    // (both sides of each comparison use the same step); the decoupled-limit and coupling-scale comparisons of (1) use
+    // the pulse with a quarter of its flat top on both sides (the limit holds for any pulse); (1) sweeps the coupling
+    // scales 0.1 and 0.01 (still a monotonic fall to < 1e-5); and the chip term of (5) models the mover's spectators
+    // only (target_side false). Sections (2), (3), (4) keep the calibrated pulse. Normal builds run the full workload.
+    const bool reduced = std::getenv("QPUFORGE_SANITIZER_REDUCED") != nullptr;
+    const double dt = reduced ? 0.4 : 0.1;
+    if (reduced) std::puts("  reduced mode (sanitizer build): ramp step 0.4 ns, quarter flat top in (1), coupling scales 0.1 and 0.01, chip term mover side only");
     auto dump = [](const Json& j) { std::ostringstream os; j.dump(os); return os.str(); };
     const std::string cache_src = std::string(QPUFORGE_SOURCE_DIR) + "/results/cz_cache.json";
     const std::string cache = temp_path("spectator_cz_cache.json");
@@ -3808,7 +3817,10 @@ static void test_cz_spectators() {
     const double am = qr(5).alpha, at = qr(1).alpha;
     const CZSystem Sp = cz_system_of(*C, am, at, D0.coupler);
     const CZPulse P = C->pulse;
-    const auto r0 = simulate_cz(Sp, P);
+    CZPulse P1 = P;                                                    // the pulse of (1)
+    if (reduced) P1.t_flat = 0.25 * P.t_flat;
+    const auto r0 = simulate_cz(Sp, P, dt);
+    const auto r1 = reduced ? simulate_cz(Sp, P1, dt) : r0;
     auto spec = [&](int id, int anchor) {
         const int a = anchor == 0 ? 5 : 1;
         return make_spectator(id, anchor, qr(a).f01, qr(a).alpha, qr(id).f01, qr(id).alpha, D0.coupler, g12_of(a, id));
@@ -3817,18 +3829,18 @@ static void test_cz_spectators() {
     {
         SpectatorCZSystem S; S.pair = Sp; S.spec = {spec(8, 0)}; S.Ls = 3; S.Lsc = 2; S.spectator_coupling = 0; S.propagator = SpectatorPropagator::dense;
         double dF = 0, dL = 0, dP = 0;
-        const auto r = simulate_cz_spectators(S, P);
+        const auto r = simulate_cz_spectators(S, P1, dt);
         for (std::size_t s = 0; s < r.fid_sigma.size(); ++s) {
-            dF = std::max(dF, std::abs(r.fid_sigma[s] - r0.fidelity)); dL = std::max(dL, std::abs(r.leak_sigma[s] - r0.leakage));
-            dP = std::max(dP, std::abs(r.cphase_sigma[s] - r0.cphase));
+            dF = std::max(dF, std::abs(r.fid_sigma[s] - r1.fidelity)); dL = std::max(dL, std::abs(r.leak_sigma[s] - r1.leakage));
+            dP = std::max(dP, std::abs(r.cphase_sigma[s] - r1.cphase));
         }
-        const double dE = std::abs(r.err_2q_equiv - cz_err_2q_free_z(r0));
+        const double dE = std::abs(r.err_2q_equiv - cz_err_2q_free_z(r1));
         SpectatorCZSystem S2 = S; S2.spec = {spec(8, 0), spec(7, 0)}; S2.Ls = 2; S2.propagator = SpectatorPropagator::chebyshev;
-        const auto r2 = simulate_cz_spectators(S2, P);
+        const auto r2 = simulate_cz_spectators(S2, P1, dt);
         double dF2 = 0, dL2 = 0, dP2 = 0;
         for (std::size_t s = 0; s < r2.fid_sigma.size(); ++s) {
-            dF2 = std::max(dF2, std::abs(r2.fid_sigma[s] - r0.fidelity)); dL2 = std::max(dL2, std::abs(r2.leak_sigma[s] - r0.leakage));
-            dP2 = std::max(dP2, std::abs(r2.cphase_sigma[s] - r0.cphase));
+            dF2 = std::max(dF2, std::abs(r2.fid_sigma[s] - r1.fidelity)); dL2 = std::max(dL2, std::abs(r2.leak_sigma[s] - r1.leakage));
+            dP2 = std::max(dP2, std::abs(r2.cphase_sigma[s] - r1.cphase));
         }
         std::printf("  decoupled: k=1 (dim %d, dense) |dF| %.1e |dleak| %.1e |dphase| %.1e rad, register error vs pair %.1e; k=2 (dim %d, Chebyshev) %.1e %.1e %.1e\n",
                     S.dim(), dF, dL, dP, dE, S2.dim(), dF2, dL2, dP2);
@@ -3838,10 +3850,11 @@ static void test_cz_spectators() {
         // spectator state approaches simulate_cz
         double prev = 1;
         bool mono = true;
-        for (double lam : {0.3, 0.1, 0.01}) {
+        const std::vector<double> lams = reduced ? std::vector<double>{0.1, 0.01} : std::vector<double>{0.3, 0.1, 0.01};
+        for (double lam : lams) {
             SpectatorCZSystem Sl = S; Sl.spectator_coupling = lam; Sl.Lsc = 4; Sl.propagator = SpectatorPropagator::automatic;
-            const auto rl = simulate_cz_spectators(Sl, carry_pulse(Sl, P));
-            const double dev = std::max({std::abs(rl.fid_sigma[0] - r0.fidelity), std::abs(rl.fid_sigma[1] - r0.fidelity), std::abs(rl.cphase_sigma[1] - r0.cphase)});
+            const auto rl = simulate_cz_spectators(Sl, carry_pulse(Sl, P1), dt);
+            const double dev = std::max({std::abs(rl.fid_sigma[0] - r1.fidelity), std::abs(rl.fid_sigma[1] - r1.fidelity), std::abs(rl.cphase_sigma[1] - r1.cphase)});
             std::printf("  couplings x %.2f: largest deviation from simulate_cz %.2e\n", lam, dev);
             mono = mono && dev < prev; prev = dev;
         }
@@ -3862,7 +3875,7 @@ static void test_cz_spectators() {
         for (double dg : {1e-3, 2e-3}) {
             SpectatorCZSystem S; S.pair = Sp; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7;
             S.spec = {make_spectator(7, 0, qr(5).f01, am, qr(7).f01, qr(7).alpha, D0.coupler, g0 + dg)};
-            const auto X = spectator_crossing(S, carry_pulse(S, P), 0);
+            const auto X = spectator_crossing(S, carry_pulse(S, P), 0, dt);
             // calibrate_chip_cz's formula: parked residual gap of the (5, 7) pair, mover f01 slope, two passages
             const auto Pms = pair_system(qr(5).f01, am, qr(7).f01, qr(7).alpha, D0.coupler, g0 + dg);
             const double gres = cz_avoided_crossing(Pms, 0.0).second;
@@ -3879,7 +3892,7 @@ static void test_cz_spectators() {
         const double scal = (ps[1] / ps[0]) / std::pow(gaps[1] / gaps[0], 2);
         CHECK(std::abs(scal - 1) < 0.02, "transfer not proportional to gap^2 (%.3f)", scal);
         SpectatorCZSystem S; S.pair = Sp; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7; S.spec = {spec(7, 0)};
-        const auto X0 = spectator_crossing(S, carry_pulse(S, P), 0);
+        const auto X0 = spectator_crossing(S, carry_pulse(S, P), 0, dt);
         std::printf("  designed g12 (crossing nulled): gap %.1e MHz, transfer %.1e\n", X0.gap_GHz * 1e3, X0.p_sim);
         CHECK(X0.found && X0.p_sim < 1e-10, "designed spectator crossing transfers %.2e", X0.p_sim);
     }
@@ -3888,13 +3901,13 @@ static void test_cz_spectators() {
         SpectatorCZSystem S; S.pair = Sp; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7; S.spec = {spec(8, 0)};
         const CZPulse Pc = carry_pulse(S, P);
         S.propagator = SpectatorPropagator::dense;
-        const auto a = simulate_cz_spectators(S, Pc);
+        const auto a = simulate_cz_spectators(S, Pc, dt);
         S.propagator = SpectatorPropagator::chebyshev;
-        const auto b = simulate_cz_spectators(S, Pc);
+        const auto b = simulate_cz_spectators(S, Pc, dt);
         double dm = 0;
         for (std::size_t i = 0; i < a.M.size(); ++i) dm = std::max(dm, std::abs(a.M[i] - b.M[i]));
         SpectatorCZSystem F = S; F.max_excitations = 0;               // full product basis, 768 states
-        const auto f = simulate_cz_spectators(F, Pc);
+        const auto f = simulate_cz_spectators(F, Pc, dt);
         double dF = 0, dP = 0;
         for (std::size_t s = 0; s < 2; ++s) { dF = std::max(dF, std::abs(f.fid_sigma[s] - b.fid_sigma[s])); dP = std::max(dP, std::abs(f.cphase_sigma[s] - b.cphase_sigma[s])); }
         std::printf("  dense vs Chebyshev: max |dM| %.1e; levels <= 7 (%d states) vs the full basis (%d): |dF| %.1e, |dphase| %.1e rad, |dleak| %.1e\n",
@@ -3915,6 +3928,7 @@ static void test_cz_spectators() {
         auto run = [&](const ChipDesign& D, ChipReport& R) { R = analyze(D); return calibrate_chip_cz(D, R, false, cache); };
         auto Dd = D0; Dd.spectators.target_side = false;               // configured but off
         auto Don = D0; Don.spectators.enabled = true;
+        if (reduced) Don.spectators.target_side = false;        // reduced mode: mover side only
         ChipReport Rd, Ron;
         const auto cd = run(Dd, Rd), con = run(Don, Ron);
         CHECK(dump(cz_calibration_json(cd)) == dump(cz_calibration_json(c0)), "off: calibration JSON byte-identical");

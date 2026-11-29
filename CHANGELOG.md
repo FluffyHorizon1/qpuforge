@@ -468,6 +468,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that a wrong value would fail.
 
 ### Changed
+- **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
+  jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
+  check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the
+  decoupled-limit and coupling-scale comparisons, coupling scales 0.1 and 0.01, chip term on the mover side only).
+  Normal builds run the full workload unchanged.
 - **Qubit SQUID.** `xmon` cuts a 10 µm ground lead out of the qubit's (−x, −y) inner corner, 10 µm from the SQUID stub;
   the SQUID region bridges stub → lead. Before, it ended in etch on its ground side (0 of 17 qubit SQUIDs landed). A
   junction now counts as landed only if it joins an island to the ground plane.

@@ -29,7 +29,9 @@ Pauli-frame Monte Carlo. Study: `examples/surgery_study.cpp` -> `results/surgery
 Lattice surgery, next steps: one decoder pass that returns all observables of an operation (exact matching or
 union-find on one graph whose edges carry an observable mask); a two-pass correlated decoder that uses the detectors
 of both Pauli types; operations between patches that are not adjacent, through a routing strip; and a chip account for
-two and three d = 5 patches with their routing region. `surgery_study` sections 4 to 6.
+two and three d = 5 patches with their routing region. `surgery_study` sections 4 to 6. The qubits that join a region
+at a merge are now prepared just in time instead of at the start of the program, which moves every figure of an
+operation with a merge (`results/surgery_study.{txt,json}` regenerated).
 
 The next decoding items of Phase Gamma: herald weights derived from the leakage model, as an option beside the fixed
 factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never
@@ -200,6 +202,36 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   are unchanged.
 - Tests: `surgery_joint` (57 checks) and `surgery_routing` (51 checks) groups. The determinism guard also covers
   `run_surgery_decoders` with every decoder and a routed XX measurement.
+- `compiler.hpp`: `ScheduledOp` and `CompileOptions::retime`, an optional hook that receives the per-qubit ASAP schedule
+  before it is cut into time slices and may move ops later. `compile()` checks the result (same ops, nothing earlier,
+  durations, per-qubit order and no overlap kept, finite times) and throws otherwise. Without a hook nothing changes.
+- `surgery.hpp`, just-in-time preparation: `build_surgery` records the qubits that join a region at a phase boundary
+  (`SurgeryJoin`, `SurgeryExperiment::joining`), and `prepare_surgery` releases each one only when the rest of its
+  region has finished the previous phase, then schedules the program as soon as possible again
+  (`surgery_detail::retime_joining`, `surgery_detail::asap_with_release`; `SurgerySchedule::just_in_time`, on by
+  default). `SurgeryTiming` (`SurgerySetup::timing`): the joining qubits, the ops delayed, how far ahead the qubits would
+  be ready as soon as possible and are ready now, and the as-soon-as-possible length. `qpuforge surgery` prints the
+  joining qubits and how early they would be ready.
+- `surgery.hpp`: `SurgeryResult::differ_with`, the shots where a decoder's prediction differs from each decoder of the
+  same run.
+- `examples/surgery_study.cpp`: in 5b the logical that crosses the strip (ZZ on |++⟩ decoding X_A X_B, XX on |00⟩
+  decoding Z_A Z_B) and, per point, the joint graph's mixed-mask edges and the shots where joint and separate
+  union-find differ; 5c, the merge outcome and the crossing logical against the number of merged rounds (d, d + 2,
+  d + 4) through a strip of 5; in section 4 the joint against separate union-find count; in section 6 the account at
+  d = 3 as well and the fabrication Monte Carlo on every d = 5 lattice; a summary of what just-in-time preparation does
+  to the durations. New JSON fields: `joining_qubits`, `joining_ahead_asap_ns`, `duration_asap_ns`, `differs_from`,
+  `merged_rounds`, and `undetectable_logical` for routing points.
+- Tests: in `surgery_joint`, a shot-by-shot recount of every tally of `run_surgery_decoders`, a hand-made graph on which
+  union-find and matching disagree, `build_correlations` on a hand-made fault list, the fault masks against the
+  per-observable enumeration, and the pairwise differences between decoders; in `surgery_routing`, a frozen digest of
+  94 adjacent-patch experiments, the strip-length bound, the just-in-time schedule (margins counted independently,
+  a CNOT with two separate rounds, the hook contract of `compile()`, a 100,000-shot comparison) and the d = 5 chip
+  account. The determinism guard covers the pairwise differences and the just-in-time setup. CLI guards that decode
+  shots with each decoder (`cli_ok_surgery_decoder_*`, `cli_ok_surgery_decoders_all`) and reject inputs that cannot be
+  run (`cli_surgery_bad_input`, `cli_surgery_mixed_inputs`, `cli_surgery_no_observable`).
+- `tools/results_policy.json` lists `results/surgery_study.{json,txt}`; the full tier of `check_reproducibility.py`
+  runs `surgery_study --smoke` and compares the shot-independent fields of every entry it shares with the committed
+  file (`compare_surgery_points`), and `compare` masks the study's decode times and runtime.
 - Tests: `cli_*` guards (label `unit`) for unknown options, missing values, malformed numbers and choices, repeated and
   extra arguments, one accepted invocation per command with every option given (two for `new`, a topology and
   `--preset`; three for `qec`: the burst options, then the decoding options and the streaming decoder at non-default
@@ -336,6 +368,29 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   the run itself was a mixture of the two decoders. Heralds now go through the streaming decoder
   (`StreamOptions::scaled`), and the comparison copies the run's own options. `cli_herald_stream` pins it: with heralds
   that never fire, the run and its comparison must agree, and must differ from `--decoder uf`.
+- **Lattice surgery: qubits that join at a merge waited, prepared, from the start of the program.** `compile()`
+  schedules every qubit as soon as possible, and a gap or strip qubit or a new seam face has nothing to wait for, so it
+  was reset at time 0 and, apart from what it could do with other such qubits, idled until the patches had finished
+  the phases before the merge, under T1, T2 and coherent ZZ: 0.8 µs for two patches and up to 4.6 µs for the CNOT's
+  A–T region with Beta-1 physics (up to 5.8 µs with Alpha-1 v1.1). It is now prepared just in time (see Added); the
+  study's figures before this change include that wait.
+- Lattice surgery docs: "the strip costs error in the merge outcome only" was wrong. The logical that crosses the strip
+  (X_A X_B through a ZZ merge, Z_A Z_B through an XX merge) includes every strip qubit of its column at the split and
+  pays for the strip too; the study measures it now (5b) and the note says so, with the trade between merged rounds and
+  that logical (5c, Limitations). The decoder bullets now give the ranges the study prints (the correlated decoder's
+  d = 3 band and its decode-time ratio were misquoted), and the claim that the correlated decoder keeps its gain
+  through strips is backed by the strip table.
+- ROADMAP: the fabrication yield of the "2 × d5 + routing" lattices was quoted as 98–99 % for every lattice; it had
+  been run on three lattices at 0.5 % junction spread. Section 6 now runs it on every d = 5 lattice at 0.5 % and 2 %.
+- `qpuforge surgery`: inputs it cannot run (`--input 0`, mixed bases such as `0+`, a CNOT whose inputs leave no
+  deterministic observable for the chosen readout) are usage errors (exit 1), reported before the chip is built; they
+  used to fail while running (exit 2).
+- `surgery_detail::check_gap` had no upper bound: a strip length near `INT_MAX` overflowed the lattice coordinates.
+  Strips longer than 999 are refused.
+- Tests: the "strip of length 1 gives the adjacent-patch circuit" check compared two identical calls; it now compares a
+  digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
+  (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
+  that a wrong value would fail.
 
 ### Changed
 - **Qubit SQUID.** `xmon` cuts a 10 µm ground lead out of the qubit's (−x, −y) inner corner, 10 µm from the SQUID stub;
@@ -392,6 +447,14 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   detector (the faces inside a routing strip), and a face that ends is forgotten, so that a face returning in a later
   phase is not compared with a measurement from before its data were read out. Neither case occurs in the schedules of
   PR #21 (adjacent patches): their circuits, detectors and results are unchanged.
+- **Lattice surgery results move:** with the joining qubits prepared just in time, every operation with a merge after
+  the first round has a new schedule, so its error model and logical errors change (the circuits do not).
+  `results/surgery_study.{txt,json}` are regenerated and every figure quoted from them is updated in
+  `docs/design/lattice-surgery.md`, README, ROADMAP and the Gamma-1 spec. With Beta-1 physics at d = 5 the CNOT on
+  |00⟩ gets some output wrong in 0.62 % of runs instead of 0.71 % (0.40 % instead of 0.42 % with correlated matching),
+  and in 1.09 % instead of 1.82 % through strips of 7, where 142 qubits used to wait up to 4.6 µs; the ZZ outcome stays
+  within the Monte Carlo error (0.15 % against 0.14 %). The study's graphs have no hyperedge and no edge with mixed
+  observable masks any more, and the operations take up to 0.9 % longer (4.4 % through a strip of 7 at d = 3).
 
 ### Breaking CLI changes
 
@@ -417,6 +480,12 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `std::unique_ptr` more and stays move-only. New names in `qpuforge`: `SurgeryFault`, `JointEdge`, `JointDEM`,
   `SurgeryDecoder`, `build_joint_dem`, `surgery_faults`, `surgery_fault_signatures_of`, `surgery_decoder_name`,
   `run_surgery_decoders`; `surgery_fault_signatures` has an overload taking a fault list.
+- `compiler.hpp`: `CompileOptions` has a third member, `retime` (empty by default: `compile()` is unchanged for every
+  caller that does not set it), and `ScheduledOp` is a new name in `qpuforge`.
+- `surgery.hpp`: `SurgerySchedule::just_in_time` (default `true`) changes the compiled schedule of every surgery
+  experiment that has qubits joining at a merge; set it to `false` for the as-soon-as-possible schedule of before.
+  `SurgeryExperiment::joining`, `SurgerySetup::timing` and `SurgeryResult::differ_with` are new members, `SurgeryJoin`
+  and `SurgeryTiming` new names. `surgery_detail::check_gap` refuses strips longer than `surgery_detail::kMaxGap` (999).
 - `qec.hpp`: `MatchingDecoder` has a second constructor, `MatchingDecoder(n_det, edges)`, from any list of edges with
   members `a`, `b`, `obs` and `p`. `obs` may be a mask of up to 8 observables; `decode()` and `decode_scaled()` then
   return the XOR of the masks along the matching instead of 0 or 1. The constructor from a `DetectorErrorModel` is

@@ -41,6 +41,8 @@
     "results/cz_cache.json",
     "results/flux_distortion_study.json",
     "results/flux_distortion_study.txt",
+    "results/surgery_study.json",
+    "results/surgery_study.txt"
     "results/decoder_study2.json",
     "results/decoder_study2.txt"
   ],
@@ -99,6 +101,8 @@
     "designs/gamma1/GF97.gds",
     "results/design_study.csv",
     "results/design_study.txt",
-    "results/cz_cache.json"
+    "results/cz_cache.json",
+    "results/surgery_study.json",
+    "results/surgery_study.txt"
   ]
 }

@@ -75,9 +75,16 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `gate_ground_strip` (every ground strip between an XY line and a coupler or bus pad, in the final mask after the
   ground-sliver fill, at least 4 µm, on AF-17, BF-49 and GF-97) and `gate_strip_measure` (the same widths, printed;
   that entry passes). The threshold is a literal in the test; the hard gate also fails if the library sliver
-  threshold is looser. A violation prints `FAIL ` and exits 1. Until the scs-bot corrected geometry lands, the
-  committed masks fail the gate by design (narrowest strip 0 µm on each chip), so `gate_ground_strip` is registered
-  with `WILL_FAIL TRUE` and the label `expected_fail`; those must be removed when the geometry is fixed.
+  threshold is looser. A violation prints `FAIL ` and exits 1, and when the check runs to completion also prints
+  `GATE_VIOLATION <gate> <chip> <value>`. Until the scs-bot corrected geometry lands, the committed masks fail the
+  gate by design (narrowest strip 0 µm on each chip), so `gate_ground_strip` is registered with
+  `PASS_REGULAR_EXPRESSION "GATE_VIOLATION"` and the label `expected_fail` (`WILL_FAIL` is not used: a crash before
+  the gate is evaluated then fails the test). When the geometry is fixed, flip it to a normal pass-on-exit-0 gate:
+  remove `PASS_REGULAR_EXPRESSION` and drop `expected_fail`. In sanitizer builds only (detected
+  from `-fsanitize` in `CMAKE_CXX_FLAGS`; there is no project sanitizer option), `gate_strip_measure`
+  is not registered and `gate_ground_strip` runs on AF-17 only, still printing `GATE_VIOLATION`.
+  Normal gcc, clang and werror builds keep the full three-chip workload; the 4 µm threshold is
+  unchanged. This keeps the serial asan+ubsan (gcc) job under its 75-minute limit.
 - Fabrication gates, `include/qpuforge/fab_gates.hpp` (not in `qpuforge.hpp`): `FabGates`, `fab_gates(L, flux_mo)`,
   `fab_gates_summary`, `fab_gates_json`; `grover_bar_pH`, `strap_length_um`, `strap_width_um`, `strap_inductance_pH`;
   `kMaxReturnsPerStrap` (1), `kMaxReturnStrap_pH` (30 pH, Finnian's decision, 29 Nov 2026),

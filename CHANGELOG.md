@@ -91,6 +91,19 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   keys only when enabled); `qpuforge cz` reports the term when on.
 - `examples/cz_spectator_study.cpp` (no smoke test; `--smoke` runs a reduced set).
 - Tests: group `cz_spectators` (label `pulse`, 21 checks, 155 s on 16 threads with g++ 16.2.0; the whole `pulse` label 317 s).
+- `layout.hpp`, measurement only: the Phase A measurements of PR #28 (`440d5d0`) are back on `main`, without its
+  gates, so that the gate tests can be built on `main`. Restored as in #28: the chip-level control-line budget
+  (`LineBudget`, `line_budget(D, R, L, m, f_coupler_GHz, mo)`: XY and flux-line T1 limits, coupler T1 limit through the
+  XY line `min_T1_coupler_us` / `ratio_coupler` / `worst_coupler`, drive crosstalk `max_drive_crosstalk` /
+  `worst_crosstalk`, drive power, flux crosstalk, half-flux-quantum current; `line_budget_summary`, `line_budget_json`),
+  `kMaxDriveCrosstalk = 0.10` as one named constant (10 %, decided by Finnian Bond 2026-11-28), `control_window`,
+  `flux_coupling`, `PanelSolution`, and the ground-quality, junction-ownership and strap measurements of
+  `ConnectivityReport` (`ground_ok()` and its counts). Report-only: `ConnectivityReport::clean()` stays the net check
+  (`nets_clean()`), no test or program fails on `ground_ok()`, `LineBudget::ok()` or the line gates, `qpuforge gds`
+  exits as before, and `connectivity_summary` / `connectivity_json` and the reviews' cell line budget print what they
+  printed before. The hard gates are QA's gate tests and the fab checks that follow.
+- Tests: group `layout_checks` (label `layout`, 35 checks on synthetic layouts, about 1 min under ctest), as in #28 except that
+  `clean()` is asserted to be the net check. 773 validation checks in all, in 50 groups.
 - `fluxline.hpp`:
   - `FluxLine` (first-order sections, `FluxSection`, in cascade with the step response 1 + a exp(-t / tau), a
     single-pole low-pass, a delay), `FluxLineFilter` (its response to a held drive in closed form), `FluxAwg` (sample-and-hold, DAC resolution),
@@ -522,6 +535,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
   out unchanged). GPU builds: the C interface `frame_gpu_abi.h` is at version 2 (herald fields, `qf_gpu_impact`, an
   extra `qf_gpu_sample` argument); `frame_gpu::sample` takes optional `frame_gpu::Hooks`.
+- `layout.hpp`: the cell-level control-line budget of the reviews is `CellLineBudget` (was `LineBudget`; same members,
+  same `line_budget(D, R, S, mo)`, `line_budget_summary`, `line_budget_json` overloads); `LineBudget` is #28's chip-level
+  budget. `extract_capacitance` takes an optional `PanelSolution*` (was `excite` and `std::vector<PanelCharge>*`), as in #28.
 - `surgery.hpp`: `prepare_surgery` has a sixth parameter `correlated` (default `false`), `run_surgery_frame` a fourth
   parameter `decoder` (default `SurgeryDecoder::Separate`), and `surgery_parity`, `surgery_cnot`, `surgery_experiment`
   and `surgery_cnot_reference` a last parameter `gap` (default 1). Calls written for the earlier signatures compile

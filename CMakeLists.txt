@@ -371,6 +371,11 @@ foreach(t ${QPUFORGE_TESTS})
   add_test(NAME ${name} COMMAND test_qpuforge ${name})
   set_tests_properties(${name} PROPERTIES LABELS ${label} FAIL_REGULAR_EXPRESSION "FAIL ")
 endforeach()
+# Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators runs its reduced mode, the
+# same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
+if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  set_tests_properties(cz_spectators PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
+endif()
 # End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
 foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_distortion_study)

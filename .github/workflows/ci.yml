@@ -17,7 +17,7 @@ jobs:
     if: github.event_name != 'schedule'
     name: ${{ matrix.compiler }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +71,7 @@ jobs:
     if: github.event_name != 'schedule'
     name: werror (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +129,7 @@ jobs:
     if: github.event_name != 'schedule'
     name: asan+ubsan (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

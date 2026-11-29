@@ -97,12 +97,12 @@ Closing that gap needs the flux line's approach to the qubit reworked (for examp
 ## Fabrication gates (hard, expected-fail on the committed masks)
 
 `include/qpuforge/fab_gates.hpp` turns the three high-severity findings above into hard gates on an assembled mask, and
-`tests/test_fab_gates.cpp` checks that each is caught on a synthetic mutant: the LVS plane-ground rule (SQUID grounds and
-flux shorts on plane metal, no junction touching another island, which also catches a SQUID on the XY pad or on a
+`tests/test_fab_gates.cpp` checks that each is caught on a synthetic mutant: the LVS plane-ground rule (qubit and coupler SQUID
+grounds and flux shorts on plane metal, coupler SQUIDs included by Finnian's decision, 29 Nov 2026, no junction touching another island, which also catches a SQUID on the XY pad or on a
 shorted line), the strap load / inductance gate (one return per strap, at most 30 pH of strap inductance in a return
-path; the 30 pH and the 0.5 µm strap thickness are assumptions) and the flux-reach gate (Φ0/2 with at most 2 mA). The
+path; the 30 pH limit is Finnian's decision, 29 Nov 2026, the 0.5 µm strap thickness an assumption) and the flux-reach gate (Φ0/2 with at most 2 mA). The
 AF-17 entries `gate_lvs_plane`, `gate_strap_load` and `gate_flux_reach` fail on the committed mask by design and are
-registered `WILL_FAIL` until the corrected geometry lands; the thresholds are not relaxed.
+registered as expected failures until the corrected geometry lands (they pass only on a printed `GATE_VIOLATION` line, so a crash cannot pass); the thresholds are not relaxed.
 
 ## Not modelled / open
 

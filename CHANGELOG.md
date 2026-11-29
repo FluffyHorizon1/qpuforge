@@ -72,11 +72,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   with `WILL_FAIL TRUE` and the label `expected_fail`; those must be removed when the geometry is fixed.
 - Fabrication gates, `include/qpuforge/fab_gates.hpp` (not in `qpuforge.hpp`): `FabGates`, `fab_gates(L, flux_mo)`,
   `fab_gates_summary`, `fab_gates_json`; `grover_bar_pH`, `strap_length_um`, `strap_width_um`, `strap_inductance_pH`;
-  `kMaxReturnsPerStrap` (1), `kMaxReturnStrap_pH` (30 pH, an assumption pending the T1 budget of the shared-return
-  channel), `kStrapThickness_um` (0.5 µm, assumed). Three hard gates on an assembled mask:
+  `kMaxReturnsPerStrap` (1), `kMaxReturnStrap_pH` (30 pH, Finnian's decision, 29 Nov 2026),
+  `kStrapThickness_um` (0.5 µm, assumed). Three hard gates on an assembled mask:
   - LVS plane-ground rule: every junction lands island-to-plane and touches no other island's metal (a SQUID on a
     shorted line is in the plane's component, so only the geometric rule sees it); every qubit and coupler SQUID
-    ground and every qubit flux short is plane metal (no strap in the path); every flux return is continuous.
+    (coupler SQUIDs too: Finnian's decision, 29 Nov 2026) ground and every qubit flux short is plane metal (no strap in the path); every flux return is continuous.
   - Strap load / inductance: at most one return circuit per ground strap; at most 30 pH of series strap inductance
     (Grover's bar formula, n straps of the path's mean length at the narrowest strap width) in any return path; every
     ground reaches plane metal.
@@ -90,8 +90,12 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   numbers, printed; passes). AF-17 fails all three gates by design: qubit SQUIDs on plane metal 0/17, coupler SQUIDs
   7/24, flux shorts on plane metal 0/17, 24 coupler junctions touching their coupler flux line; up to 28 returns on one
   strap and 363 pH in one return path (SQ15); the flux lines carry no current past their short (one etch aperture).
-  The three AF-17 gates are registered `WILL_FAIL TRUE` with the label `expected_fail`: temporary hard gates pending
-  the scs-bot/fab-readiness geometry, not relaxed gates. Remove both when that geometry lands.
+  The three AF-17 gates are temporary hard gates pending the scs-bot/fab-readiness geometry, not relaxed gates: label
+  `expected_fail`, and `PASS_REGULAR_EXPRESSION "GATE_VIOLATION"` (no `WILL_FAIL`). The program prints
+  `GATE_VIOLATION <gate> AF-17 <value>` (e.g. `GATE_VIOLATION strap_load AF-17 363pH,28-returns-per-strap`) only after
+  its AF-17 count asserts pass and the gate has fully run and found a violation, so a crash or an early exit fails the
+  entry. When the geometry lands, replace the regex with `FAIL_REGULAR_EXPRESSION "FAIL "` and drop `expected_fail`.
+  I(Φ0/2) with no current past the short is reported as `inf`.
 - `tools/gds_preview.py` writes reproducible SVG/PDF files (fixed `svg.hashsalt`, no `Date` metadata): two renders of
   the same GDS are byte-identical (matplotlib 3.10.9). The committed SVGs are re-rendered with the next mask regeneration.
 - `spectator.hpp` (included by `pulse.hpp`): `SpectatorQubit`, `make_spectator`, `designed_g12`, `SpectatorCZSystem`

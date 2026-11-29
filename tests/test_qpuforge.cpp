@@ -3589,6 +3589,171 @@ static void test_flux_line() {
     }
 }
 
+// q36 (docs/design/cz-spectators.md): the calibrated CZ with its nearest spectator qubits (spectator.hpp). Pulses come
+// from the committed cache; nothing is calibrated here.
+static void test_cz_spectators() {
+    std::puts("[pulse] q36 CZ with spectators: decoupled limit = simulate_cz, Landau-Zener crossing, propagators, truncation, opt-in term");
+    auto dump = [](const Json& j) { std::ostringstream os; j.dump(os); return os.str(); };
+    const std::string cache_src = std::string(QPUFORGE_SOURCE_DIR) + "/results/cz_cache.json";
+    const std::string cache = temp_path("spectator_cz_cache.json");
+    std::filesystem::copy_file(cache_src, cache, std::filesystem::copy_options::overwrite_existing);
+    const auto D0 = load_design(std::string(QPUFORGE_SOURCE_DIR) + "/designs/alpha1-v11/alpha1_v11.json");
+    ChipReport R0 = analyze(D0);
+    const auto c0 = calibrate_chip_cz(D0, R0, false, cache);
+    auto qr = [&](int id) { return R0.q[std::size_t(D0.index_of(id))]; };
+    auto g12_of = [&](int a, int b) { for (const auto& c : c0) if ((c.a == a && c.b == b) || (c.a == b && c.b == a)) return c.g12_MHz * 1e-3; return 0.0; };
+    // pair 5-1 (mover 5.99, target 5.11 GHz); mover-side spectators 2, 7, 8 (5.17, 5.23, 5.29 GHz), target side 4 (5.93)
+    const CZCalibration* C = nullptr;
+    for (const auto& c : c0) if (c.mover == 5 && c.target == 1) C = &c;
+    CHECK(C != nullptr, "Alpha-1 v1.1 has the pair 5-1");
+    if (!C) return;
+    const double am = qr(5).alpha, at = qr(1).alpha;
+    const CZSystem Sp = cz_system_of(*C, am, at, D0.coupler);
+    const CZPulse P = C->pulse;
+    const auto r0 = simulate_cz(Sp, P);
+    auto spec = [&](int id, int anchor) {
+        const int a = anchor == 0 ? 5 : 1;
+        return make_spectator(id, anchor, qr(a).f01, qr(a).alpha, qr(id).f01, qr(id).alpha, D0.coupler, g12_of(a, id));
+    };
+    // (1) decoupled spectators (the infinitely detuned limit): every spectator state reproduces simulate_cz
+    {
+        SpectatorCZSystem S; S.pair = Sp; S.spec = {spec(8, 0)}; S.Ls = 3; S.Lsc = 2; S.spectator_coupling = 0; S.propagator = SpectatorPropagator::dense;
+        double dF = 0, dL = 0, dP = 0;
+        const auto r = simulate_cz_spectators(S, P);
+        for (std::size_t s = 0; s < r.fid_sigma.size(); ++s) {
+            dF = std::max(dF, std::abs(r.fid_sigma[s] - r0.fidelity)); dL = std::max(dL, std::abs(r.leak_sigma[s] - r0.leakage));
+            dP = std::max(dP, std::abs(r.cphase_sigma[s] - r0.cphase));
+        }
+        const double dE = std::abs(r.err_2q_equiv - cz_err_2q_free_z(r0));
+        SpectatorCZSystem S2 = S; S2.spec = {spec(8, 0), spec(7, 0)}; S2.Ls = 2; S2.propagator = SpectatorPropagator::chebyshev;
+        const auto r2 = simulate_cz_spectators(S2, P);
+        double dF2 = 0, dL2 = 0, dP2 = 0;
+        for (std::size_t s = 0; s < r2.fid_sigma.size(); ++s) {
+            dF2 = std::max(dF2, std::abs(r2.fid_sigma[s] - r0.fidelity)); dL2 = std::max(dL2, std::abs(r2.leak_sigma[s] - r0.leakage));
+            dP2 = std::max(dP2, std::abs(r2.cphase_sigma[s] - r0.cphase));
+        }
+        std::printf("  decoupled: k=1 (dim %d, dense) |dF| %.1e |dleak| %.1e |dphase| %.1e rad, register error vs pair %.1e; k=2 (dim %d, Chebyshev) %.1e %.1e %.1e\n",
+                    S.dim(), dF, dL, dP, dE, S2.dim(), dF2, dL2, dP2);
+        CHECK(dF < 1e-10 && dL < 1e-10 && dP < 1e-8 && dE < 1e-10, "k=1 decoupled limit vs simulate_cz: %.1e %.1e %.1e %.1e", dF, dL, dP, dE);
+        CHECK(dF2 < 1e-9 && dL2 < 1e-9 && dP2 < 1e-7, "k=2 decoupled limit vs simulate_cz: %.1e %.1e %.1e", dF2, dL2, dP2);
+        // physical couplings scaled down (lambda -> 0, keeping the designed exchange null): the pair block in every
+        // spectator state approaches simulate_cz
+        double prev = 1;
+        bool mono = true;
+        for (double lam : {0.3, 0.1, 0.01}) {
+            SpectatorCZSystem Sl = S; Sl.spectator_coupling = lam; Sl.Lsc = 4; Sl.propagator = SpectatorPropagator::automatic;
+            const auto rl = simulate_cz_spectators(Sl, carry_pulse(Sl, P));
+            const double dev = std::max({std::abs(rl.fid_sigma[0] - r0.fidelity), std::abs(rl.fid_sigma[1] - r0.fidelity), std::abs(rl.cphase_sigma[1] - r0.cphase)});
+            std::printf("  couplings x %.2f: largest deviation from simulate_cz %.2e\n", lam, dev);
+            mono = mono && dev < prev; prev = dev;
+        }
+        CHECK(mono && prev < 1e-5, "deviation must fall with the coupling scale (last %.2e)", prev);
+    }
+    // (2) a physical far-detuned spectator (3.6 GHz on the mover, own coupler, designed g12): no spectator term
+    {
+        const double g12 = designed_g12(qr(5).f01, am, 3.6, -0.22, D0.coupler);
+        const auto t = cz_spectator_term(Sp, P, 0, qr(5).f01, am, 3.6, -0.22, D0.coupler, g12);
+        std::printf("  spectator at 3.6 GHz: added error %.1e, leakage %.1e per CZ (crossing shift %.5f Phi0)\n", t.err_2q, t.leak, t.flux_shift);
+        CHECK(t.err_2q < 1e-6 && t.leak < 1e-7, "far-detuned spectator term %.2e / %.2e", t.err_2q, t.leak);
+    }
+    // (3) Landau-Zener: spectator 7 (5.23 GHz) is crossed on the ramp; g12 off its nulled value opens the gap
+    {
+        const double g0 = g12_of(5, 7);
+        std::vector<double> ps, gaps;
+        bool ok = true;
+        for (double dg : {1e-3, 2e-3}) {
+            SpectatorCZSystem S; S.pair = Sp; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7;
+            S.spec = {make_spectator(7, 0, qr(5).f01, am, qr(7).f01, qr(7).alpha, D0.coupler, g0 + dg)};
+            const auto X = spectator_crossing(S, carry_pulse(S, P), 0);
+            // calibrate_chip_cz's formula: parked residual gap of the (5, 7) pair, mover f01 slope, two passages
+            const auto Pms = pair_system(qr(5).f01, am, qr(7).f01, qr(7).alpha, D0.coupler, g0 + dg);
+            const double gres = cz_avoided_crossing(Pms, 0.0).second;
+            const FluxTransmon tm = FluxTransmon::from_target(qr(5).f01, am);
+            const double phx = tm.flux_for_f01(qr(7).f01 - am), hh = 1e-4, sx = phx / P.flux1_int;
+            const double v = std::abs(tm.f01(phx + hh) - tm.f01(phx - hh)) / (2 * hh) * P.flux1_int * PI / P.t_rise * std::sqrt(sx * (1 - sx));
+            const double p_chip = 2 * PI * PI * gres * gres / v;
+            std::printf("  g12 + %.0f MHz: gap %.3f MHz (parked pair %.3f), sweep %.4f GHz/ns: one passage simulated %.4e, Landau-Zener %.4e (%+.2f%%); chip formula per CZ %.3e = %.3f x 2 passages\n",
+                        dg * 1e3, X.gap_GHz * 1e3, gres * 1e3, X.rate_GHz_per_ns, X.p_sim, X.p_lz, 100 * (X.p_sim / X.p_lz - 1), p_chip, p_chip / (2 * X.p_lz));
+            ok = ok && X.found && std::abs(X.p_sim / X.p_lz - 1) < 0.02 && std::abs(gres / X.gap_GHz - 1) < 0.02 && std::abs(p_chip / (2 * X.p_lz) - 1) < 0.05;
+            ps.push_back(X.p_sim); gaps.push_back(X.gap_GHz);
+        }
+        CHECK(ok, "Landau-Zener transfer, gap or chip formula off");
+        const double scal = (ps[1] / ps[0]) / std::pow(gaps[1] / gaps[0], 2);
+        CHECK(std::abs(scal - 1) < 0.02, "transfer not proportional to gap^2 (%.3f)", scal);
+        SpectatorCZSystem S; S.pair = Sp; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7; S.spec = {spec(7, 0)};
+        const auto X0 = spectator_crossing(S, carry_pulse(S, P), 0);
+        std::printf("  designed g12 (crossing nulled): gap %.1e MHz, transfer %.1e\n", X0.gap_GHz * 1e3, X0.p_sim);
+        CHECK(X0.found && X0.p_sim < 1e-10, "designed spectator crossing transfers %.2e", X0.p_sim);
+    }
+    // (4) propagators and truncation on the spectator with the largest effect (8 at 5.29 GHz)
+    {
+        SpectatorCZSystem S; S.pair = Sp; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7; S.spec = {spec(8, 0)};
+        const CZPulse Pc = carry_pulse(S, P);
+        S.propagator = SpectatorPropagator::dense;
+        const auto a = simulate_cz_spectators(S, Pc);
+        S.propagator = SpectatorPropagator::chebyshev;
+        const auto b = simulate_cz_spectators(S, Pc);
+        double dm = 0;
+        for (std::size_t i = 0; i < a.M.size(); ++i) dm = std::max(dm, std::abs(a.M[i] - b.M[i]));
+        SpectatorCZSystem F = S; F.max_excitations = 0;               // full product basis, 768 states
+        const auto f = simulate_cz_spectators(F, Pc);
+        double dF = 0, dP = 0;
+        for (std::size_t s = 0; s < 2; ++s) { dF = std::max(dF, std::abs(f.fid_sigma[s] - b.fid_sigma[s])); dP = std::max(dP, std::abs(f.cphase_sigma[s] - b.cphase_sigma[s])); }
+        std::printf("  dense vs Chebyshev: max |dM| %.1e; levels <= 7 (%d states) vs the full basis (%d): |dF| %.1e, |dphase| %.1e rad, |dleak| %.1e\n",
+                    dm, S.dim(), F.dim(), dF, dP, std::abs(f.leak_full - b.leak_full));
+        CHECK(dm < 1e-9, "dense and Chebyshev propagators differ by %.2e", dm);
+        CHECK(dF < 1e-6 && dP < 1e-4 && std::abs(f.leak_full - b.leak_full) < 1e-6, "excitation truncation not converged: %.2e %.2e", dF, dP);
+        std::printf("  spectator 8 in |1>: pair-block leakage %.2e (spectator in |0>: %.2e), conditional phase %+.2e rad, register error %.2e vs pair %.2e\n",
+                    b.leak_sigma[1], b.leak_sigma[0], b.cphase_sigma[1] - b.cphase_sigma[0], b.err_2q_equiv, cz_err_2q_free_z(r0));
+        CHECK(b.leak_sigma[1] > 10 * b.leak_sigma[0], "the |2_m 1_s> <-> |1_m 2_s> leakage channel of spectator 8 is gone (%.2e)", b.leak_sigma[1]);
+    }
+    // (5) the opt-in budget term through calibrate_chip_cz (cached pulses): off = the same bits, on = additive
+    {
+        CHECK(!alpha1_v11(3).spectators.enabled && !beta1(5).spectators.enabled, "spectators off in every preset");
+        CHECK(!design_to_json(alpha1_v11(3))["tunable_coupler"].has("spectators"), "spectators not written when off");
+        auto Dj = alpha1_v11(3); Dj.spectators.enabled = true; Dj.spectators.target_side = false;
+        const auto B = design_from_json(Json::parse(dump(design_to_json(Dj))));
+        CHECK(B.spectators.enabled && !B.spectators.target_side, "spectators round trip");
+        auto run = [&](const ChipDesign& D, ChipReport& R) { R = analyze(D); return calibrate_chip_cz(D, R, false, cache); };
+        auto Dd = D0; Dd.spectators.target_side = false;               // configured but off
+        auto Don = D0; Don.spectators.enabled = true;
+        ChipReport Rd, Ron;
+        const auto cd = run(Dd, Rd), con = run(Don, Ron);
+        CHECK(dump(cz_calibration_json(cd)) == dump(cz_calibration_json(c0)), "off: calibration JSON byte-identical");
+        CHECK(dump(cz_calibration_json(c0)).find("spectator_sim") == std::string::npos, "off: no spectator keys");
+        bool additive = con.size() == c0.size() && !c0.empty();
+        double worst_l = 0, worst_e = 0;
+        std::vector<double> ls;
+        for (std::size_t i = 0; additive && i < c0.size(); ++i) {
+            const auto& x = con[i];
+            additive = additive && x.spectators_modeled && x.err_residual == c0[i].err_residual && x.leak_spectators == c0[i].leak_spectators &&
+                       std::abs((x.err_ctrl - c0[i].err_ctrl) - x.err_spectator) < 1e-15 &&
+                       std::abs((x.err_total - c0[i].err_total) - x.err_spectator - x.leak_spectator_sim) < 1e-15;
+            worst_l = std::max(worst_l, x.leak_spectator_sim); worst_e = std::max(worst_e, x.err_spectator);
+            ls.push_back(x.leak_spectator_sim);
+        }
+        bool pairs_ok = true;
+        for (std::size_t k = 0; k < R0.pairs.size(); ++k) {
+            if (!R0.pairs[k].designed) continue;
+            pairs_ok = pairs_ok && Ron.pairs[k].err_2q_ctrl >= R0.pairs[k].err_2q_ctrl && Ron.pairs[k].leak_2q >= R0.pairs[k].leak_2q;
+        }
+        std::sort(ls.begin(), ls.end());
+        const double med = ls.empty() ? 0 : ls[ls.size() / 2];
+        int over = 0; for (double l : ls) over += l > CZModel::leak_limit;
+        std::printf("  Alpha-1 v1.1, term on: spectator error worst %.1e; spectator leakage median %.1e, worst %.1e per CZ, %d of %zu pairs above %.0e\n",
+                    worst_e, med, worst_l, over, ls.size(), CZModel::leak_limit);
+        CHECK(additive, "on: err_spectator / leak_spectator_sim added on top of the unchanged terms");
+        CHECK(pairs_ok, "on: err_2q_ctrl and leak_2q (emulator inputs) do not decrease");
+        CHECK(worst_l > CZModel::leak_limit && med < 1e-5 && worst_e < 1e-5, "Alpha-1 v1.1 spectator terms moved: median %.2e worst %.2e error %.2e", med, worst_l, worst_e);
+        CHECK(dump(cz_calibration_json(con)).find("\"leak_spectator_sim\"") != std::string::npos, "on: terms written to the calibration JSON");
+        const auto n0 = noise_model(D0, R0), n1 = noise_model(Don, Ron);
+        bool nm = !n0.err_2q_pair.empty();
+        for (const auto& [k, v] : n1.err_2q_pair) nm = nm && v >= n0.err_2q_pair.at(k);
+        CHECK(nm, "on: the emulators' per-pair control error includes the term");
+    }
+    std::error_code ec; std::filesystem::remove(cache, ec);
+}
+
 // q17 (docs/design/q17-q18-feasibility.md): FEM reference cross-check scaffold. Importers for Elmer and Palace
 // exports, the qpuforge.fem_crosscheck.v0 format, and the model-vs-reference deviation, which is reported against the
 // stated tolerance and never enforced. Fixtures in tests/data/fem are SYNTHETIC (no solver run); no solver is needed.
@@ -3735,6 +3900,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"surgery_joint", test_surgery_joint},
     {"surgery_routing", test_surgery_routing},
     {"flux_line", test_flux_line},
+    {"cz_spectators", test_cz_spectators},
     {"fem", test_fem},
 };
 

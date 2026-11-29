@@ -215,6 +215,17 @@ struct FluxLineSpec {
     std::vector<FluxTail> tails;      // residual tails (fraction of the step, time constant in ns)
 };
 
+// Spectator term of the CZ (issue #36, docs/design/cz-spectators.md). Opt-in and OFF by default: when off nothing is
+// computed, nothing is written, and every number is unchanged. When on, calibrate_chip_cz runs each calibrated pair
+// pulse with one nearest spectator at a time (its own coupler parked; spectator.hpp) and adds, per spectator, the
+// register error and leakage the pair-only model misses ON TOP of residual_ctrl_err and the analytic Landau-Zener term:
+// CZCalibration::err_spectator to err_ctrl (so err_2q_ctrl) and leak_spectator_sim to leak_2q. Not cached on disk:
+// the CZ cache key and CZModel::kVersion are unchanged.
+struct SpectatorCZSpec {
+    bool enabled{false};
+    bool target_side{true};           // also the target's other neighbours (false: the mover's only)
+};
+
 // Leakage handling (qec.hpp frame model).
 struct LeakageSpec {
     bool model{true};                 // simulate leakage at all
@@ -246,6 +257,7 @@ struct ChipDesign {
     bool cz_flux_noise{false};
     CouplerElement coupler;
     FluxLineSpec flux_line;       // design JSON: tunable_coupler.flux_line (written only when enabled)
+    SpectatorCZSpec spectators;   // design JSON: tunable_coupler.spectators (written only when enabled)
     LeakageSpec leakage;
     bool active_reset{false};
     double reset_err{0.002};
@@ -308,6 +320,10 @@ inline ChipDesign design_from_json(const Json& j) {
             D.flux_line.tails.push_back(t);
         }
         if (!std::isfinite(D.flux_line.static_offset)) throw std::runtime_error("tunable_coupler.flux_line.static_offset must be finite");
+    }
+    if (const Json& sp = tc["spectators"]; sp.is_obj()) {
+        D.spectators.enabled = sp.get("enabled", false);
+        D.spectators.target_side = sp.get("target_side", true);
     }
     const Json& lk = j["leakage"];
     D.leakage.model = lk.get("model", D.leakage.model);
@@ -380,6 +396,11 @@ inline Json design_to_json(const ChipDesign& D) {
         for (const auto& t : D.flux_line.tails) { Json o = Json::object(); o.set("amplitude", t.amplitude); o.set("tau_ns", t.tau_ns); ts.push(o); }
         fl.set("tails", ts);
         tc.set("flux_line", fl);
+    }
+    if (D.spectators.enabled) {   // only when on (as flux_line)
+        Json sp = Json::object();
+        sp.set("enabled", true); sp.set("target_side", D.spectators.target_side);
+        tc.set("spectators", sp);
     }
     j.set("tunable_coupler", tc);
     Json lk = Json::object();

@@ -55,6 +55,13 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
 `docs/design/flux-line-predistortion.md`). The calibration does not use the model: no cache entry or review number changes.
 
 ### Added
+- Hard fill-proof ground-strip gate, `tests/test_layout_strip.cpp`, two CTest entries (`ctest -L gate`):
+  `gate_ground_strip` (every ground strip between an XY line and a coupler or bus pad, in the final mask after the
+  ground-sliver fill, at least 4 µm, on AF-17, BF-49 and GF-97) and `gate_strip_measure` (the same widths, printed;
+  that entry passes). The threshold is a literal in the test; the hard gate also fails if the library sliver
+  threshold is looser. A violation prints `FAIL ` and exits 1. Until the scs-bot corrected geometry lands, the
+  committed masks fail the gate by design (narrowest strip 0 µm on each chip), so `gate_ground_strip` is registered
+  with `WILL_FAIL TRUE` and the label `expected_fail`; those must be removed when the geometry is fixed.
 - `fluxline.hpp`:
   - `FluxLine` (first-order sections, `FluxSection`, in cascade with the step response 1 + a exp(-t / tau), a
     single-pole low-pass, a delay), `FluxLineFilter` (its response to a held drive in closed form), `FluxAwg` (sample-and-hold, DAC resolution),

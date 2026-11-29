@@ -377,6 +377,33 @@ foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_dis
   set_tests_properties(smoke_${name} PROPERTIES LABELS smoke TIMEOUT 1800)
 endforeach()
 
+
+# Hard fill-proof ground-strip gate (tests/test_layout_strip.cpp).
+#   gate_ground_strip   every XY-to-coupler/bus ground strip in the final mask (after the ground-sliver fill)
+#                       is at least 4 um, on AF-17, BF-49 and GF-97. A violation prints "FAIL " and exits 1.
+#                       Until the scs-bot corrected geometry lands, the committed masks fail this by design
+#                       (narrowest strip 0 um), so the entry is registered with WILL_FAIL TRUE and the label
+#                       expected_fail. When the geometry is fixed, REMOVE WILL_FAIL and the expected_fail
+#                       label so a regression fails CI.
+#   gate_strip_measure  the same measurement, printed; this entry passes (it does not gate) so the widths
+#                       stay visible in CI.  Run:  ctest -L gate   or  ctest -R 'gate_(ground_strip|strip_measure)'
+add_executable(test_layout_strip tests/test_layout_strip.cpp)
+target_link_libraries(test_layout_strip PRIVATE qpuforge)
+target_compile_options(test_layout_strip PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+if(NOT OpenMP_CXX_FOUND)
+  target_compile_options(test_layout_strip PRIVATE -Wno-unknown-pragmas)
+endif()
+target_compile_definitions(test_layout_strip PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME gate_ground_strip COMMAND test_layout_strip strip)
+add_test(NAME gate_strip_measure COMMAND test_layout_strip measure)
+# WILL_FAIL TRUE / expected_fail: temporary, until the scs-bot geometry lands. Flip to a normal failing
+# test (delete WILL_FAIL and drop expected_fail from the labels) the moment the strips pass 4 um.
+set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;hard;layout;strip" WILL_FAIL TRUE
+                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
+set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
+                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
+
+
 # Opt-in GPU frame sampler (docs/design/gpu-frame-sampler.md): -DQPUFORGE_GPU=ON. Off by default, so the CPU build, CI
 # and every committed result are unaffected. The CUDA library is built by nvcc as a shared library with a plain C
 # interface (include/qpuforge/frame_gpu_abi.h), because on Windows nvcc needs MSVC as its host compiler while the rest

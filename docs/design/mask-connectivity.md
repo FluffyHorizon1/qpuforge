@@ -94,6 +94,16 @@ Gating: the mask DRC and metal connectivity pass on all three chips and are gate
 by the flux line on the Beta-1 cells (9.7× against 10×), so it is reported, not gated, until all three chips meet it.
 Closing that gap needs the flux line's approach to the qubit reworked (for example a shorter run beside the T-bar tips).
 
+## Fabrication gates (hard, expected-fail on the committed masks)
+
+`include/qpuforge/fab_gates.hpp` turns the three high-severity findings above into hard gates on an assembled mask, and
+`tests/test_fab_gates.cpp` checks that each is caught on a synthetic mutant: the LVS plane-ground rule (SQUID grounds and
+flux shorts on plane metal, no junction touching another island, which also catches a SQUID on the XY pad or on a
+shorted line), the strap load / inductance gate (one return per strap, at most 30 pH of strap inductance in a return
+path; the 30 pH and the 0.5 µm strap thickness are assumptions) and the flux-reach gate (Φ0/2 with at most 2 mA). The
+AF-17 entries `gate_lvs_plane`, `gate_strap_load` and `gate_flux_reach` fail on the committed mask by design and are
+registered `WILL_FAIL` until the corrected geometry lands; the thresholds are not relaxed.
+
 ## Not modelled / open
 
 - The capacitance of the ground straps to what they span (above).

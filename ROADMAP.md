@@ -198,6 +198,22 @@ the chip in the same data file.
 
 - Leakage-aware decoding from heralded leakage (3-state readout of the measure qubits): `HeraldSpec`, with the
   leakage-removing reset. See `docs/design/heralded-leakage.md` and `results/decoder_study.txt`.
+- Herald weights derived from the leakage model (`HeraldSpec::derived`, opt-in; the fixed factors stay the default):
+  on the same syndromes, better than the fixed factors at ten times Gamma-1's leakage at every distance (by 2.2 to 6.3
+  standard errors, shot by shot), and fewer failures than no heralds in every case, including d = 3 at the chip's own
+  leakage, where the fixed factors give more. See `docs/design/derived-herald-weights.md` and
+  `results/decoder_study2.txt`.
+- Data-qubit leakage heralding through DQLR (`LeakageSpec::dqlr_transfer`): modelled and measured, with a negative
+  result. Leaving the leakage on a measure qubit for a round costs more than its herald recovers: with heralds the
+  transfer is never better than DQLR that dumps the leakage on a resolved difference, and shot by shot the dump is
+  better in all four cases at ten times the leakage and in one of the four at the chip's own. See
+  `docs/design/data-leakage-herald.md`.
+- An operation-count model of the streaming union-find decoder with two stated hardware cost models
+  (`docs/design/streaming-union-find-fpga.md`; a model, nothing synthesised). At d = 7, the chip's own noise and
+  250 MHz, a serial block-RAM design keeps up on average (78% of the round for a 10-round window committing 5), and the
+  largest backlog seen in 50,000 shots was 1205 rounds (1337 with a 20-round window); with parallel cluster growth it
+  was 4.7 rounds (7.6). These are the largest values seen, not bounds. Open: synthesis, to test the model's timing
+  assumptions.
 - An impact veto: per-shot impact injection, a sliding space-time window veto calibrated to a false-veto rate, and the
   floor with shot-by-shot discard or a latched hold. See `docs/design/impact-veto.md`.
 - Linear-time fault enumeration: setup cost linear in the number of rounds (Gamma-1, d = 7, 50 rounds: 1.3 s against

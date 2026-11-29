@@ -55,6 +55,8 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
 `docs/design/flux-line-predistortion.md`). The calibration does not use the model: no cache entry or review number changes.
 
 ### Added
+- `tools/gds_preview.py` writes reproducible SVG/PDF files (fixed `svg.hashsalt`, no `Date` metadata): two renders of
+  the same GDS are byte-identical (matplotlib 3.10.9). The committed SVGs are re-rendered with the next mask regeneration.
 - `fluxline.hpp`:
   - `FluxLine` (first-order sections, `FluxSection`, in cascade with the step response 1 + a exp(-t / tau), a
     single-pole low-pass, a delay), `FluxLineFilter` (its response to a held drive in closed form), `FluxAwg` (sample-and-hold, DAC resolution),

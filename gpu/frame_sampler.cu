@@ -1,13 +1,13 @@
 // qpuforge -- opt-in GPU frame sampler (QPUFORGE_GPU). See docs/design/gpu-frame-sampler.md.
 //
-// One thread per shot. The kernel is a transcription of frame_detail::sample_shot (include/qpuforge/qec.hpp) without
-// the herald and impact hooks (the host keeps those cases on the CPU): the same draws in the same order from the same
-// per-shot xoshiro256 stream, the same comparisons, the same left-to-right sums. It must be built with -fmad=false (the
-// counterpart of the host's -ffp-contract=off) so that sums such as pa + pb + pab round exactly as on the host. Every
-// floating-point operation left on the device is an IEEE add, multiply, compare or an exact integer-to-double
-// conversion, which CUDA rounds as the host does; the one transcendental of sample_shot (exp in the seepage
-// probability) is computed on the host and passed in. If sample_shot changes, this file has to change with it; the
-// CTest entry gpu_frame_equivalence compares the two shot by shot.
+// One thread per shot. The kernel is a transcription of frame_detail::sample_shot (include/qpuforge/qec.hpp) with its
+// herald and impact hooks: the same draws in the same order from the same per-shot xoshiro256 streams, the same
+// comparisons, the same left-to-right sums. It must be built with -fmad=false (the counterpart of the host's
+// -ffp-contract=off) so that sums such as pa + pb + pab round exactly as on the host. Every floating-point operation
+// left on the device is an IEEE add, multiply, compare or an exact integer-to-double conversion, which CUDA rounds as
+// the host does; the transcendentals of sample_shot (exp in the seepage probability and in the impact's channels) are
+// computed on the host and passed in. If sample_shot changes, this file has to change with it; the CTest entry
+// gpu_frame_equivalence compares the two shot by shot.
 #define QPUFORGE_GPU_BUILDING 1
 #include "qpuforge/frame_gpu_abi.h"
 #include <cuda_runtime.h>
@@ -22,6 +22,7 @@ constexpr int kCZ = 2, kMEASURE = 6, kRZ = 8, kSX = 9, kX = 10, kRESET = 11;
 
 struct Rng {
     uint64_t s[4];
+    __device__ Rng() : s{0, 0, 0, 0} {}
     __device__ explicit Rng(uint64_t seed) {
         for (int i = 0; i < 4; ++i) {
             seed += 0x9E3779B97F4A7C15ULL; uint64_t z = seed;
@@ -53,6 +54,17 @@ struct Prog {
     const int32_t *dqlr_begin, *dqlr_q, *dqlr_to;
     const double* seep_p;
     const uint8_t* is_data;
+    int herald;
+    double herald_fidelity, herald_false_rate;
+};
+
+// device copy of qf_gpu_impact (pointers into device memory); hit == nullptr: no impact injection
+struct Impact {
+    const int32_t *hit, *m0;
+    const int64_t* off;
+    const uint64_t* state;
+    const uint8_t* kind;
+    const double *pa, *pb;
 };
 
 // per-shot state, interleaved: element q of shot i is at [q * stride + i]
@@ -61,10 +73,19 @@ struct State {
     int64_t stride;
 };
 
-__global__ void sample_kernel(Prog P, State S, uint64_t frame_key, int64_t shot0, int64_t nshots, uint32_t* flips_out,
-                              int words, int32_t* leak_ev_out, int32_t* nrun_out, uint32_t* runs_out, int run_cap) {
+// per-shot outputs of one launch (shot-major rows)
+struct Out {
+    uint32_t* flips; int words;
+    int32_t* leak_ev; int32_t* nrun;
+    uint32_t* runs; int run_cap;
+    uint32_t* heralded; int32_t* herald_true;   // nullptr without heralds
+};
+
+// base: index of the launch's first shot within the call (for the per-shot impact index)
+__global__ void sample_kernel(Prog P, Impact I, State S, uint64_t frame_key, int64_t shot0, int64_t base, int64_t nshots, Out O) {
     const int64_t i = int64_t(blockIdx.x) * blockDim.x + threadIdx.x;
     if (i >= nshots) return;
+    const int words = O.words, run_cap = O.run_cap;
     const int64_t st = S.stride;
     uint8_t* x = S.x + i; uint8_t* z = S.z + i; uint8_t* L = S.L + i; uint8_t* fl = S.flips + i;
 #define X_(q) x[int64_t(q) * st]
@@ -88,9 +109,21 @@ __global__ void sample_kernel(Prog P, State S, uint64_t frame_key, int64_t shot0
     auto apply_pauli = [&](int Pp, int q) { if (Pp == 1 || Pp == 2) X_(q) ^= 1; if (Pp == 2 || Pp == 3) Z_(q) ^= 1; };
     auto randomize = [&](int q) { X_(q) = rng.uniform() < 0.5; Z_(q) = rng.uniform() < 0.5; };
 
-    int nleaked = 0, leak_ev = 0, nrun = 0;
+    int nleaked = 0, leak_ev = 0, nrun = 0, htrue = 0;
     int cur_d = 0, cur_m = 0;                 // leaked counts the host adds for the current moment
-    uint32_t* runs = runs_out + i * run_cap;
+    uint32_t* runs = O.runs + i * run_cap;
+    uint32_t* hrow = O.heralded ? O.heralded + i * words : nullptr;
+    if (P.herald) for (int w = 0; w < words; ++w) hrow[w] = 0;
+    // impact: this shot's table and generator (continued from the host's onset draws)
+    const int k_imp = I.hit ? I.hit[base + i] : -1;
+    Rng irng;
+    int im0 = P.nmoments;
+    const uint8_t* ikind = nullptr; const double* ipa = nullptr; const double* ipb = nullptr;
+    if (k_imp >= 0) {
+        for (int w = 0; w < 4; ++w) irng.s[w] = I.state[int64_t(k_imp) * 4 + w];
+        im0 = I.m0[k_imp];
+        ikind = I.kind + I.off[k_imp]; ipa = I.pa + I.off[k_imp]; ipb = I.pb + I.off[k_imp];
+    }
     for (int mi = 0; mi < P.nmoments; ++mi) {
         for (int k = P.op_begin[mi]; k < P.op_begin[mi + 1]; ++k) {
             const int op = P.op_code[k], a = P.op_a[k];
@@ -119,6 +152,14 @@ __global__ void sample_kernel(Prog P, State S, uint64_t frame_key, int64_t shot0
             if (p > 0 && rng.uniform() < p) {
                 if (op == kMEASURE) F_(P.op_cbit[k]) ^= 1;
                 else if (op == kRESET) X_(a) ^= 1;
+            }
+            if (P.herald && op == kMEASURE && !P.is_data[a]) {
+                const bool leaked = L_(a) != 0;
+                if (rng.uniform() < (leaked ? P.herald_fidelity : P.herald_false_rate)) {
+                    const int c = P.op_cbit[k];
+                    hrow[c >> 5] |= 1u << (c & 31);
+                    htrue += leaked;
+                }
             }
             if (P.leakage) {
                 const int mover = P.op_mover[k];
@@ -159,6 +200,21 @@ __global__ void sample_kernel(Prog P, State S, uint64_t frame_key, int64_t shot0
             else if (r < __dadd_rn(px, py)) { X_(q) ^= 1; Z_(q) ^= 1; }
             else if (r < __dadd_rn(__dadd_rn(px, py), pz)) Z_(q) ^= 1;
         }
+        if (mi >= im0) {
+            // the impact's excess decay / dephasing (kind 0 entries: slice not yet hit, or no channel on that qubit)
+            const int64_t e0 = int64_t(mi - im0) * P.n;
+            for (int q = 0; q < P.n; ++q) {
+                const int kd = ikind[e0 + q];
+                if (kd == 1) { if (irng.uniform() < ipa[e0 + q]) X_(q) ^= 1; }
+                else if (kd == 2) {
+                    const double px = ipa[e0 + q], pz = ipb[e0 + q], u = irng.uniform();
+                    const double px2 = __dmul_rn(2.0, px);
+                    if (u < px) X_(q) ^= 1;
+                    else if (u < px2) { X_(q) ^= 1; Z_(q) ^= 1; }
+                    else if (u < __dadd_rn(px2, pz)) Z_(q) ^= 1;
+                }
+            }
+        }
         if (P.leakage) {
             for (int k = P.dqlr_begin[mi]; k < P.dqlr_begin[mi + 1]; ++k) {
                 const int q = P.dqlr_q[k];
@@ -188,14 +244,15 @@ __global__ void sample_kernel(Prog P, State S, uint64_t frame_key, int64_t shot0
         }
     }
     // pack this shot's flips into its row of the output
-    uint32_t* row = flips_out + i * words;
+    uint32_t* row = O.flips + i * words;
     for (int w = 0; w < words; ++w) {
         uint32_t v = 0;
         for (int b = 0; b < 32; ++b) { const int c = w * 32 + b; if (c < P.nclbits && F_(c)) v |= 1u << b; }
         row[w] = v;
     }
-    leak_ev_out[i] = leak_ev;
-    nrun_out[i] = nrun;
+    O.leak_ev[i] = leak_ev;
+    O.nrun[i] = nrun;
+    if (P.herald) O.herald_true[i] = htrue;
 #undef X_
 #undef Z_
 #undef L_
@@ -253,7 +310,7 @@ QF_GPU_API int32_t qf_gpu_device_info(char* buf, int32_t len) {
 }
 
 QF_GPU_API int32_t qf_gpu_sample(const qf_gpu_program* hp, uint64_t frame_key, int64_t shot0, int64_t nshots,
-                                 const qf_gpu_output* out, char* err, int32_t err_len) {
+                                 const qf_gpu_output* out, const qf_gpu_impact* imp, char* err, int32_t err_len) {
     if (!hp || !out || hp->abi_version != QF_GPU_ABI_VERSION) { set_err(err, err_len, "qf_gpu_sample: ABI version mismatch", cudaSuccess); return -1; }
     if (nshots <= 0) return 0;
     const int nm = hp->nmoments, n = hp->n;
@@ -264,6 +321,8 @@ QF_GPU_API int32_t qf_gpu_sample(const qf_gpu_program* hp, uint64_t frame_key, i
     P.n = n; P.nclbits = hp->nclbits; P.nmoments = nm; P.leakage = hp->leakage; P.reset_removes_leakage = hp->reset_removes_leakage;
     P.dqlr_transfer = hp->dqlr_transfer; P.p1 = hp->p1; P.leak_1q = hp->leak_1q; P.transport = hp->transport;
     P.dqlr_eff = hp->dqlr_eff; P.dqlr_err = hp->dqlr_err;
+    P.herald = hp->herald; P.herald_fidelity = hp->herald_fidelity; P.herald_false_rate = hp->herald_false_rate;
+    if (P.herald && (!out->heralded || !out->herald_true)) { set_err(err, err_len, "qf_gpu_sample: heralds need herald outputs", cudaSuccess); return -1; }
     cudaError_t e = cudaSuccess;
 #define UP(field, count) if (e == cudaSuccess) e = A.upload(hp->field, size_t(count), &P.field)
     UP(op_begin, nm + 1); UP(op_code, nops); UP(op_a, nops); UP(op_b, nops); UP(op_quarter, nops); UP(op_cbit, nops);
@@ -275,12 +334,23 @@ QF_GPU_API int32_t qf_gpu_sample(const qf_gpu_program* hp, uint64_t frame_key, i
     UP(dqlr_begin, nm + 1); UP(dqlr_q, ndq); UP(dqlr_to, ndq);
     UP(seep_p, hp->leakage ? int64_t(nm) * n : 0); UP(is_data, n);
 #undef UP
+    Impact I{};
+    if (imp && imp->nimpacts > 0) {
+        const size_t ni = size_t(imp->nimpacts), ne = size_t(imp->nentries);
+        if (e == cudaSuccess) e = A.upload(imp->hit, size_t(nshots), &I.hit);
+        if (e == cudaSuccess) e = A.upload(imp->m0, ni, &I.m0);
+        if (e == cudaSuccess) e = A.upload(imp->off, ni, &I.off);
+        if (e == cudaSuccess) e = A.upload(imp->state, 4 * ni, &I.state);
+        if (e == cudaSuccess) e = A.upload(imp->kind, ne, &I.kind);
+        if (e == cudaSuccess) e = A.upload(imp->pa, ne, &I.pa);
+        if (e == cudaSuccess) e = A.upload(imp->pb, ne, &I.pb);
+    }
     if (e != cudaSuccess) { set_err(err, err_len, "qf_gpu_sample: upload", e); return -2; }
 
     // shots in chunks that fit comfortably in device memory
     size_t free_b = 0, total_b = 0;
     cudaMemGetInfo(&free_b, &total_b);
-    const size_t per_shot = size_t(3 * n + hp->nclbits) + size_t(out->words) * 4 + 8 + size_t(out->run_cap) * 4;
+    const size_t per_shot = size_t(3 * n + hp->nclbits) + size_t(out->words) * 4 * (P.herald ? 2 : 1) + 12 + size_t(out->run_cap) * 4;
     int64_t chunk = int64_t((free_b / 2) / (per_shot ? per_shot : 1));
     if (chunk > (int64_t(1) << 20)) chunk = int64_t(1) << 20;
     if (chunk > nshots) chunk = nshots;
@@ -293,13 +363,19 @@ QF_GPU_API int32_t qf_gpu_sample(const qf_gpu_program* hp, uint64_t frame_key, i
     if (e == cudaSuccess) e = A.alloc(size_t(chunk), &d_ev);
     if (e == cudaSuccess) e = A.alloc(size_t(chunk), &d_nrun);
     if (e == cudaSuccess) e = A.alloc(size_t(chunk) * size_t(out->run_cap), &d_runs);
+    uint32_t* d_hflags = nullptr; int32_t* d_htrue = nullptr;
+    if (P.herald) {
+        if (e == cudaSuccess) e = A.alloc(size_t(chunk) * size_t(out->words), &d_hflags);
+        if (e == cudaSuccess) e = A.alloc(size_t(chunk), &d_htrue);
+    }
     if (e != cudaSuccess) { set_err(err, err_len, "qf_gpu_sample: allocation", e); return -3; }
     S.x = scratch; S.z = scratch + size_t(chunk) * n; S.L = scratch + size_t(chunk) * 2 * n; S.flips = scratch + size_t(chunk) * 3 * n;
+    const Out O{d_flips, out->words, d_ev, d_nrun, d_runs, out->run_cap, d_hflags, d_htrue};
     for (int64_t done = 0; done < nshots; done += chunk) {
         const int64_t m = (nshots - done) < chunk ? (nshots - done) : chunk;
         const int threads = 128;
         const int blocks = int((m + threads - 1) / threads);
-        sample_kernel<<<blocks, threads>>>(P, S, frame_key, shot0 + done, m, d_flips, out->words, d_ev, d_nrun, d_runs, out->run_cap);
+        sample_kernel<<<blocks, threads>>>(P, I, S, frame_key, shot0 + done, done, m, O);
         e = cudaGetLastError();
         if (e == cudaSuccess) e = cudaDeviceSynchronize();
         if (e != cudaSuccess) { set_err(err, err_len, "qf_gpu_sample: kernel", e); return -4; }
@@ -307,6 +383,10 @@ QF_GPU_API int32_t qf_gpu_sample(const qf_gpu_program* hp, uint64_t frame_key, i
         if (e == cudaSuccess) e = cudaMemcpy(out->leak_ev + done, d_ev, size_t(m) * 4, cudaMemcpyDeviceToHost);
         if (e == cudaSuccess) e = cudaMemcpy(out->nrun + done, d_nrun, size_t(m) * 4, cudaMemcpyDeviceToHost);
         if (e == cudaSuccess) e = cudaMemcpy(out->runs + done * out->run_cap, d_runs, size_t(m) * size_t(out->run_cap) * 4, cudaMemcpyDeviceToHost);
+        if (P.herald) {
+            if (e == cudaSuccess) e = cudaMemcpy(out->heralded + done * out->words, d_hflags, size_t(m) * size_t(out->words) * 4, cudaMemcpyDeviceToHost);
+            if (e == cudaSuccess) e = cudaMemcpy(out->herald_true + done, d_htrue, size_t(m) * 4, cudaMemcpyDeviceToHost);
+        }
         if (e != cudaSuccess) { set_err(err, err_len, "qf_gpu_sample: download", e); return -5; }
     }
     return 0;

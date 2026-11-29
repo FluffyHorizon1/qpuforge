@@ -1253,7 +1253,10 @@ struct SurgeryResult {
 // is run_memory_frame's (frame_detail::sample_shot, shared; no heralds or impacts), and so is the determinism contract:
 // per-shot generator from frame_shot_seed(seed, shot), shots in fixed blocks of kFrameBlock whose tallies are added in
 // block order. Everything but decode_ns depends only on the setup, the shot count and the seed.
-inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoder>& modes) {
+// gpu: frame sampling on the GPU, as FrameRunOptions::gpu (builds with -DQPUFORGE_GPU=ON only; 1 on, 0 off, -1 on if
+// QPUFORGE_FRAME_GPU=1); the result is the same bit for bit. Decoding stays on the CPU.
+inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoder>& modes,
+                                                       int gpu = -1) {
     const auto& F = M.frame;
     const std::size_t no = M.obs.size(), nm = modes.size();
     if (nm == 0) throw std::runtime_error("run_surgery_decoders: no decoder");
@@ -1264,6 +1267,18 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
     std::vector<std::vector<int>> obs_bits;
     for (int k : M.obs) obs_bits.push_back(M.exp.observables[std::size_t(k)].bits);
     const bool need_other = std::find(modes.begin(), modes.end(), SurgeryDecoder::Correlated) != modes.end();
+#ifdef QPUFORGE_GPU
+    // opt-in: every shot's frame sampled on the device up front, folded in below where sample_shot would run
+    frame_gpu::Samples gpu_samples;
+    bool use_gpu = false;
+    if (shots > 0 && frame_gpu::requested(gpu)) {
+        std::string why;
+        use_gpu = frame_gpu::sample(F, M.is_data, seed, shots, gpu_samples, why);
+        if (!use_gpu) std::fprintf(stderr, "frame sampler: CPU for this run (%s)\n", why.c_str());
+    }
+#else
+    (void)gpu;
+#endif
 #pragma omp parallel
     {
         Xoshiro256 rng(0);
@@ -1285,6 +1300,9 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
                 std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
                 std::fill(L.begin(), L.end(), 0);
                 double leak_d = 0, leak_m = 0;   // leaked time: not reported by the surgery runner
+#ifdef QPUFORGE_GPU
+                if (!(use_gpu && gpu_samples.replay(s, flips, T_.leak_ev, leak_d, leak_m)))
+#endif
                 frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, T_.leak_ev, leak_d, leak_m);
                 fired.clear();
                 for (std::size_t d = 0; d < M.view.detectors.size(); ++d) {
@@ -1385,8 +1403,10 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
 
 // One decoder (default: one exact matching decoder per observable). For a single-patch schedule this gives the same
 // logical errors as run_memory_frame shot for shot (tested).
-inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::uint64_t seed, SurgeryDecoder decoder = SurgeryDecoder::Separate) {
-    return run_surgery_decoders(M, shots, seed, {decoder})[0];
+// gpu: as in run_surgery_decoders.
+inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::uint64_t seed, SurgeryDecoder decoder = SurgeryDecoder::Separate,
+                                       int gpu = -1) {
+    return run_surgery_decoders(M, shots, seed, {decoder}, gpu)[0];
 }
 
 } // namespace qpuforge

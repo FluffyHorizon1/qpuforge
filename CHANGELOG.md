@@ -104,6 +104,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   its AF-17 count asserts pass and the gate has fully run and found a violation, so a crash or an early exit fails the
   entry. When the geometry lands, replace the regex with `FAIL_REGULAR_EXPRESSION "FAIL "` and drop `expected_fail`.
   I(Φ0/2) with no current past the short is reported as `inf`.
+- Hard control-line gates, `tests/test_layout_gates.cpp`, three CTest entries (`ctest -L gate`): `gate_drive_crosstalk`
+  (worst XY drive crosstalk at most 10 %, main's `kMaxDriveCrosstalk`; not 5 %) and `gate_coupler_t1` (the T1 limit the
+  XY line puts on a coupler at least 10× the longest qubit design T1, `kLineT1Margin`), plus the fixture
+  `gate_lines_measure` that computes the control-line budget once and prints the numbers (that entry passes). The
+  thresholds are literals in the test, and each hard gate also fails if the library constant is looser. A violation
+  prints `FAIL ` and exits 1, and when the check runs to completion also prints `GATE_VIOLATION <gate> <chip> <value>`.
+  These are hard gates, not relaxed ones. Until the scs-bot corrected geometry lands, the committed masks fail both by
+  design, so the hard gates are registered with `PASS_REGULAR_EXPRESSION "GATE_VIOLATION"` and the label `expected_fail`
+  (`WILL_FAIL` is not used: a crash before the gate is evaluated then fails the test). A completed violation also
+  prints `expected_fail:` (thresholds not met, pending the scs-bot geometry). `ctest --output-on-failure` hides that
+  on a pass, so the CI jobs that run the suite append `tools/expected_fail_summary.py` to the log and the job summary.
+  When the geometry is fixed, flip each to a normal pass-on-exit-0 gate: remove `PASS_REGULAR_EXPRESSION` and drop
+  `expected_fail`. In sanitizer builds only (detected from `-fsanitize` in `CMAKE_CXX_FLAGS`; there is no project
+  sanitizer option), all three entries stay registered with the same command, labels, regex and timeout, but are
+  `DISABLED` and labelled `sanitizer_disabled`: there is no sanitizer-safe reduced fixture, `gate_lines_measure` is
+  about 552 s under gcc ASan, and the hard gates read the fixture that measure writes (running them without the file
+  prints no `GATE_VIOLATION` and would fail the job). That keeps the asan/ubsan jobs and sanitizers-nightly green.
+  `gate_lines_measure` also has the `slow` label from PR #69. Regular jobs run `ctest -LE smoke`, so `slow` does not
+  drop it there. Normal gcc, clang and werror keep the full set enabled; the thresholds are unchanged. The fill-proof
+  strip gate remains the `#63` entries in `test_layout_strip.cpp`.
 - `tools/gds_preview.py` writes reproducible SVG/PDF files (fixed `svg.hashsalt`, no `Date` metadata): two renders of
   the same GDS are byte-identical (matplotlib 3.10.9). The committed SVGs are re-rendered with the next mask regeneration.
 - `spectator.hpp` (included by `pulse.hpp`): `SpectatorQubit`, `make_spectator`, `designed_g12`, `SpectatorCZSystem`

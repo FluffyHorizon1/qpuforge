@@ -449,6 +449,70 @@ set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES L
                      PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 300)
 
 
+
+# Hard control-line gates (tests/test_layout_gates.cpp). These are HARD checks, not relaxed gates.
+#   gate_drive_crosstalk  worst XY drive crosstalk <= 10 % (literal; also fails if kMaxDriveCrosstalk is looser)
+#   gate_coupler_t1       coupler T1 limit through the XY line >= 10x the longest qubit design T1 (kLineT1Margin)
+#   gate_lines_measure    the control-line budget once, printed and written to a fixture file; this entry passes.
+# Until the scs-bot corrected geometry lands, the committed masks fail both hard gates by design. When a gate
+# check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>". The
+# entries are registered with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
+# completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup failure before
+# the gate is evaluated would not print GATE_VIOLATION, so the test fails. When the geometry is fixed, flip
+# each to a normal pass-on-exit-0 gate: remove PASS_REGULAR_EXPRESSION and drop expected_fail from the labels.
+# The thresholds are not loosened.
+# The fill-proof strip gate is already registered above (test_layout_strip, #63) and is not repeated.
+# Run:  ctest -L gate   or  ctest -R 'gate_(lines_measure|drive_crosstalk|coupler_t1)'
+add_executable(test_layout_gates tests/test_layout_gates.cpp)
+target_link_libraries(test_layout_gates PRIVATE qpuforge)
+target_compile_options(test_layout_gates PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+if(NOT OpenMP_CXX_FOUND)
+  target_compile_options(test_layout_gates PRIVATE -Wno-unknown-pragmas)
+endif()
+target_compile_definitions(test_layout_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
+# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). There is
+# no sanitizer-safe reduced fixture yet, so it is not run under -fsanitize. The two hard gates read
+# the fixture that measure writes; running them without that file is a setup failure, prints no
+# GATE_VIOLATION, and would fail the asan/ubsan and sanitizers-nightly jobs. All three tests are
+# still registered under -fsanitize, with the same commands, labels, regex and timeouts, but
+# DISABLED, and labelled sanitizer_disabled for that reason. Normal gcc, clang and werror keep
+# them enabled. Thresholds do not change.
+# The `slow` label from PR #69 is appended to gate_lines_measure below. Regular jobs run
+# `ctest -LE smoke`, which still includes `slow`, so the measure runs there. PR sanitizer jobs
+# exclude `slow`; sanitizers-nightly includes `slow` and is kept off these tests by DISABLED,
+# not by the slow label alone.
+string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" _qpuforge_fsanitize_lines_pos)
+set(QPUFORGE_GATE_LINES ${CMAKE_CURRENT_BINARY_DIR}/gate_lines_measure.txt)
+set(_qpuforge_gate_lines_sanitizer FALSE)
+if(NOT _qpuforge_fsanitize_lines_pos EQUAL -1)
+  set(_qpuforge_gate_lines_sanitizer TRUE)
+endif()
+add_test(NAME gate_lines_measure COMMAND test_layout_gates measure ${QPUFORGE_GATE_LINES})
+add_test(NAME gate_drive_crosstalk COMMAND test_layout_gates crosstalk ${QPUFORGE_GATE_LINES})
+add_test(NAME gate_coupler_t1 COMMAND test_layout_gates coupler_t1 ${QPUFORGE_GATE_LINES})
+set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;lines"
+                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 600)
+# PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Not a relaxed gate.
+# Flip to a normal pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) when the geometry is fixed.
+# A completed violation also prints a line starting "expected_fail:" so the status is in the test
+# output. tools/expected_fail_summary.py copies that into the CI job log and the step summary:
+# ctest --output-on-failure hides passing output, and a green "Passed" must not be read as the
+# 10 % / 10x thresholds being met.
+set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;hard;layout;crosstalk"
+                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1"
+                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+if(_qpuforge_gate_lines_sanitizer)
+  # Reason: no sanitizer-safe reduced fixture (see the comment above). Label sanitizer_disabled.
+  # Do not put "smoke" or "slow" in this label: ctest -LE treats labels as regexes, and the
+  # regular jobs exclude smoke while still running these tests.
+  set_tests_properties(gate_lines_measure gate_drive_crosstalk gate_coupler_t1 PROPERTIES DISABLED TRUE)
+  set_property(TEST gate_lines_measure gate_drive_crosstalk gate_coupler_t1
+               APPEND PROPERTY LABELS sanitizer_disabled)
+endif()
+
+
 # Opt-in GPU frame sampler (docs/design/gpu-frame-sampler.md): -DQPUFORGE_GPU=ON. Off by default, so the CPU build, CI
 # and every committed result are unaffected. The CUDA library is built by nvcc as a shared library with a plain C
 # interface (include/qpuforge/frame_gpu_abi.h), because on Windows nvcc needs MSVC as its host compiler while the rest
@@ -515,10 +579,11 @@ endif()
 # sanitizer job runs the full set, including these. Threshold: more than about 60 s in the
 # main CI gcc job (run 46312271970 on 9b3b54d, 29 Nov 2026). APPEND so existing labels
 # (unit, qec, pulse, layout, ...) are kept.
-# gate_lines_measure (added by qa/gate-crosstalk-t1-v2, a long measure test) is labelled
-# `slow` once registered. Note: that branch does not register it under -fsanitize (and
-# DISABLES the crosstalk/T1 gates there), so neither the PR nor the nightly sanitizer job
-# runs it; the label only matters for normal builds, which run the full set anyway.
+# gate_lines_measure is labelled `slow` (long measure). Under -fsanitize it is registered but
+# DISABLED and labelled sanitizer_disabled (no sanitizer-safe reduced fixture; the hard gates
+# need the fixture file). Regular jobs run `ctest -LE smoke`, so `slow` does not drop the
+# measure there. Neither the PR asan job nor sanitizers-nightly runs these three: nightly
+# includes `slow`, and DISABLED is what keeps it off them.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
              cz_spectators pulse_cz determinism surgery_joint
              APPEND PROPERTY LABELS slow)

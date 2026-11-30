@@ -119,17 +119,86 @@ jobs:
         working-directory: build
         run: ctest -LE smoke --output-on-failure --timeout 1200
 
-  # AddressSanitizer + UndefinedBehaviorSanitizer on the full labelled suite (everything except the smoke runs), with
-  # OpenMP enabled (libgomp for gcc, libomp for clang). Both worked together locally
-  # with no reduced subset and no OMP_NUM_THREADS override; the suite takes about
-  # 2-3x its Release time, so the job and ctest timeouts are raised accordingly.
-  # After #64/#66 the gcc asan job exceeded 75 minutes on PR #65 (cancelled mid-test);
-  # 90 minutes leaves headroom with -j2.
+  # AddressSanitizer + UndefinedBehaviorSanitizer, with OpenMP enabled (libgomp for gcc,
+  # libomp for clang). Both worked together locally with no reduced subset and no
+  # OMP_NUM_THREADS override; the suite takes about 2-3x its Release time, so the job
+  # and ctest timeouts are raised accordingly. After #64/#66 the gcc asan job exceeded
+  # 75 minutes on PR #65 (cancelled mid-test); 90 minutes leaves headroom with -j2.
+  # On pull_request and push, ctest excludes tests labelled `slow` (and `smoke`) so PR
+  # asan keeps that headroom. The sanitizers-nightly job below runs the full set,
+  # including `slow`, on the existing 03:17 UTC schedule and on workflow_dispatch.
   # UBSan findings abort the test (-fno-sanitize-recover); ASan/LeakSanitizer fail
   # the process; either way the summary line is missing and ctest fails.
   sanitizers:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: asan+ubsan (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    env:
+      ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          # The ubuntu-24.04 image ships a packages.microsoft.com source that
+          # intermittently returns 403 and fails apt-get update (see a03).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list \
+            /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=5 update; then ok=1; break; fi
+            echo "apt-get update failed (attempt $attempt); retrying..."
+            sleep $((attempt * 4))
+          done
+          if [ "$ok" != 1 ]; then echo "apt-get update failed after retries" >&2; exit 100; fi
+          sudo apt-get -o Acquire::Retries=5 install -y cmake ninja-build
+          if [ "${{ matrix.compiler }}" = "clang" ]; then
+            sudo apt-get -o Acquire::Retries=5 install -y clang libomp-dev
+          else
+            sudo apt-get -o Acquire::Retries=5 install -y g++
+          fi
+
+      # Newer kernels on hosted runners use high-entropy ASLR that older sanitizer
+      # runtimes cannot map around; lowering it is the standard workaround.
+      - name: Lower ASLR entropy for ASan
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Configure (ASan + UBSan)
+        run: |
+          if [ "${{ matrix.compiler }}" = "clang" ]; then
+            export CXX=clang++
+          else
+            export CXX=g++
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_COMPILER="$CXX" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        working-directory: build
+        run: ctest -j2 -LE 'smoke|slow' --output-on-failure --timeout 2400
+
+  # Nightly (and manual dispatch) sanitizer run of the FULL labelled suite, including
+  # tests marked `slow`. Reuses the workflow's existing schedule (cron 17 3 * * *) and
+  # workflow_dispatch; smoke stays on those same triggers. Plain gcc/clang/werror are
+  # unchanged and still skip the schedule. Timeout stays 90 minutes (already enough
+  # for the full set on main 9b3b54d, ~54 min wall for asan-gcc with -j2); raise only
+  # this job if a later slow test needs more room. gate_lines_measure is not registered
+  # under sanitizers (see CMakeLists), so it does not run in this job.
+  sanitizers-nightly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: asan+ubsan nightly (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:

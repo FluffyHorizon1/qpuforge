@@ -16,6 +16,11 @@ on:
     - cron: '47 3 * * *'
   workflow_dispatch:
 
+# Checkout plus local regen and diff. upload-artifact@v4 uses the runner
+# runtime token, so no job needs actions: write.
+permissions:
+  contents: read
+
 concurrency:
   group: repro-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'schedule' }}

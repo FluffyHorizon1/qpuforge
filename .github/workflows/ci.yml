@@ -74,6 +74,15 @@ jobs:
         working-directory: build
         run: ctest -LE smoke --output-on-failure --timeout 1200
 
+      # Passing expected_fail tests hide their output under --output-on-failure.
+      # Repeat GATE_VIOLATION / expected_fail in the log and the job summary so a
+      # green run is not read as the 10 % / 10x thresholds being met. Under
+      # -fsanitize the same step reports the three control-line tests as Disabled.
+      - name: Expected-fail gate summary
+        if: success()
+        working-directory: build
+        run: python3 ../tools/expected_fail_summary.py .
+
   # Same build as above with -Werror, so a new compiler warning fails CI.
   werror:
     if: github.event_name != 'schedule'
@@ -126,6 +135,11 @@ jobs:
       - name: Test
         working-directory: build
         run: ctest -LE smoke --output-on-failure --timeout 1200
+
+      - name: Expected-fail gate summary
+        if: success()
+        working-directory: build
+        run: python3 ../tools/expected_fail_summary.py .
 
   # AddressSanitizer + UndefinedBehaviorSanitizer, with OpenMP enabled (libgomp for gcc,
   # libomp for clang). Both worked together locally with no reduced subset and no
@@ -197,13 +211,19 @@ jobs:
         working-directory: build
         run: ctest -j2 -LE 'smoke|slow' --output-on-failure --timeout 2400
 
+      - name: Expected-fail gate summary
+        if: success()
+        working-directory: build
+        run: python3 ../tools/expected_fail_summary.py .
+
   # Nightly (and manual dispatch) sanitizer run of the FULL labelled suite, including
   # tests marked `slow`. Reuses the workflow's existing schedule (cron 17 3 * * *) and
   # workflow_dispatch; smoke stays on those same triggers. Plain gcc/clang/werror are
   # unchanged and still skip the schedule. Timeout stays 90 minutes (already enough
   # for the full set on main 9b3b54d, ~54 min wall for asan-gcc with -j2); raise only
-  # this job if a later slow test needs more room. gate_lines_measure is not registered
-  # under sanitizers (see CMakeLists), so it does not run in this job.
+  # this job if a later slow test needs more room. gate_lines_measure, gate_drive_crosstalk
+  # and gate_coupler_t1 are registered but DISABLED under -fsanitize (label
+  # sanitizer_disabled: no sanitizer-safe reduced fixture), so they do not run here.
   sanitizers-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: asan+ubsan nightly (${{ matrix.compiler }})
@@ -263,6 +283,11 @@ jobs:
       - name: Test
         working-directory: build
         run: ctest -j2 -LE smoke --output-on-failure --timeout 2400
+
+      - name: Expected-fail gate summary
+        if: success()
+        working-directory: build
+        run: python3 ../tools/expected_fail_summary.py .
 
   # End-to-end review programs (alpha1_v11_review, beta1_review --smoke) against the committed CZ cache.
   # Scheduled / manual only: with a stale cache they re-calibrate (minutes).

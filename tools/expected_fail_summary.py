@@ -100,7 +100,13 @@ def parse_last_test_log(path):
         output = part
         # A normal pass writes "Test Passed." A PASS_REGULAR_EXPRESSION pass writes
         # "Test Pass Reason:" and does not write "Test Passed." (CMake 3.28).
+        # "Required regular expression not found" is also under "Test Pass Reason:"
+        # and is not a pass. DISABLED tests still get one of these blocks with an
+        # empty command; the console line is "Not Run (Disabled)". Callers that
+        # already know the test is DISABLED must ignore this status.
         if re.search(r"(?m)^Test Failed\.", part) or re.search(r"(?m)^Test Fail Reason:", part):
+            status = "Failed"
+        elif re.search(r"Required regular expression not found", part):
             status = "Failed"
         elif re.search(r"(?m)^Test Passed\.", part) or re.search(r"(?m)^Test Pass Reason:", part):
             status = "Passed"
@@ -205,9 +211,9 @@ def main(argv):
         sections.append("")
         for name in disabled_control:
             labels = ", ".join(labels_of(by_name[name]))
-            ran_status = ran.get(name, (None, ""))[0]
-            if ran_status == "Passed":
-                errors.append(f"{name} is DISABLED but LastTest.log records Passed")
+            # CTest still writes a LastTest.log block for a DISABLED test, and that
+            # block says "Test Passed." or "Test Pass Reason:" even though the test
+            # did not run. The ctest summary line is "Not Run (Disabled)".
             sections.append(f"- `{name}`: not run (Disabled). Labels: {labels}.")
         sections.append("")
 

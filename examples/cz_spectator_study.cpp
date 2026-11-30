@@ -2,10 +2,12 @@
 // with its nearest spectator qubits (spectator.hpp), against the pair-only model (simulate_cz) and the analytic
 // Landau-Zener spectator term of calibrate_chip_cz.
 //
-//   cz_spectator_study [--out DIR] [--cache FILE] [--smoke]     (review_io.hpp)
+//   cz_spectator_study [--out DIR] [--cache FILE] [--smoke] [--level-convergence]     (review_io.hpp)
 //
 // Writes results/cz_spectator_study.txt and results/cz_spectator_study.json (or into DIR). No Monte Carlo and no
 // calibration: every number is a deterministic simulation of a pulse from the CZ cache.
+// --level-convergence writes results/cz_spectator_level_convergence.{txt,json} instead, and only the reference-class
+// truncation ladder (spectator levels 3, 4 and 5). It is not part of the default study or of CI.
 //   0. model size and cost        1. truncation and time step     2. validation (decoupled limit, Landau-Zener)
 //   3. Alpha-1 v1.1: every pair class with each of its spectators (k = 1) and its two worst together (k = 2)
 //   4. Beta-1: the pairs with the largest spectator terms        5. the opt-in budget term on both chips
@@ -92,8 +94,124 @@ Row simulate_row(const std::vector<Cls>& C, const std::vector<Spec>& sp, double 
 
 }   // namespace
 
+// Reference-class truncation only: spectator levels 3, 4 and 5 on the mover-side 5.29 GHz neighbour of the
+// 5.99/5.11 GHz class (the row in section 1 of the full study). Not called unless --level-convergence is set.
+static int run_level_convergence(const review::Options& opt) {
+    const double t_start = now_s();
+    const std::string txt_path = opt.path("results/cz_spectator_level_convergence.txt");
+    const std::string json_path = opt.path("results/cz_spectator_level_convergence.json");
+    g_txt = std::fopen(txt_path.c_str(), "w");
+    if (!g_txt) { std::fprintf(stderr, "cannot write %s\n", txt_path.c_str()); return 1; }
+    Json J = Json::object();
+    Json prov = review::provenance(opt, "none (deterministic)");
+    const std::string recorded = prov.get("arguments", "");
+    prov.set("arguments", recorded.empty() ? "--level-convergence" : "--level-convergence " + recorded);
+    J.set("provenance", prov);
+
+    struct Chip { std::string name; ChipDesign D; ChipReport R; std::vector<CZCalibration> cal; };
+    std::vector<Chip> chips;
+    for (const char* f : {"designs/alpha1-v11/alpha1_v11.json", "designs/beta1/beta1.json"}) {
+        Chip ch; ch.D = load_design(f); ch.R = analyze(ch.D); ch.cal = calibrate_chip_cz(ch.D, ch.R, false, opt.cache); ch.name = ch.D.name;
+        chips.push_back(std::move(ch));
+    }
+    g_coupler = chips[0].D.coupler;
+    for (const auto& ch : chips)
+        if (ch.D.coupler.f_max_GHz != g_coupler.f_max_GHz || ch.D.coupler.g_qc_MHz != g_coupler.g_qc_MHz || ch.D.coupler.alpha_GHz != g_coupler.alpha_GHz)
+            throw std::runtime_error("cz_spectator_study: the chips must share one coupler design");
+    auto r5 = [](double x) { return std::lround(x * 1e5) * 1e-5; };
+    std::vector<Cls> C;
+    std::map<std::pair<long, long>, int> cls_of;
+    struct Inst { int chip{0}, cls{0}; std::vector<Spec> mover; };
+    std::vector<Inst> inst;
+    for (int ci = 0; ci < int(chips.size()); ++ci) {
+        auto& ch = chips[std::size_t(ci)];
+        auto q = [&](int id) -> const QubitReport& { return ch.R.q[std::size_t(ch.D.index_of(id))]; };
+        auto g12_of = [&](int a, int b) { for (const auto& c : ch.cal) if ((c.a == a && c.b == b) || (c.a == b && c.b == a)) return c.g12_MHz * 1e-3; return -1.0; };
+        for (int k = 0; k < int(ch.cal.size()); ++k) {
+            const auto& c = ch.cal[std::size_t(k)];
+            const std::pair<long, long> key = {std::lround(c.f_mover * 1e5), std::lround(c.f_target * 1e5)};
+            if (!cls_of.count(key)) {
+                Cls x; x.fm = c.f_mover; x.ft = c.f_target; x.am = r5(q(c.mover).alpha); x.at = r5(q(c.target).alpha); x.g12 = c.g12_MHz * 1e-3; x.P = c.pulse;
+                x.S = pair_system(x.fm, x.am, x.ft, x.at, ch.D.coupler, x.g12);
+                cls_of[key] = int(C.size()); C.push_back(x);
+            }
+            Inst in; in.chip = ci; in.cls = cls_of[key];
+            const int a = c.mover, other = c.target;
+            for (const auto& p : ch.R.pairs) {
+                if (!p.designed) continue;
+                const int s = p.a == a && p.b != other ? p.b : (p.b == a && p.a != other ? p.a : -1);
+                if (s < 0 || g12_of(a, s) < 0) continue;
+                Spec sp; sp.cls = in.cls; sp.anchor = 0; sp.fs = r5(q(s).f01); sp.as = r5(q(s).alpha); sp.g12 = g12_of(a, s);
+                in.mover.push_back(sp);
+            }
+            inst.push_back(in);
+        }
+    }
+    int ref = 0;
+    for (int i = 0; i < int(C.size()); ++i) if (std::abs(C[std::size_t(i)].fm - 5.99) < 1e-6 && std::abs(C[std::size_t(i)].ft - 5.11) < 1e-6) ref = i;
+    Spec spec;
+    bool have = false;
+    for (const auto& in : inst) if (in.cls == ref && in.chip == 0 && !have)
+        for (const auto& s : in.mover) if (std::abs(s.fs - 5.29) < 1e-6) { spec = s; have = true; break; }
+    if (!have) throw std::runtime_error("cz_spectator_study: reference spectator 5.29 GHz not found");
+
+    // Same cap rule as section 1: Ls = 3 uses levels <= 7, and each added spectator level raises the cap by one.
+    // nm = 0 is no cap (Basis treats nmax <= 0 as the full product).
+    struct T { int ls, lsc, nm; double dt; const char* tag; };
+    const std::vector<T> ts = {{3, 4, 7, 0.1, "ls3"}, {4, 4, 8, 0.1, "ls4"}, {5, 4, 9, 0.1, "ls5"}, {5, 4, 0, 0.1, "ls5-all"}};
+    std::vector<Row> rs(ts.size());
+#pragma omp parallel for schedule(dynamic)
+    for (int i = 0; i < int(ts.size()); ++i) rs[std::size_t(i)] = simulate_row(C, {spec}, ts[std::size_t(i)].dt, ts[std::size_t(i)].ls, ts[std::size_t(i)].lsc, ts[std::size_t(i)].nm);
+
+    out("Spectator level convergence, reference class %.2f/%.2f GHz, mover-side spectator %.2f GHz, k = 1, Lsc = 4, dt = 0.1 ns\n",
+        C[std::size_t(ref)].fm, C[std::size_t(ref)].ft, spec.fs);
+    out("Cap for Ls = 3, 4, 5 is 7, 8, 9 (the section-1 step). The last row is Ls = 5 with no level cap.\n");
+    out("Ls  Lsc  levels<=  states   leak (s=1)   term leak    term err    seconds\n");
+    Json rows = Json::array();
+    for (std::size_t i = 0; i < ts.size(); ++i) {
+        const auto& r = rs[i]; const auto& t = ts[i];
+        char lv[16]; if (t.nm) std::snprintf(lv, sizeof lv, "%d", t.nm); else std::snprintf(lv, sizeof lv, "all");
+        out(" %d   %d    %-5s     %5d    %.6e   %.6e   %.3e   %7.2f\n", t.ls, t.lsc, lv, r.dim, r.leak_worst, r.dleak, r.derr_ctrl, r.seconds);
+        Json o = Json::object();
+        o.set("tag", t.tag); o.set("Ls", t.ls); o.set("Lsc", t.lsc); o.set("max_levels", t.nm); o.set("dt_ns", t.dt); o.set("states", r.dim);
+        o.set("leak_s1", r.leak_worst); o.set("term_leak", r.dleak); o.set("term_err_ctrl", r.derr_ctrl); o.set("seconds", r.seconds);
+        rows.push(o);
+    }
+    const double l3 = rs[0].dleak, l4 = rs[1].dleak, l5 = rs[2].dleak, l5all = rs[3].dleak;
+    const double rel = std::abs(l5 - l4) / std::max(l4, 1e-30);
+    // The coupler ladder is treated as converged when the next level moves term leak by well under 10%
+    // (Lsc 4 -> 5 is ~0.6%). A factor-of-two step, as Ls 3 -> 4, has not converged.
+    const bool converged = rel < 0.10;
+    out("\nterm leak   Ls=3 %.6e   Ls=4 %.6e   Ls=5 %.6e   Ls=5 uncapped %.6e\n", l3, l4, l5, l5all);
+    out("leak (s=1)  Ls=3 %.6e   Ls=4 %.6e   Ls=5 %.6e   Ls=5 uncapped %.6e\n", rs[0].leak_worst, rs[1].leak_worst, rs[2].leak_worst, rs[3].leak_worst);
+    out("4 to 5 relative change in term leak |L5-L4|/L4 = %.4f; criterion < 0.10: %s\n", rel, converged ? "converged" : "not converged");
+    out("Ls=5 cap 9 against no cap, relative |Lall-L5|/L5 = %.4f\n", std::abs(l5all - l5) / std::max(l5, 1e-30));
+    J.set("rows", rows);
+    J.set("term_leak_ls3", l3); J.set("term_leak_ls4", l4); J.set("term_leak_ls5", l5); J.set("term_leak_ls5_uncapped", l5all);
+    J.set("leak_s1_ls3", rs[0].leak_worst); J.set("leak_s1_ls4", rs[1].leak_worst); J.set("leak_s1_ls5", rs[2].leak_worst);
+    J.set("relative_change_4_to_5", rel);
+    J.set("converged_4_to_5", converged);
+    J.set("criterion", "|term_leak(Ls=5, levels<=9) - term_leak(Ls=4, levels<=8)| / term_leak(Ls=4) < 0.10");
+    const double runtime = now_s() - t_start;
+    out("\nruntime %.0f s\n", runtime);
+    std::fclose(g_txt); g_txt = nullptr;
+    J.set("runtime_s", runtime);
+    std::ofstream f(json_path);
+    J.dump(f); f << "\n";
+    std::printf("wrote %s and %s\n", txt_path.c_str(), json_path.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    const auto opt = review::parse(argc, argv, 0);
+    bool level_convergence = false;
+    std::vector<char*> args;
+    args.push_back(argv[0]);
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--level-convergence") level_convergence = true;
+        else args.push_back(argv[i]);
+    }
+    const auto opt = review::parse(static_cast<int>(args.size()), args.data(), 0);
+    if (level_convergence) return run_level_convergence(opt);
     const double t_start = now_s();
     const std::string txt_path = opt.path("results/cz_spectator_study.txt"), json_path = opt.path("results/cz_spectator_study.json");
     g_txt = std::fopen(txt_path.c_str(), "w");

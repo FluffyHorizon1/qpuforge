@@ -8,10 +8,18 @@
 // The 4 um threshold is a literal, on purpose: a test that read it from layout.hpp would follow someone who
 // loosens DrcRules. The hard gate also fails if the library sliver threshold is looser than the literal.
 // A violation prints "FAIL " and the program exits 1. Until the scs-bot corrected geometry lands, the
-// committed masks fail this gate by design (narrowest strip 0 um). CMake registers gate_ground_strip with
-// WILL_FAIL TRUE and the label expected_fail; those must be removed so a later regression fails CI.
+// committed masks fail this gate by design (narrowest strip 0 um). When the gate check runs to completion
+// and is violated, the program also prints a line "GATE_VIOLATION <gate> <chip> <value>". CMake registers
+// gate_ground_strip with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
+// completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or a setup failure
+// before the gate is evaluated would not print GATE_VIOLATION, so the test fails. When the geometry is
+// fixed, flip gate_ground_strip to a normal pass-on-exit-0 gate: remove PASS_REGULAR_EXPRESSION and drop
+// expected_fail from the labels.
 //
-// Run:  test_layout_strip strip | measure
+// Run:  test_layout_strip strip [CHIP] | measure
+// An optional CHIP (AF-17, BF-49 or GF-97) limits the hard gate to that chip. Sanitizer CI
+// uses AF-17 only so the 4 um check still runs and still prints GATE_VIOLATION, without
+// the cost of BF-49 and GF-97. The threshold is unchanged.
 // Uses ChipLayout, assemble_chip and slivers_filled (on main from #45). Does not use #28's line_budget.
 #include "qpuforge/qpuforge.hpp"
 #include "qpuforge/layout.hpp"
@@ -151,18 +159,37 @@ static void print_strip(const char* name, const StripResult& R, int slivers_fill
     for (const auto& line : R.first) std::printf("    %s\n", line.c_str());
 }
 
-static int run_strip() {
+static int run_strip(const std::string& only) {
     std::puts("[gate_ground_strip] ground strip between each XY line and each coupler / bus pad within 60 um, final mask, at least 4 um");
     selftest_strip();
     GATE(DrcRules{}.etch_min_space_um >= kGateStripUm, "library ground-sliver threshold %.2f um is below the %.1f um gate", DrcRules{}.etch_min_space_um, kGateStripUm);
-    for (const auto& c : chips()) {
-        CellSet C; if (!load_cells(c, C)) continue;
+    std::vector<Chip> wanted;
+    for (const auto& c : chips()) if (only.empty() || only == c.name) wanted.push_back(c);
+    GATE(!wanted.empty(), "unknown chip '%s' (expected AF-17, BF-49 or GF-97)", only.c_str());
+    if (wanted.empty()) return 1;   // no GATE_VIOLATION: this is a setup error
+    struct ChipStrip { const char* name; StripResult R; int slivers_filled; bool loaded; };
+    std::vector<ChipStrip> measured;
+    for (const auto& c : wanted) {
+        ChipStrip s{c.name, {}, 0, false};
+        CellSet C; if (!load_cells(c, C)) { measured.push_back(s); continue; }
         const auto L = assemble_chip(c.D, C);
-        const auto R = measure_strips(L);
-        print_strip(c.name, R, L.slivers_filled);
-        GATE(R.pairs > 0, "%s: no XY line within %.0f um of a coupler or bus pad: the gate would be vacuous (island names or geometry changed?)", c.name, kStripSearchUm);
-        GATE(R.below == 0, "%s: %d XY-to-coupler/bus ground strips narrower than %.1f um (narrowest %.2f um, %s); e.g. %s", c.name, R.below, kGateStripUm, R.min_um,
-             R.worst.c_str(), R.first.empty() ? "-" : R.first.front().c_str());
+        s.R = measure_strips(L);
+        s.slivers_filled = L.slivers_filled;
+        s.loaded = true;
+        measured.push_back(s);
+        print_strip(c.name, s.R, s.slivers_filled);
+        GATE(s.R.pairs > 0, "%s: no XY line within %.0f um of a coupler or bus pad: the gate would be vacuous (island names or geometry changed?)", c.name, kStripSearchUm);
+    }
+    // A crash or setup failure (self-test, looser library threshold, missing cells, vacuous chip) must not
+    // print GATE_VIOLATION, or PASS_REGULAR_EXPRESSION would hide it.
+    const bool setup_ok = (g_fail == 0);
+    for (const auto& s : measured) {
+        if (!s.loaded || s.R.pairs == 0) continue;
+        const bool ok = (s.R.below == 0);
+        GATE(ok, "%s: %d XY-to-coupler/bus ground strips narrower than %.1f um (narrowest %.2f um, %s); e.g. %s", s.name, s.R.below, kGateStripUm, s.R.min_um,
+             s.R.worst.c_str(), s.R.first.empty() ? "-" : s.R.first.front().c_str());
+        if (setup_ok && !ok)
+            std::printf("GATE_VIOLATION ground_strip %s %.2f\n", s.name, s.R.min_um);
     }
     return g_fail ? 1 : 0;
 }
@@ -186,10 +213,11 @@ static int run_measure() {
 
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
+    const std::string only = argc > 2 ? argv[2] : "";
     int rc;
-    if (mode == "strip" && argc == 2) rc = run_strip();
+    if (mode == "strip" && (argc == 2 || argc == 3)) rc = run_strip(only);
     else if (mode == "measure" && argc == 2) rc = run_measure();
-    else { std::fputs("usage: test_layout_strip strip | measure\n", stderr); return 2; }
+    else { std::fputs("usage: test_layout_strip strip [CHIP] | measure\n", stderr); return 2; }
     std::printf("%s: %d checks passed, %d failed\n", mode.c_str(), g_pass, g_fail);
     return rc;
 }

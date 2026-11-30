@@ -389,9 +389,13 @@ endforeach()
 #   gate_ground_strip   every XY-to-coupler/bus ground strip in the final mask (after the ground-sliver fill)
 #                       is at least 4 um, on AF-17, BF-49 and GF-97. A violation prints "FAIL " and exits 1.
 #                       Until the scs-bot corrected geometry lands, the committed masks fail this by design
-#                       (narrowest strip 0 um), so the entry is registered with WILL_FAIL TRUE and the label
-#                       expected_fail. When the geometry is fixed, REMOVE WILL_FAIL and the expected_fail
-#                       label so a regression fails CI.
+#                       (narrowest strip 0 um). When the gate check runs to completion and is violated, the
+#                       program prints "GATE_VIOLATION <gate> <chip> <value>". The entry is registered with
+#                       PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a completed
+#                       violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup
+#                       failure before the gate is evaluated would not print GATE_VIOLATION, so the test
+#                       fails. When the geometry is fixed, flip to a normal pass-on-exit-0 gate: remove
+#                       PASS_REGULAR_EXPRESSION and drop expected_fail from the labels.
 #   gate_strip_measure  the same measurement, printed; this entry passes (it does not gate) so the widths
 #                       stay visible in CI.  Run:  ctest -L gate   or  ctest -R 'gate_(ground_strip|strip_measure)'
 add_executable(test_layout_strip tests/test_layout_strip.cpp)
@@ -401,14 +405,26 @@ if(NOT OpenMP_CXX_FOUND)
   target_compile_options(test_layout_strip PRIVATE -Wno-unknown-pragmas)
 endif()
 target_compile_definitions(test_layout_strip PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME gate_ground_strip COMMAND test_layout_strip strip)
-add_test(NAME gate_strip_measure COMMAND test_layout_strip measure)
-# WILL_FAIL TRUE / expected_fail: temporary, until the scs-bot geometry lands. Flip to a normal failing
-# test (delete WILL_FAIL and drop expected_fail from the labels) the moment the strips pass 4 um.
-set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;hard;layout;strip" WILL_FAIL TRUE
-                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
-set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
-                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
+# Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
+# The asan+ubsan (gcc) job times out at 75 min because ctest runs serially; under gcc ASan,
+# gate_strip_measure is ~85 s and only repeats the gate's measurement, and gate_ground_strip is
+# ~83 s across three chips. In sanitizer builds only: do not register gate_strip_measure, and run
+# gate_ground_strip on AF-17 only (CLI arg). The 4 um check still runs and still prints
+# GATE_VIOLATION. Normal gcc, clang and werror builds keep the full three-chip workload; the
+# thresholds do not change.
+string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" _qpuforge_fsanitize_pos)
+if(NOT _qpuforge_fsanitize_pos EQUAL -1)
+  add_test(NAME gate_ground_strip COMMAND test_layout_strip strip AF-17)
+else()
+  add_test(NAME gate_ground_strip COMMAND test_layout_strip strip)
+  add_test(NAME gate_strip_measure COMMAND test_layout_strip measure)
+  set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
+                       FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
+endif()
+# PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Flip to a normal
+# pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) the moment the strips pass 4 um.
+set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;hard;layout;strip"
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 180)
 
 # Fabrication gates (include/qpuforge/fab_gates.hpp, tests/test_fab_gates.cpp). A violation prints "FAIL " and exits 1.
 #   fab_gates_mutants   synthetic reference layout passes the LVS plane-ground, strap and flux-reach gates; the mutants

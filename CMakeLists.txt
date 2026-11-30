@@ -515,11 +515,10 @@ endif()
 # sanitizer job runs the full set, including these. Threshold: more than about 60 s in the
 # main CI gcc job (run 46312271970 on 9b3b54d, 29 Nov 2026). APPEND so existing labels
 # (unit, qec, pulse, layout, ...) are kept.
-# When qa/gate-crosstalk-t1-v2 lands, gate_lines_measure must also be labelled `slow`
-# (that test exists only on that branch; it is a long measure test, ~552 s under gcc
-# ASan on earlier timings, and well over 60 s). The conditional applies the label
-# automatically once the test is registered, so a merge of that branch does not need
-# a follow-up CMake edit.
+# gate_lines_measure (added by qa/gate-crosstalk-t1-v2, a long measure test) is labelled
+# `slow` once registered. Note: that branch does not register it under -fsanitize (and
+# DISABLES the crosstalk/T1 gates there), so neither the PR nor the nightly sanitizer job
+# runs it; the label only matters for normal builds, which run the full set anyway.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
              cz_spectators pulse_cz determinism surgery_joint
              APPEND PROPERTY LABELS slow)

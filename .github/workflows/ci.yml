@@ -194,7 +194,8 @@ jobs:
   # workflow_dispatch; smoke stays on those same triggers. Plain gcc/clang/werror are
   # unchanged and still skip the schedule. Timeout stays 90 minutes (already enough
   # for the full set on main 9b3b54d, ~54 min wall for asan-gcc with -j2); raise only
-  # this job if a later slow test (e.g. gate_lines_measure) needs more room.
+  # this job if a later slow test needs more room. gate_lines_measure is not registered
+  # under sanitizers (see CMakeLists), so it does not run in this job.
   sanitizers-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: asan+ubsan nightly (${{ matrix.compiler }})

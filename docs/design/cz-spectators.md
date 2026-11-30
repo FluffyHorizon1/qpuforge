@@ -23,12 +23,12 @@ spectator 3 levels, spectator coupler 4 levels, summed level number <= k + 6.
 
 | k | product basis | kept states | time per gate | propagator |
 |---|---:|---:|---:|---|
-| 0 | 64 | 64 | 0.10 s | dense (`simulate_cz`) |
-| 1 | 768 | 446 | 1.63 s | Chebyshev, carry-over exact |
-| 2 | 9216 | 3327 | 123 s | Chebyshev, carry-over additive |
+| 0 | 64 | 64 | 0.08 s | dense (`simulate_cz`) |
+| 1 | 768 | 446 | 1.90 s | Chebyshev, carry-over exact |
+| 2 | 9216 | 3327 | 58 s | Chebyshev, carry-over additive |
 
 The issue's estimate (64 -> 192 -> 576) left out the spectator's coupler; it needs 3-4 levels (below), hence the larger
-bases. k = 2 at 123 s per gate is affordable for a study, not for a calibration loop.
+bases. k = 2 at 58 s per gate on this run is affordable for a study, not for a calibration loop.
 
 ### Truncation (reference class, spectator 5.29 GHz on the mover, k = 1)
 
@@ -41,16 +41,21 @@ bases. k = 2 at 123 s per gate is affordable for a study, not for a calibration 
 | 3 | 5 | 8 | 623 | 8.82e-04 | 8.46e-04 | 4.13e-04 | 1.04e-06 |
 | 2 | 4 | 7 | 340 | 5.34e-05 | 2.00e-05 | 0 | 4.6e-08 |
 | **4** | 4 | 8 | 667 | 3.74e-04 | 3.39e-04 | **1.60e-04** | 6.1e-07 |
+| **5** | 4 | 9 | 908 | — | 3.38e-04 | **1.59e-04** | 6.1e-07 |
+| 5 | 4 | all | 1280 | — | 3.38e-04 | **1.59e-04** | 6.1e-07 |
 
 Converged in the spectator coupler (Lsc >= 4), the level cap (>= k + 7 here) and the time step (dt 0.05 ns gives the same
-row). **Not converged in the spectator's own level count:** the leakage channel needs the spectator's |2> (Ls = 2 shows
-nothing), and going from 3 to 4 spectator levels lowers the leakage term from 4.1e-4 to 1.6e-4. The study uses Ls = 3, so
-its leakage figures are an upper estimate within a factor of about 2.6; Ls = 5 has not been run.
+row). The leakage channel needs the spectator's |2> (Ls = 2 shows nothing), and going from 3 to 4 spectator levels lowers
+the leakage term from 4.13e-4 to 1.59e-4. **Ls = 5 matches Ls = 4.** On the same reference row, term leak is 1.593e-4 at
+levels <= 9 and 1.593e-4 with no cap; the relative change from Ls = 4 is 0.09%, and cap 9 agrees with the full product.
+The spectator level count has converged at 4. The study still uses Ls = 3, so its leakage figures are an upper estimate by
+a factor of 2.59 relative to that converged value. The Ls = 5 rows are `results/cz_spectator_level_convergence.{txt,json}`
+(1-F was not recorded there; leak, the term and the state count were).
 
 ## Validation
 
 - **Decoupled spectators** (couplings 0, full product basis, dense), all 16 classes, spectator in |0> and |1>, against
-  `simulate_cz`: worst |dF| 1.3e-13, |dleak| 1.3e-13, |dphase| 2.7e-11 rad. (The smoke run gave 7.6e-14 / 7.7e-14 /
+  `simulate_cz`: worst |dF| 2.2e-13, |dleak| 2.1e-13, |dphase| 2.5e-11 rad. (The smoke run gave 7.6e-14 / 7.7e-14 /
   9.9e-12 rad on its reduced set.)
 - **Landau-Zener**, constructed crossing (reference class, spectator 5.23 GHz crossed on the ramp, direct coupling moved off
   its nulled value by dg12):
@@ -128,24 +133,25 @@ spectators) is the dressing of the pair by a parked neighbour with the pulse not
    5.11 GHz target.
 3. **Non-leakage error is negligible:** at most 1.7e-6 per CZ from spectators, against `err_2q_ctrl` of 0.5-1e-3, which
    `residual_ctrl_err` already covers. Spectator conditional phase beyond the idle ZZ is below 1e-3 rad.
-4. **Magnitude caveat:** the leakage figure in (2) is from 3 spectator levels; 4 levels give 2.6x less on the reference
-   class (truncation table). The channel is real; its size is known to a factor of about 2-3.
+4. **Magnitude:** the leakage figure in (2) is from 3 spectator levels. On the reference class, 4 and 5 levels agree at
+   1.59e-4, 2.59x below the 3-level term (truncation table). The channel is real; that 4-level number is the converged
+   size, and the study's 3-level figures are high by that factor.
 
 ## Recommendation on the opt-in term
 
 **Keep the term, keep it off by default, and use it for design reviews and sensitivity runs.**
 
 - Off by default honours the issue's non-goal (no change to default outputs) and costs nothing.
-- Do **not** turn it on by default yet: its only material output is leakage, and that is not converged in spectator
-  levels (finding 4). Turning it on would raise mean `leak_2q` 2.6x (Alpha-1 v1.1) and 2.9x (Beta-1) on a number that may
-  be 2-3x too high.
+- Do **not** turn it on by default yet: the opt-in term still uses 3 spectator levels. On the reference class that is
+  2.59x the converged 4- and 5-level value (finding 4). Turning it on would raise mean `leak_2q` 2.6x (Alpha-1 v1.1) and
+  2.9x (Beta-1) on that 3-level estimate.
 - Do act on the channel itself: it is a frequency-plan collision (target 5.11 GHz, mover neighbour 5.29 GHz). The next
   frequency-plan revision should avoid it or check it with the term on; that is cheaper than budgeting the leakage.
 - `err_spectator` could be dropped from `err_ctrl` without loss; it is kept so the term is complete, and it changes
   `err_2q_ctrl` by under 0.1 %.
 
-Follow-ups: Ls = 4/5 convergence of the leakage channel (then decide default-on); simultaneous CZs on neighbouring pairs
-and flux-tail spectator effects (issue #36 item 5).
+Follow-ups: the spectator level count has converged (Ls = 4 and 5 agree); evaluating the opt-in term at Ls = 4 is a
+separate change. Simultaneous CZs on neighbouring pairs and flux-tail spectator effects remain (issue #36 item 5).
 
 ## Configuration
 
@@ -170,8 +176,10 @@ whole `pulse` label (`pulse_cz`, `flux_predistortion`, `flux_line`, `cz_spectato
 
 ## Provenance of the numbers
 
-From `cz_spectator_study` (deterministic, no seeds), g++ 16.2.0, 16 OpenMP threads, finished 2026-11-29T15:28:42Z, runtime
-532 s, built from `d88bafe` **plus this branch's uncommitted changes** (`source_tree_dirty: true`). Under
-`docs/RESULTS_POLICY.md` that run cannot be committed as `results/cz_spectator_study.{txt,json}`; those files and their
-`results/PROVENANCE.md` row come from a rerun at the branch head:
-`OMP_NUM_THREADS=16 ./build/cz_spectator_study --out results` from a clean tree.
+From `cz_spectator_study` (deterministic, no seeds), g++ 13.3.0, Release, 16 OpenMP threads on a 4-core host, finished
+2026-11-30T15:28:29Z, runtime 494 s, built from `e4f82d4fa6e16313e31e42bd2b7b79867645991f` with `source_tree_dirty: false`.
+Command: `OMP_NUM_THREADS=16 ./build/cz_spectator_study --out results --cache results/cz_cache.json` (`--out results`
+alone copies the cache onto itself and throws). Wall-clock fields in the cost table are from that run. The Ls = 5 rows
+are not in that study. They are `results/cz_spectator_level_convergence.{txt,json}`: g++ 13.3.0, Release, 4 OpenMP
+threads, finished 2026-11-30T15:35:06Z, runtime 73 s, built from `9212c2ad423e27822f1bf32713b19d9b1d865af2` (clean).
+Command: `OMP_NUM_THREADS=4 ./build/cz_spectator_study --level-convergence --out results --cache results/cz_cache.json`.

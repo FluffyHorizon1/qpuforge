@@ -16,7 +16,8 @@ on:
     - cron: '47 3 * * *'
   workflow_dispatch:
 
-# Checkout plus local regen and diff. Artifact upload is granted per job below.
+# Checkout plus local regen and diff. upload-artifact@v4 uses the runner
+# runtime token, so no job needs actions: write.
 permissions:
   contents: read
 
@@ -27,11 +28,6 @@ concurrency:
 jobs:
   fast:
     if: github.event_name != 'schedule'
-    # upload-artifact on failure needs actions: write. Job permissions replace the
-    # workflow set, so contents: read is repeated for actions/checkout.
-    permissions:
-      contents: read
-      actions: write
     name: policy + fast (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -94,11 +90,6 @@ jobs:
 
   full:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    # upload-artifact on failure needs actions: write. Job permissions replace the
-    # workflow set, so contents: read is repeated for actions/checkout.
-    permissions:
-      contents: read
-      actions: write
     name: full review regeneration (gcc)
     runs-on: ubuntu-24.04
     timeout-minutes: 150

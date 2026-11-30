@@ -12,9 +12,13 @@ on:
 permissions:
   contents: read
 
+# schedule and workflow_dispatch are the only events that run sanitizers-nightly.
+# They use their own group and are not cancelled. A job-level group would not
+# survive cancellation of this workflow run. Push and pull_request stay in the
+# ci group and still cancel an older run of the same ref.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('sanitizers-nightly-{0}', github.ref) || format('ci-{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
   build-and-test:

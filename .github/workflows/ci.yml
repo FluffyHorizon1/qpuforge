@@ -8,7 +8,9 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
-# Checkout plus build and test only. No job uploads artifacts or writes to the repo.
+# Least privilege. Checkout, build and test. The coverage job uploads a report
+# artifact via the Actions runtime token, not a GITHUB_TOKEN write grant.
+# No job pushes, releases, or writes to the repo.
 permissions:
   contents: read
 
@@ -215,6 +217,117 @@ jobs:
         if: success()
         working-directory: build
         run: python3 ../tools/expected_fail_summary.py .
+
+
+  # Report-only gcc coverage (CTO, 2026-11-29). Separate from the sanitizer jobs:
+  # Debug + --coverage at -O0, no -fsanitize. A small compiler wrapper appends
+  # those flags so they win over the project's baked-in -O3. ctest includes
+  # tests labelled `slow` and excludes `smoke`. lcov drops /usr, tests and
+  # third-party paths. The line/function summary goes to the step summary, and
+  # coverage.info plus the genhtml tree are uploaded as an artifact. No
+  # threshold; continue-on-error so this job never gates a merge. Runs on
+  # push and pull_request; skipped on the nightly schedule. Workflow
+  # permissions stay contents: read; upload-artifact uses the Actions runtime
+  # token, not a GITHUB_TOKEN write grant.
+  coverage:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    name: coverage (gcc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          # The ubuntu-24.04 image ships a packages.microsoft.com source that
+          # intermittently returns 403 and fails apt-get update (see a03).
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list \
+            /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=5 update; then ok=1; break; fi
+            echo "apt-get update failed (attempt $attempt); retrying..."
+            sleep $((attempt * 4))
+          done
+          if [ "$ok" != 1 ]; then echo "apt-get update failed after retries" >&2; exit 100; fi
+          sudo apt-get -o Acquire::Retries=5 install -y cmake ninja-build g++ lcov
+
+      - name: Configure (--coverage -O0)
+        run: |
+          wrap="$RUNNER_TEMP/gxx-cov"
+          mkdir -p "$wrap"
+          cat > "$wrap/g++" << 'WRAP'
+          #!/bin/bash
+          exec /usr/bin/g++ "$@" --coverage -O0 -fprofile-update=atomic
+          WRAP
+          chmod +x "$wrap/g++"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER="$wrap/g++"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        working-directory: build
+        run: |
+          # -O0 coverage binaries are slower than the project's -O3 TIMEOUT values.
+          python3 << 'PY'
+          from pathlib import Path
+          p = Path("CTestTestfile.cmake")
+          marker = "# coverage-o0-timeouts"
+          text = p.read_text()
+          if marker not in text:
+              p.write_text(
+                  text
+                  + "\n"
+                  + marker
+                  + "\n"
+                  + "get_property(_cov_tests DIRECTORY PROPERTY TESTS)\n"
+                  + "foreach(_t ${_cov_tests})\n"
+                  + "  set_tests_properties(${_t} PROPERTIES TIMEOUT 2400)\n"
+                  + "endforeach()\n"
+              )
+          print("relaxed per-test TIMEOUT to 2400s")
+          PY
+          ctest -LE smoke -j2 --output-on-failure --timeout 2400
+
+      - name: Collect coverage
+        if: always()
+        run: |
+          set -euo pipefail
+          IGNORE=mismatch,negative,inconsistent,unsupported,unused,empty,gcov
+          lcov --capture --directory build --output-file build/coverage.raw.info \
+            --rc branch_coverage=1 \
+            --ignore-errors "$IGNORE" \
+            --gcov-tool gcov
+          lcov --remove build/coverage.raw.info \
+            '/usr/*' '*/tests/*' '*/third-party/*' '*/third_party/*' \
+            --output-file build/coverage.info \
+            --rc branch_coverage=1 \
+            --ignore-errors "$IGNORE"
+          genhtml build/coverage.info --output-directory build/coverage-html \
+            --rc branch_coverage=1 \
+            --ignore-errors "$IGNORE"
+          {
+            echo "## Coverage (gcc, report only)"
+            echo
+            echo '```'
+            lcov --summary build/coverage.info --rc branch_coverage=1 --ignore-errors "$IGNORE"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: always() && hashFiles('build/coverage.info') != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: qpuforge-coverage
+          path: |
+            build/coverage.info
+            build/coverage-html
+          if-no-files-found: error
 
   # Nightly (and manual dispatch) sanitizer run of the FULL labelled suite, including
   # tests marked `slow`. Reuses the workflow's existing schedule (cron 17 3 * * *) and

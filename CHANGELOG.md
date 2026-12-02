@@ -63,6 +63,16 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- CI: a report-only `coverage (gcc)` job in `.github/workflows/ci.yml`. It is a separate gcc Debug
+  build with `--coverage` at `-O0` (no sanitizers), runs `ctest -LE smoke -j2` including tests
+  labelled `slow`, captures lcov (excluding `/usr`, `tests` and third-party paths), writes
+  `lcov --summary` to the job step summary, and uploads `coverage.info` plus the genhtml report
+  as an artifact. The job has `continue-on-error: true` and no coverage threshold, so it never
+  gates a merge. It runs on `push` and `pull_request` and is skipped on the nightly schedule,
+  like the other PR jobs. Per-test CTest `TIMEOUT` values (sized for the project's usual `-O3`
+  binaries) are raised to the job's 2400 s ctest cap, and the job itself has a 90-minute
+  timeout. Workflow permissions stay `contents: read`; artifact upload uses the Actions runtime
+  token. Existing jobs are unchanged.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
   leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
   with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The

@@ -5,6 +5,11 @@ every such change is listed under **API changes**.
 
 ## [Unreleased]
 
+### Removed
+- `designs/gamma1/GF97_layout.svg` (12.1 MB, over the 10 MiB cap of `docs/RESULTS_POLICY.md`) is no longer tracked. It is a rendering of
+  `GF97.gds`: regenerate it with `python3 tools/gds_preview.py designs/gamma1/GF97.gds designs/gamma1/GF97_layout.svg`. The path is in
+  `.gitignore`; `GF97_layout.png` stays. History is not rewritten, so the blob remains in earlier commits (last at `ae46662`).
+
 Clears the merged-etch width/space DRC of all three masks, makes their metal connectivity clean and gates it, and
 brings every CZ pair class within the 2e-4 leakage limit of the Alpha gate. Each qubit SQUID now lands on a ground
 lead, each qubit flux line is shorted to the plane, modelled airbridges ("ground straps") tie the enclosed ground to the

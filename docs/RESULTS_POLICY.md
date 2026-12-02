@@ -53,12 +53,15 @@ How: from a **clean checkout** (the review JSON must say `source_tree_dirty: fal
 | anything above 10 MiB | not committed: a **release asset** with its SHA-256 in `PROVENANCE.md` | review |
 | files already above the limit | **grandfathered at their current size** in `results_policy.json` and may not grow. Shrinking one is free; regenerating a larger one means editing that file in the same PR, so the reviewer sees it | policy check |
 
-Today ten files are grandfathered, at their sizes on `main` at `0629252` (the merge of #19): `GF97_layout.svg` (14.6 MB), `BF49_layout.svg` (7.3 MB),
+Today nine files are grandfathered, at their sizes on `main` at `0629252` (the merge of #19): `BF49_layout.svg` (7.3 MB),
 `GF97.gds` (5.4 MB), `BF49.gds` (2.7 MB), five AF-17 SVGs (2.6 to 2.7 MB each: `AF17_v11_layout.svg`, `AF17_v11_detail.svg` and the three under
 `docs/from-committed-layout/`) and `AF17_v11.gds` (0.96 MB, under the limit but pinned). **#19 grew them:** its regenerated previews took
 `AF17_v11_detail.svg` from 168 KB to 2.7 MB, `af17-q5.svg` from 152 KB to 2.7 MB and `af17-zoom.svg` from 374 KB to 2.6 MB, and the governed total from
-37.7 to 44.5 MiB, which is why the limits here were re-based on `0629252` and not on the earlier `main`. `GF97_layout.svg` is above the 10 MiB cap and is
-the first candidate to become a release asset (it is a rendering, class D). Nothing is deleted by this PR.
+37.7 to 44.5 MiB, which is why the limits here were re-based on `0629252` and not on the earlier `main`. `GF97_layout.svg` (14.6 MB then, 12.1 MB at removal) was above the 10 MiB cap, so it is no longer tracked (branch `chore/remove-large-svg`): it is a
+rendering (class D) and is regenerated, not committed, with `python3 tools/gds_preview.py designs/gamma1/GF97.gds designs/gamma1/GF97_layout.svg`
+(needs `matplotlib`; about 5 s; the path is in `.gitignore`). The output matches the removed file in content but not byte for byte (it was written
+with matplotlib 3.11.2 before the SVG date field was dropped), and the removed file stays in git history at `ae46662`. Attaching a copy as a
+release asset with its SHA-256, as the table above says for files over 10 MiB, needs a release, which is the owner's decision.
 
 **Git LFS is not used.** Merging through the GitHub UI, forks and CI checkouts all need LFS support and quota, and the GDS files are small
 enough to stay in Git. Release assets (attached to the tag, with a hash in `PROVENANCE.md`) cover what is too big.
@@ -80,7 +83,7 @@ The reviewer's questions are: is every changed number explained by a code or inp
 
 - Confirm the 1 MiB / 10 MiB / 40 MiB limits (they are set just above today's files, apart from the grandfathered ten; the 48 MiB total leaves 3.5 MiB of room over `0629252`).
 - Confirm "no Git LFS; release assets above 10 MiB".
-- Whether to move `GF97_layout.svg`, `BF49_layout.svg` and the five AF-17 SVGs to release assets, or whether the fill that made #19's AF-17 previews 7 to 17 times larger should be thinned in a follow-up. This PR deletes nothing.
+- Whether to attach `GF97_layout.svg` (removed from the tree, regenerable), and to move `BF49_layout.svg` and the five AF-17 SVGs, to release assets, or whether the fill that made #19's AF-17 previews 7 to 17 times larger should be thinned in a follow-up. The removal of `GF97_layout.svg` did not rewrite history; purging the 12 MB blob from history would, and needs the owner's approval.
 - Whether the Reproducibility check becomes a required status check.
 
 ## 7. The check

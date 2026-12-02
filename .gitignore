@@ -72,3 +72,7 @@ Thumbs.db
 !tests/check_git_stamp_wiring.cmake
 !tests/git_scratch.cmake
 !cmake/git_stamp.cmake
+
+# Regenerated, not committed (12 MB; over the 10 MiB cap in docs/RESULTS_POLICY.md):
+#   python3 tools/gds_preview.py designs/gamma1/GF97.gds designs/gamma1/GF97_layout.svg
+/designs/gamma1/GF97_layout.svg

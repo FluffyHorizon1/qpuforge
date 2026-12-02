@@ -9,7 +9,6 @@
   "max_total_bytes": 50331648,
   "provenance_file": "results/PROVENANCE.md",
   "grandfathered": {
-    "designs/gamma1/GF97_layout.svg": 14566661,
     "designs/beta1/BF49_layout.svg": 7313056,
     "designs/gamma1/GF97.gds": 5431950,
     "designs/beta1/BF49.gds": 2723350,

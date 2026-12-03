@@ -3548,7 +3548,7 @@ static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::ui
     c.any.assign(nm, 0); c.fixed.assign(nm, 0); c.broken.assign(nm, 0);
     std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
     std::vector<std::vector<DecodeScratch>> ws(nm, std::vector<DecodeScratch>(std::max<std::size_t>(no, 1)));
-    UFScratch ows;
+    UFScratch ows, cws;
     auto fired_of = [&](const std::vector<std::vector<int>>& dets) {
         std::vector<int> f;
         for (std::size_t d = 0; d < dets.size(); ++d) { std::uint8_t v = 0; for (int b : dets[d]) v ^= flips[std::size_t(b)]; if (v) f.push_back(int(d)); }
@@ -3576,6 +3576,18 @@ static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::ui
                 std::vector<std::pair<int, double>> scaled;
                 if (!other.empty()) { M.other_uf->decode(other, ows); for (int e : ows.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef); }
                 pred[m] = unsigned(M.joint->decode_scaled(fired, scaled, ws[m][0]));
+                break;
+            }
+            case SurgeryDecoder::CorrelatedUF: {
+                // straight on the joint graph's union-find decoder: each edge once with its smallest factor below 1
+                std::map<int, double> f;
+                if (!other.empty()) {
+                    M.other_uf->decode(other, ows);
+                    for (int e : ows.correction) for (const auto& ef : M.correlated[std::size_t(e)]) { auto it = f.find(ef.first); if (it == f.end() || ef.second < it->second) f[ef.first] = ef.second; }
+                }
+                UnionFindDecoder::Scaled sc;
+                for (const auto& [e, x] : f) if (x < 1.0) sc.push_back({e, x});
+                pred[m] = unsigned(M.joint->union_find().decode(fired, cws, sc.empty() ? nullptr : &sc));
                 break;
             }
             }
@@ -3690,7 +3702,8 @@ static void test_surgery_joint() {
             for (const auto& v : M.correlated) for (const auto& ef : v) tables = tables && ef.first >= 0 && ef.first < int(M.joint->union_find().edge.size()) && ef.second > 0 && ef.second < 1;
             CHECK(tables, "%s d=3 (%c): correlation tables", name.c_str(), ty);
             const long shots = 10000;
-            const std::vector<SurgeryDecoder> all = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated};
+            const std::vector<SurgeryDecoder> all = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated,
+                                                     SurgeryDecoder::CorrelatedUF};
             const auto rs = run_surgery_decoders(M, shots, 11, all);
             const auto rc = surgery_recount(M, shots, 11, all);
             const auto ref = run_surgery_frame(M, shots, 11);
@@ -3714,8 +3727,8 @@ static void test_surgery_joint() {
                     match = match && rs[m].differ == rc.differ[m][0] && rs[m].differ_with == rc.differ[m];
                 }
                 CHECK(match, "%s (%c): run_surgery_decoders differs from the shot-by-shot recount", name.c_str(), ty);
-                std::printf("    per shot: joint vs separate matching differ in %ld, joint vs separate union-find in %ld, union-find vs matching in %ld, correlated vs joint in %ld\n",
-                            rc.differ[1][0], rc.differ[3][2], rc.differ[2][0], rc.differ[4][1]);
+                std::printf("    per shot: joint vs separate matching differ in %ld, joint vs separate union-find in %ld, union-find vs matching in %ld, correlated vs joint in %ld,"
+                            " correlated union-find vs joint union-find in %ld\n", rc.differ[1][0], rc.differ[3][2], rc.differ[2][0], rc.differ[4][1], rc.differ[5][3]);
                 CHECK(rc.differ[1][0] == 0 && rc.differ[3][2] == 0, "%s (%c): joint decoding differs from the separate decoders in %ld (matching) / %ld (union-find) shots",
                       name.c_str(), ty, rc.differ[1][0], rc.differ[3][2]);
                 CHECK(rc.differ[2][0] > 0 && rc.differ[4][1] > 0, "%s (%c): union-find or correlated decoding never differs from matching", name.c_str(), ty);
@@ -3724,6 +3737,26 @@ static void test_surgery_joint() {
                   name.c_str(), ty, rs[3].any_errors, rs[2].any_errors, rs[1].any_errors);
             CHECK(rs[4].any_errors < rs[1].any_errors && rs[4].any_fixed > rs[4].any_broken, "%s (%c): correlated decoding does not help (any wrong %ld vs %ld; %ld fixed, %ld broken)",
                   name.c_str(), ty, rs[4].any_errors, rs[1].any_errors, rs[4].any_fixed, rs[4].any_broken);
+            // the union-find second pass keeps the gain over joint union-find (same first pass, same lowered weights)
+            CHECK(rs[5].any_errors < rs[3].any_errors && rc.differ[5][3] > 0 && rc.differ[5][4] > 0,
+                  "%s (%c): correlated union-find any wrong %ld against joint union-find %ld (differs in %ld shots, from correlated matching in %ld)", name.c_str(), ty,
+                  rs[5].any_errors, rs[3].any_errors, rc.differ[5][3], rc.differ[5][4]);
+            // the operation-count profile decodes the same shots the same way, and every histogram counts every shot
+            {
+                const auto P = run_surgery_uf_profile(M, shots, 11, {UFCostModel::serial_bram(), UFCostModel::parallel_growth()});
+                auto total = [](const SurgeryUFProfile::Hist& h) { long n = 0; for (const auto& kv : h) n += kv.second; return n; };
+                bool counts = total(P.reweights) == shots;
+                for (const auto* v : {&P.joint_counts, &P.pass1_counts, &P.pass2_counts, &P.joint_cycles, &P.corr_cycles, &P.joint_stream, &P.corr_stream})
+                    for (const auto& h : *v) counts = counts && total(h) == shots;
+                // a pass with no defects costs the model's `empty` cycle; the correlated decoder never costs less than its
+                // second pass alone, which is joint union-find with some lengths lowered
+                const double mj = StreamProfile::mean(P.joint_cycles[1]), mc = StreamProfile::mean(P.corr_cycles[1]);
+                std::printf("    cost model, parallel growth: joint union-find %.0f cycles per shot (max %ld), correlated union-find %.0f (max %ld); %.0f cycles per operation\n",
+                            mj, StreamProfile::max(P.joint_cycles[1]), mc, StreamProfile::max(P.corr_cycles[1]), P.duration_ns * 0.25);
+                CHECK(P.joint_any_errors == rs[3].any_errors && P.corr_any_errors == rs[5].any_errors && counts && mc > mj && P.rounds == rs[0].rounds,
+                      "%s (%c): the union-find profile decodes differently (%ld / %ld against %ld / %ld) or loses shots", name.c_str(), ty, P.joint_any_errors, P.corr_any_errors,
+                      rs[3].any_errors, rs[5].any_errors);
+            }
             for (std::size_t m = 0; m < rs.size(); ++m) {
                 const auto& r = rs[m];
                 long sum = 0, mx = 0; for (long e : r.errors) { sum += e; mx = std::max(mx, e); }
@@ -3737,12 +3770,16 @@ static void test_surgery_joint() {
                 auto quiet = nm; quiet.disable("all");
                 const auto Q = prepare_surgery(D, R, quiet, E, ty, true);
                 long bad = 0;
-                for (const auto& r : run_surgery_decoders(Q, 200, 1, {SurgeryDecoder::Joint, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated})) bad += r.any_errors + r.differ;
-                CHECK(bad == 0, "noiseless CNOT: a joint decoder reports errors");
+                for (const auto& r : run_surgery_decoders(Q, 200, 1, {SurgeryDecoder::Joint, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated, SurgeryDecoder::CorrelatedUF}))
+                    bad += r.any_errors + r.differ;
+                const auto PQ = run_surgery_uf_profile(Q, 200, 1, {UFCostModel::serial_bram()});
+                CHECK(bad == 0 && PQ.corr_any_errors == 0 && PQ.corr_cycles[0].size() == 1 && PQ.corr_cycles[0].begin()->first == 2, "noiseless CNOT: a joint decoder reports errors");
                 const auto P = prepare_surgery(D, R, nm, E, ty);
-                bool threw = false;
-                try { run_surgery_frame(P, 10, 1, SurgeryDecoder::Correlated); } catch (const std::exception&) { threw = true; }
-                CHECK(threw && !P.other_uf, "correlated decoding ran without its tables");
+                int threw = 0;
+                try { run_surgery_frame(P, 10, 1, SurgeryDecoder::Correlated); } catch (const std::exception&) { ++threw; }
+                try { run_surgery_frame(P, 10, 1, SurgeryDecoder::CorrelatedUF); } catch (const std::exception&) { ++threw; }
+                try { run_surgery_uf_profile(P, 10, 1, {UFCostModel::serial_bram()}); } catch (const std::exception&) { ++threw; }
+                CHECK(threw == 3 && !P.other_uf, "correlated decoding ran without its tables");
             }
         }
     }

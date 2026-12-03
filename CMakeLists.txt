@@ -125,6 +125,9 @@ qpuforge_cli_test(bad_herald_weights "qpuforge qec: --herald-weights expects fix
 qpuforge_cli_test(window_needs_stream "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --window 4)
 qpuforge_cli_test(commit_below_window "qpuforge qec: --commit \\(4\\) must be smaller than --window \\(4\\)"
   qec ${CLI_CHIP} --decoder uf-stream --window 4 --commit 4)
+qpuforge_cli_test(commit_needs_window_decoder "qpuforge qec: --commit needs --decoder uf-stream or uf-parallel" qec ${CLI_CHIP} --commit 2)
+qpuforge_cli_test(buffer_needs_parallel "qpuforge qec: --buffer needs --decoder uf-parallel" qec ${CLI_CHIP} --decoder uf-stream --buffer 2)
+qpuforge_cli_test(window_not_parallel "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --decoder uf-parallel --window 4)
 qpuforge_cli_test(surgery_readout_needs_cnot "qpuforge surgery: --readout applies to --op cnot only" surgery --readout Z --shots 0)
 qpuforge_cli_test(surgery_even_distance "qpuforge surgery: --d expects odd distances from 3 to 15, got 4" surgery --d 3,4 --shots 0)
 qpuforge_cli_test(surgery_even_gap "qpuforge surgery: --gap expects an odd strip length from 1 to 15, got 2" surgery --gap 2 --shots 0)
@@ -143,8 +146,8 @@ qpuforge_cli_test(surgery_no_observable "qpuforge surgery: no deterministic obse
 qpuforge_cli_test(bad_probability "qpuforge qec: --herald-fidelity expects a number from 0 to 1, got '1.5'" qec ${CLI_CHIP} --herald --herald-fidelity 1.5)
 qpuforge_cli_test(loss_tangent_needs_materials "qpuforge analyze: --loss-tangent needs --materials <sidecar.json>"   # before the chip is read
   analyze ${CLI_NO_CHIP} --loss-tangent)
-# accepted: one run per command with every option given, three for qec (the burst options; the decoding options;
-# the streaming decoder);
+# accepted: one run per command with every option given, four for qec (the burst options; the decoding options;
+# the streaming decoder; the parallel-window decoder);
 # cz and gds stop at the missing chip file
 qpuforge_cli_test(ok_new "wrote .*cli_line2.json \\(2 qubits, 1 couplers\\)"
   new ${CLI_OUT}_line2.json --line 2 --f-hi 5.4 --f-lo 4.8 --alpha -0.22 --g-MHz 4 --arch tunable --Q 3e6 --plan 8
@@ -169,6 +172,9 @@ qpuforge_cli_test(ok_qec_decoding
   --impact-p 0.1 --burst-radius 2)
 qpuforge_cli_test(ok_qec_stream "decoder: streaming union-find.*window 4 rounds, committing 2 per step.*logical error per round"
   qec ${CLI_CHIP} --rounds 4 --shots 50 --seed 3 --decoder uf-stream --window 4 --commit 2)
+qpuforge_cli_test(ok_qec_parallel
+  "decoder: parallel-window union-find.*first-layer windows commit 2 rounds with 1-round buffers on both sides; seams of 2 rounds.*logical error per round"
+  qec ${CLI_CHIP} --rounds 4 --shots 50 --seed 3 --decoder uf-parallel --commit 2 --buffer 1 --gap 2)
 # derived herald weights and DQLR with heralding, through the streaming decoder: each is echoed
 qpuforge_cli_test(ok_qec_herald_derived
   "decoder: streaming union-find.*weights derived from the leakage model.*DQLR with heralding.*decoded without heralds \\(streaming union-find\\)"

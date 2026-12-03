@@ -455,14 +455,9 @@ set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;har
 #                       inductance in any return path, no ground without a path to plane metal
 #   gate_flux_reach     flux reach on AF-17: every qubit flux line gives Phi0/2 in its SQUID loop with at most 2 mA
 #   fab_gates_measure   the AF-17 LVS / strap numbers, printed; passes (it does not gate)
-# The committed AF-17 mask fails gate_lvs_plane, gate_strap_load and gate_flux_reach BY DESIGN (shared ground bridge,
-# flux lines that cannot tune the qubits: docs/design/mask-connectivity.md). They are TEMPORARY hard gates pending the
-# scs-bot/fab-readiness geometry, not relaxed gates: nothing in them is loosened. While they are expected failures they
-# pass only if the program prints "GATE_VIOLATION <gate> AF-17 <value>", which it does only after the AF-17 count
-# asserts pass and the gate has fully run and found a violation; a crash or an early exit prints no such line and
-# fails (no WILL_FAIL, which would count a crash as a pass). Label expected_fail.
-# To flip one back to a normal gate when the geometry lands: delete its PASS_REGULAR_EXPRESSION, add
-# FAIL_REGULAR_EXPRESSION "FAIL " and drop expected_fail from its labels; it then passes on exit 0.
+# The AF-17 mask has the scs-bot/fab-readiness geometry and meets all three gates, so they are normal gates: a violation
+# prints "FAIL " and exits 1 (FAIL_REGULAR_EXPRESSION "FAIL "), and the test passes on exit 0. Until that geometry they
+# were expected failures (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label expected_fail); the thresholds are unchanged.
 # Run:  ctest -L fab   (or -L gate)
 add_executable(test_fab_gates tests/test_fab_gates.cpp)
 target_link_libraries(test_fab_gates PRIVATE qpuforge)
@@ -478,10 +473,8 @@ add_test(NAME gate_flux_reach COMMAND test_fab_gates flux)
 add_test(NAME fab_gates_measure COMMAND test_fab_gates measure)
 set_tests_properties(fab_gates_mutants PROPERTIES LABELS "fab;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
 set_tests_properties(fab_gates_measure PROPERTIES LABELS "fab;gate;layout;measure" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
-# expected_fail: temporary hard gates pending the scs-bot geometry (see above), not relaxed gates. The exit status 1 of
-# a violated gate is ignored; the GATE_VIOLATION line decides.
-set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES LABELS "fab;gate;expected_fail;hard;layout"
-                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 300)
+set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout"
+                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
 
 
 

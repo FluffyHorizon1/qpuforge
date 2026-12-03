@@ -503,6 +503,13 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that a wrong value would fail.
 
 ### Changed
+- **AF-17 fabrication gates are normal gates.** `gate_lvs_plane`, `gate_strap_load` and `gate_flux_reach` pass on the
+  committed AF-17 mask with this branch's geometry (LVS plane-ground: 41/41 junctions landed, every qubit and coupler
+  SQUID and every qubit flux short on plane metal; strap gate: at most 0 returns per strap, 0 pH of series strap
+  inductance; flux reach: 17 lines, largest I(Φ0/2) 0.63 mA against 2 mA). As the entry under Added describes, they
+  are registered with `FAIL_REGULAR_EXPRESSION "FAIL "` and without the `expected_fail` label, and pass on exit 0. As
+  expected failures they had printed no `GATE_VIOLATION` line on this branch, so CTest reported them as failed.
+  Thresholds unchanged.
 - **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
   jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
   check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the

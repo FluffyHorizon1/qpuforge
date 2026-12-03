@@ -366,6 +366,7 @@ struct XmonParams {
     double squid_gap{10};   // SQUID loop depth: the T-bar end carries a finger that comes this close to the ground edge
     double slot_up{14}, slot_down{30};  // arms of the flux launcher's collar slot towards corner 2 and away from it (see kCollarW)
     double slot_feed{-15};              // where the feed slot joins the collar slot, along the edge from the SQUID's axis (< 0: away from corner 2)
+    int flux_stair{8};                  // squares of the flux line's diagonal CPW staircase from its pad (see qubit_control_lines)
 };
 struct CouplerGeom {
     double g_c{5}, t_w{12};
@@ -1235,7 +1236,7 @@ inline constexpr double kCollarW = 4.0, kSlotW = 5.0, kTipGround = 7.0, kShortLe
 
 // Flux line (FQ) of the qubit at (cx, cy), from a bump pad in the (-x,-y) plaquette to the flux launcher at the SQUID.
 // The ground edge is x = cx - (T/2 + gap) and the SQUID sits at the -x end of the -y arm's T-bar. The line leaves its
-// pad as a diagonal staircase CPW of kFluxStair squares; kFluxSlotSquares squares before the launcher the gap on the
+// pad as a diagonal staircase CPW of XmonParams::flux_stair squares; kFluxSlotSquares squares before the launcher the gap on the
 // lower right (the side of the qubit's cut-out) stops and the centre conductor joins the ground there, so that over
 // the last stretch only ONE slot, on the side away from the qubit, runs on to the collar slot (the "feed slot"). The
 // feed slot meets the collar slot XmonParams::slot_feed from the SQUID's axis. The pad has a ground bump on its two
@@ -1250,7 +1251,7 @@ struct ControlLineGeom {
     std::vector<std::pair<double, double>> flux_ground_bumps, xy_ground_bumps;      // ground bumps beside each pad
 };
 inline constexpr double kXYRun = 125.0, kXYAntennaRun = 20.0, kXYGap = 4.0, kXYFeedRun = 20.0, kFluxSlotRun = 10.0, kGroundBumpPitch = 50.0;
-inline constexpr int kFluxStair = 8, kFluxSlotSquares = 10;
+inline constexpr int kFluxSlotSquares = 10;
 inline ControlLineGeom qubit_control_lines(const XmonParams& q, double cx, double cy, std::vector<Rect>& fm, std::vector<Rect>& fh, std::vector<Rect>& xm,
                                            std::vector<Rect>& xh, std::vector<Rect>& am, bool short_flux, bool separate_xy = false, double xy_tip = 100.0) {
     using detail::cpw_path; using detail::stair;
@@ -1262,7 +1263,7 @@ inline ControlLineGeom qubit_control_lines(const XmonParams& q, double cx, doubl
     // (centre conductor, both gaps); square n_cpw is the conductor's tip, shorted to the ground on its upper-right
     // faces, where the lower-right gap ends. From there on only the upper-left gap continues, as a single slot (the
     // feed slot): its last stretch runs straight along the SQUID's axis into the collar slot.
-    const int n_slot = kFluxSlotSquares, n = kFluxStair + n_slot, n_cpw = n - n_slot;
+    const int n_slot = kFluxSlotSquares, n = std::max(1, q.flux_stair) + n_slot, n_cpw = n - n_slot;
     const double s0 = kFluxSlotRun;
     const double feed = q.slot_feed;
     const double xn = xs0 - s0 - 5, yn = yc + feed - 8;                                // centre of square n: its top strip lies on the axis
@@ -3418,6 +3419,7 @@ inline Json cells_json(const CellSet& c, const LayoutMetrics& m, const LayoutTar
         o.set("tbar_length_um", q.T); o.set("readout_pad_um", q.r_pad); o.set("claw_gap_um", q.claw_gap); o.set("claw_width_um", q.claw_w);
         o.set("corner_relief_gap_um", q.relief_gap); o.set("squid_width_um", q.squid_w); o.set("squid_gap_um", q.squid_gap);
         o.set("flux_slot_up_um", q.slot_up); o.set("flux_slot_down_um", q.slot_down); o.set("flux_slot_feed_um", q.slot_feed);
+        o.set("flux_stair_squares", q.flux_stair);
         return o;
     };
     j.set("pitch_um", c.pitch); j.set("control_lines", c.separate_xy ? "separate" : "combined"); if (c.separate_xy) j.set("xy_tip_um", c.xy_tip);
@@ -3449,6 +3451,7 @@ inline CellSet cells_from_json(const Json& j) {
         q.T = o.get("tbar_length_um", q.T); q.r_pad = o.get("readout_pad_um", q.r_pad); q.claw_gap = o.get("claw_gap_um", q.claw_gap);
         q.claw_w = o.get("claw_width_um", q.claw_w); q.relief_gap = o.get("corner_relief_gap_um", q.relief_gap); q.squid_w = o.get("squid_width_um", q.squid_w); q.squid_gap = o.get("squid_gap_um", q.squid_gap);
         q.slot_up = o.get("flux_slot_up_um", q.slot_up); q.slot_down = o.get("flux_slot_down_um", q.slot_down); q.slot_feed = o.get("flux_slot_feed_um", q.slot_feed);
+        q.flux_stair = int(o.get("flux_stair_squares", double(q.flux_stair)));
     };
     c.pitch = j.get("pitch_um", c.pitch);
     {   // "combined": flux bias and drive on one line per qubit; "separate": an XY line as well

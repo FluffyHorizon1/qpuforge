@@ -1,0 +1,14 @@
+Spectator level convergence, reference class 5.99/5.11 GHz, mover-side spectator 5.29 GHz, k = 1, Lsc = 4, dt = 0.1 ns
+Cap for Ls = 3, 4, 5 is 7, 8, 9 (the section-1 step). The last row is Ls = 5 with no level cap.
+Ls  Lsc  levels<=  states   leak (s=1)   term leak    term err    seconds
+ 3   4    7           446    8.456095e-04   4.130258e-04   1.037e-06      1.82
+ 4   4    8           667    3.384977e-04   1.594692e-04   6.140e-07      5.62
+ 5   4    9           908    3.382255e-04   1.593332e-04   6.117e-07      8.11
+ 5   4    all        1280    3.382257e-04   1.593333e-04   6.116e-07     62.97
+
+term leak   Ls=3 4.130258e-04   Ls=4 1.594692e-04   Ls=5 1.593332e-04   Ls=5 uncapped 1.593333e-04
+leak (s=1)  Ls=3 8.456095e-04   Ls=4 3.384977e-04   Ls=5 3.382255e-04   Ls=5 uncapped 3.382257e-04
+4 to 5 relative change in term leak |L5-L4|/L4 = 0.0009; criterion < 0.10: converged
+Ls=5 cap 9 against no cap, relative |Lall-L5|/L5 = 0.0000
+
+runtime 73 s

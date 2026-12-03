@@ -325,6 +325,16 @@ the reciprocity check adds 89 s. The budget solves one measure qubit, one data q
 neighbours in windows of the same size on any chip, so its cost does not grow with the chip. The `layout_checks` test
 group 49 s (38 s); `layout_presets` 402 s (262 s).
 
+## Fabrication gates (hard, expected-fail on the committed masks)
+
+`include/qpuforge/fab_gates.hpp` turns the three high-severity findings above into hard gates on an assembled mask, and
+`tests/test_fab_gates.cpp` checks that each is caught on a synthetic mutant: the LVS plane-ground rule (qubit and coupler SQUID
+grounds and flux shorts on plane metal, coupler SQUIDs included by Finnian's decision, 29 Nov 2026, no junction touching another island, which also catches a SQUID on the XY pad or on a
+shorted line), the strap load / inductance gate (one return per strap, at most 30 pH of strap inductance in a return
+path; the 30 pH limit is Finnian's decision, 29 Nov 2026, the 0.5 µm strap thickness an assumption) and the flux-reach gate (Φ0/2 with at most 2 mA). The
+AF-17 entries `gate_lvs_plane`, `gate_strap_load` and `gate_flux_reach` fail on the committed mask by design and are
+registered as expected failures until the corrected geometry lands (they pass only on a printed `GATE_VIOLATION` line, so a crash cannot pass); the thresholds are not relaxed.
+
 ## Not modelled / open
 
 - Full-wave electromagnetics of any part of the chip; the top chip and the bumps beyond the lumped estimates above.

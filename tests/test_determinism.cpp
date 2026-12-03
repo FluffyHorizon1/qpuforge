@@ -11,10 +11,16 @@
 // (parallel fault enumeration -> DEM) and the 0.4 syndrome statistics; the same memory decoded with union-find (batch and
 // streaming), with heralded leakage (fixed factors, weights derived from the leakage model, DQLR with heralding), with
 // the streaming decoder's operation profile, and with per-shot impact injection and a calibrated veto; run_surgery_frame on a
-// d = 3 lattice-surgery ZZ measurement and a d = 3 three-patch CNOT with leakage on (each observable has its own decoder);
+// d = 3 lattice-surgery ZZ measurement and a d = 3 three-patch CNOT with leakage on (each observable has its own decoder),
+// with their setups (parallel fault enumeration, just-in-time schedule, joint model) rebuilt at every thread count;
 // the ZZ shots again through run_surgery_decoders with every surgery decoder (joint matching, union-find, two-pass
 // correlated), and an XX measurement through a routing strip decoded jointly; and the trajectory emulator's sampled XEB
 // (a double reduction).
+// the streaming decoder's operation profile (two of these runs also with their per-shot records), and with per-shot
+// impact injection and a calibrated veto; run_surgery_frame on a d = 3 lattice-surgery ZZ measurement and a d = 3
+// three-patch CNOT with leakage on (each observable has its own decoder); the ZZ shots again through
+// run_surgery_decoders with every surgery decoder (joint matching, union-find, two-pass correlated), and an XX
+// measurement through a routing strip decoded jointly; and the trajectory emulator's sampled XEB (a double reduction).
 #include "qpuforge/qpuforge.hpp"
 #include <cstdio>
 #include <cstring>
@@ -27,6 +33,12 @@
 using namespace qpuforge;
 
 static std::string hex(double v) { char b[64]; std::snprintf(b, sizeof b, "%a", v); return b; }
+// the per-shot record of a run (outcome and syndrome hash of every shot), folded into one word
+static std::string record_hex(const ShotRecord& r) {
+    std::uint64_t h = splitmix64_mix(r.failed.size());
+    for (std::size_t s = 0; s < r.failed.size(); ++s) h = splitmix64_mix(h ^ r.syndrome[s] ^ std::uint64_t(r.failed[s]));
+    char b[32]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(h)); return b;
+}
 
 static std::string frame_digest() {
     GenSpec s; s.topology = "surface"; s.distance = 3; s.architecture = "tunable-coupler-cz"; s.f_hi = 5.9; s.f_lo = 5.2; s.g = 0.004;
@@ -72,8 +84,9 @@ static std::string frame_digest() {
             double hm = 0; for (const auto& v : M.herald_model.cond) for (const auto& ep : v) hm += ep.second;
             FrameRunOptions hd = h; hd.herald.derived = true;
             FrameRunOptions hs = hd; hs.stream = &S;
-            out += "hder=" + hex(hm) + "/" + std::to_string(run_memory_frame(M, 3000, 29 + unsigned(rounds), hd).logical_errors) + "/" +
-                   std::to_string(run_memory_frame(M, 3000, 29 + unsigned(rounds), hs).logical_errors) + " ";
+            ShotRecord hrec; FrameRunOptions hdr = hd; hdr.record = &hrec;                   // with the per-shot record
+            out += "hder=" + hex(hm) + "/" + std::to_string(run_memory_frame(M, 3000, 29 + unsigned(rounds), hdr).logical_errors) + "/" +
+                   std::to_string(run_memory_frame(M, 3000, 29 + unsigned(rounds), hs).logical_errors) + "/" + record_hex(hrec) + " ";
             {
                 auto nt = nm; nt.reset_removes_leakage = true; nt.dqlr = true; nt.dqlr_eff = 0.98; nt.dqlr_err = 5e-4; nt.dqlr_transfer = true;
                 auto Mt = prepare_memory(D, R, nt, rounds, basis);
@@ -84,10 +97,11 @@ static std::string frame_digest() {
             // operation profile of the streaming decoder (integer histograms merged across threads), with the pre-decoder
             {
                 UFCostModel cm; cm.fixed = 3; for (long& v : cm.per) v = 1;
-                const auto P = run_stream_profile(M, S, 3000, 23 + unsigned(rounds), true, {cm});
+                ShotRecord prec;
+                const auto P = run_stream_profile(M, S, 3000, 23 + unsigned(rounds), true, {cm}, &prec);
                 out += "prof=" + std::to_string(P.logical_errors) + "/" + std::to_string(P.windows_cleared) + "/" + hex(StreamProfile::mean(P.cycles_hist[0])) + "/" +
                        std::to_string(StreamProfile::quantile(P.round_hist[0], 0.999)) + "/" + std::to_string(StreamProfile::max(P.latency_hist[0])) + "/" +
-                       hex(StreamProfile::mean(P.stream_latency_hist[0])) + "/" + std::to_string(StreamProfile::max(P.stream_late_hist[0])) + " ";
+                       hex(StreamProfile::mean(P.stream_latency_hist[0])) + "/" + std::to_string(StreamProfile::max(P.stream_late_hist[0])) + "/" + record_hex(prec) + " ";
             }
             VetoSpec V; V.threshold = calibrate_veto(M, 3000, 31 + unsigned(rounds), 5e-3, V).threshold; V.on = true;   // impacts + veto
             FrameRunOptions iv; iv.impact.p_shot = 0.1; iv.impact.burst.radius = 1.5; iv.veto = V;
@@ -114,18 +128,30 @@ static std::string xeb_digest() {
            " shots=" + std::to_string(r.shots);
 }
 
-// the noise model of the surgery digests: Alpha-1 v1.1 physics with leakage on
-static std::shared_ptr<SurgerySetup> surgery_setup(const SurgeryExperiment& E, bool correlated = false) {
-    const auto D = surgery_chip(E.sched.lat, "alpha1_v11");
-    const auto R = analyze(D);
-    auto nm = noise_model(D, R);
+// the chip and noise model of the surgery digests: Alpha-1 v1.1 physics with leakage on (built once per process: no
+// parallel code); prepare_surgery, whose fault enumeration runs in parallel, is called again in every digest
+struct SurgeryChip { SurgeryExperiment E; ChipDesign D; ChipReport R; NoiseModel nm; };
+static std::shared_ptr<SurgeryChip> surgery_chip_for(const SurgeryExperiment& E) {
+    auto C = std::make_shared<SurgeryChip>();
+    C->E = E; C->D = surgery_chip(E.sched.lat, "alpha1_v11"); C->R = analyze(C->D);
+    auto& nm = C->nm;
+    nm = noise_model(C->D, C->R);
     nm.leakage = true; nm.leak_1q = 1e-3; nm.leak_transport = 0.2;
-    for (const auto& p : R.pairs) if (p.designed) {
-        const int a = D.index_of(p.a), b = D.index_of(p.b);
-        const int mover = D.qubits[std::size_t(a)].role == "data" ? b : a;
+    for (const auto& p : C->R.pairs) if (p.designed) {
+        const int a = C->D.index_of(p.a), b = C->D.index_of(p.b);
+        const int mover = C->D.qubits[std::size_t(a)].role == "data" ? b : a;
         nm.leak_cz[{std::min(a, b), std::max(a, b)}] = {mover, 2e-3};
     }
-    return std::make_shared<SurgerySetup>(prepare_surgery(D, R, nm, E, surgery_decode_basis(E), correlated));
+    return C;
+}
+static SurgerySetup surgery_setup(const SurgeryChip& C, bool correlated = false) {
+    return prepare_surgery(C.D, C.R, C.nm, C.E, surgery_decode_basis(C.E), correlated);
+}
+// the setup itself: fault count, the just-in-time schedule, the joint model
+static std::string surgery_setup_line(const SurgerySetup& M) {
+    double pj = 0; for (const auto& e : M.jdem.edges) pj += e.p;
+    return "setup=" + std::to_string(M.n_faults) + "/" + std::to_string(M.timing.moved) + "/" + hex(M.timing.ahead_asap_ns) + "/" + hex(M.prog.duration_ns) + "/" +
+           std::to_string(M.jdem.edges.size()) + ":" + hex(pj) + " ";
 }
 
 static std::string surgery_line(const char* name, const SurgerySetup& setup) {
@@ -143,22 +169,26 @@ static std::string surgery_decoders_line(const SurgerySetup& setup) {
     for (const auto& q : run_surgery_decoders(setup, 3000, 29, {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF,
                                                                SurgeryDecoder::Correlated})) {
         for (long e : q.errors) out += std::to_string(e) + ",";
-        out += std::to_string(q.any_errors) + "/" + std::to_string(q.differ) + "/" + std::to_string(q.any_fixed) + "/" + std::to_string(q.any_broken) + ";";
+        out += std::to_string(q.any_errors) + "/" + std::to_string(q.differ) + "/" + std::to_string(q.any_fixed) + "/" + std::to_string(q.any_broken) + "/";
+        for (long v : q.differ_with) out += std::to_string(v) + ",";
+        out += ";";
     }
     return out + " ";
 }
 
 static std::string surgery_digest() {
-    // the chips and the decoders are built once per process; only the Monte Carlo is repeated per thread count.
-    // The ZZ measurement has three observables; the three-patch CNOT has hyperedges in its DEM and a different observable count.
-    // The ZZ setup also carries the correlated decoder's tables, which do not change the separate decoders.
-    static const auto zz = surgery_setup(surgery_parity(3, 'Z', '0', '1'), true);
-    static const auto cnot = surgery_setup(surgery_cnot(3, '0', '0'));
+    // the chips are built once per process; the setups (fault enumeration, just-in-time schedule, decoders) and the
+    // Monte Carlo are repeated per thread count. The ZZ measurement has three observables; the three-patch CNOT has
+    // hyperedges in its DEM and a different observable count. The ZZ setup also carries the correlated decoder's
+    // tables, which do not change the separate decoders.
+    static const auto czz = surgery_chip_for(surgery_parity(3, 'Z', '0', '1'));
+    static const auto ccnot = surgery_chip_for(surgery_cnot(3, '0', '0'));
     // routing strip: XX through a strip of length 3 on Z-basis inputs (the conserved Z_A Z_B crosses the strip), joint decoder
-    static const auto routed = surgery_setup(surgery_parity(3, 'X', '0', '1', {}, 3));
-    const auto rr = run_surgery_frame(*routed, 3000, 31, SurgeryDecoder::Joint);
-    return surgery_line("surgery", *zz) + surgery_decoders_line(*zz) + surgery_line("cnot", *cnot) +
-           "strip=" + std::to_string(rr.errors[0]) + "/" + std::to_string(rr.any_errors) + "/" + hex(rr.mean_defects) + " ";
+    static const auto crouted = surgery_chip_for(surgery_parity(3, 'X', '0', '1', {}, 3));
+    const auto zz = surgery_setup(*czz, true), cnot = surgery_setup(*ccnot), routed = surgery_setup(*crouted);
+    const auto rr = run_surgery_frame(routed, 3000, 31, SurgeryDecoder::Joint);
+    return surgery_setup_line(zz) + surgery_line("surgery", zz) + surgery_decoders_line(zz) + surgery_setup_line(cnot) + surgery_line("cnot", cnot) +
+           surgery_setup_line(routed) + "strip=" + std::to_string(rr.errors[0]) + "/" + std::to_string(rr.any_errors) + "/" + hex(rr.mean_defects) + " ";
 }
 
 static std::string digest() { return frame_digest() + surgery_digest() + xeb_digest(); }

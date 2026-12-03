@@ -59,6 +59,9 @@ endfunction()
 # that includes git_stamp.hpp (through review_io.hpp), which CMakeLists.txt builds as the target <name>.
 file(COPY "${SOURCE_DIR}/CMakeLists.txt" "${SOURCE_DIR}/cmake" DESTINATION "${src}" NO_SOURCE_PERMISSIONS)
 file(COPY "${SOURCE_DIR}/examples/git_stamp.hpp" DESTINATION "${src}/examples" NO_SOURCE_PERMISSIONS)
+# Stand-ins for the files outside src/, tests/ and examples/ that CMakeLists.txt reads when it configures (the CLI
+# decoder tests copy results/cz_cache.json). The copy only builds programs; it never runs those tests.
+file(WRITE "${src}/results/cz_cache.json" "{}\n")
 file(GLOB sources RELATIVE "${SOURCE_DIR}"
      "${SOURCE_DIR}/src/*.cpp" "${SOURCE_DIR}/tests/*.cpp" "${SOURCE_DIR}/examples/*.cpp")
 set(programs "")

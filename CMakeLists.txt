@@ -16,7 +16,7 @@ endif()
 # enough to change eps from 0.01200 to 0.01223 at 8 threads (see results/PROVENANCE.md).
 # Every target, including the fp_contract guard, must use this list (see tests/check_fp_contract_flags.cmake).
 set(QPUFORGE_COMPILE_OPTIONS -Wall -Wextra -O3 -ffp-contract=off)
-foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp layout_gates:tests/layout_gates.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
+foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp layout_gates:tests/layout_gates.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)
   list(GET parts 1 src)
@@ -58,7 +58,7 @@ target_compile_definitions(qpuforge_git_stamp PUBLIC QPUFORGE_GIT_STAMP)   # git
 target_compile_options(qpuforge_git_stamp PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
 # Every program that includes git_stamp.hpp (through review_io.hpp) belongs in this list. One that is left out says
 # "unknown" in its outputs; the CTest guard git_stamp_wiring fails for it.
-foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study flux_distortion_study)
+foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study flux_distortion_study cz_spectator_study)
   target_link_libraries(${name} PRIVATE qpuforge_git_stamp)
 endforeach()
 # the materials group reads its forge.materials.v0 sidecar fixtures from the source tree
@@ -135,6 +135,11 @@ qpuforge_cli_test(bad_number_surgery_shots "qpuforge surgery: --shots expects an
 qpuforge_cli_test(bad_seed_surgery "qpuforge surgery: --seed expects an integer from 0 to 18446744073709551615, got '-1'" surgery --shots 0 --seed -1)
 qpuforge_cli_test(bad_choice_surgery "qpuforge surgery: --op expects zz, xx or cnot, got 'zzz'" surgery --op zzz)
 qpuforge_cli_test(surgery_extra_argument "qpuforge surgery: unexpected argument 'extra'" surgery extra)
+# inputs and readout bases the protocol cannot run are usage errors, before any file is read (they used to exit 2)
+qpuforge_cli_test(surgery_bad_input "qpuforge surgery: inputs are two characters, e.g. 00, 01, \\+\\+, \\+- \\(--op zz --input 0\\)" surgery --input 0)
+qpuforge_cli_test(surgery_mixed_inputs "qpuforge surgery: both inputs must be in the same basis \\(--op zz --input 0\\+\\)" surgery --input 0+)
+qpuforge_cli_test(surgery_no_observable "qpuforge surgery: no deterministic observable for these inputs and readout basis \\(--op cnot --input \\+\\+ --readout Z\\)"
+  surgery --op cnot --input ++ --readout Z)
 qpuforge_cli_test(bad_probability "qpuforge qec: --herald-fidelity expects a number from 0 to 1, got '1.5'" qec ${CLI_CHIP} --herald --herald-fidelity 1.5)
 qpuforge_cli_test(loss_tangent_needs_materials "qpuforge analyze: --loss-tangent needs --materials <sidecar.json>"   # before the chip is read
   analyze ${CLI_NO_CHIP} --loss-tangent)
@@ -182,6 +187,21 @@ set_tests_properties(cli_ok_surgery cli_ok_surgery_zz cli_ok_surgery_xx PROPERTI
 qpuforge_cli_test(ok_surgery_routing "CNOT d=3 \\|\\+\\+> strips 3: 89 qubits, .*noiseless tableau check, 2 random branches: 0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
   surgery --op cnot --d 3 --input ++ --gap 3 --decoder joint --shots 0 --samples 2)
 set_tests_properties(cli_ok_surgery_routing PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+# runs that decode shots: every decoder choice once, and all of them on the same shots (in this order). They read a
+# copy of results/cz_cache.json (a full cache: nothing is calibrated and the copy is not rewritten).
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/results/cz_cache.json ${CLI_OUT}_surgery_cz_cache.json COPYONLY)
+qpuforge_cli_test(ok_surgery_decoders_all
+  "ZZ measurement d=3 \\|00>.*prepared just in time.*decoder: separate matching.*any observable wrong.*decoder: joint matching.*decoder: separate union-find.*decoder: joint union-find.*decoder: correlated joint matching.*against separate matching on the same shots"
+  surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder all --cache ${CLI_OUT}_surgery_cz_cache.json)
+foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching")
+  string(REPLACE ":" ";" parts ${pair})
+  list(GET parts 0 choice)
+  list(GET parts 1 name)
+  qpuforge_cli_test(ok_surgery_decoder_${choice} "decoder: ${name} \\(.*any observable wrong  0\\.[0-9]+"
+    surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder ${choice} --cache ${CLI_OUT}_surgery_cz_cache.json)
+  set_tests_properties(cli_ok_surgery_decoder_${choice} PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
+endforeach()
+set_tests_properties(cli_ok_surgery_decoders_all PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
 qpuforge_cli_test(ok_synth_chip "wrote .*cli_synth.json: 17 qubits"
   synth-chip ${CLI_CHIP} ${CLI_OUT}_synth.json --seed 1 --shots 50 --rounds 2 --z-only --hidden-dephasing-us 0 --cache ${CLI_OUT}_unused_cache.json)
 qpuforge_cli_test(ok_hwgate "wrote .*cli_gate.json"   # exit 3 (gate not passed) is ignored by the pass regex
@@ -340,6 +360,8 @@ list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")
 list(APPEND QPUFORGE_TESTS "materials:unit")
 # q18 opt-in flux-line distortion term (docs/design/flux-line-distortion.md); reads a copy of results/cz_cache.json
 list(APPEND QPUFORGE_TESTS "flux_line:pulse")
+# q36 CZ with spectator qubits (docs/design/cz-spectators.md): decoupled limit, Landau-Zener, opt-in term; reads a copy of results/cz_cache.json
+list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
 # the grid flux solver on five AF-17 windows against recorded values (a guard for changes made for speed; about a minute)
@@ -368,6 +390,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(flux_against_numpy PROPERTIES LABELS smoke TIMEOUT 900)
   endif()
 endif()
+# Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators runs its reduced mode, the
+# same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
+if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  set_tests_properties(cz_spectators PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
+endif()
 # End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
 foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_distortion_study)
@@ -375,3 +402,226 @@ foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_dis
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(smoke_${name} PROPERTIES LABELS smoke TIMEOUT 1800)
 endforeach()
+
+
+# Hard fill-proof ground-strip gate (tests/test_layout_strip.cpp).
+#   gate_ground_strip   every XY-to-coupler/bus ground strip in the final mask (after the ground-sliver fill)
+#                       is at least 4 um, on AF-17, BF-49 and GF-97. A violation prints "FAIL " and exits 1.
+#                       Until the scs-bot corrected geometry lands, the committed masks fail this by design
+#                       (narrowest strip 0 um). When the gate check runs to completion and is violated, the
+#                       program prints "GATE_VIOLATION <gate> <chip> <value>". The entry is registered with
+#                       PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a completed
+#                       violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup
+#                       failure before the gate is evaluated would not print GATE_VIOLATION, so the test
+#                       fails. When the geometry is fixed, flip to a normal pass-on-exit-0 gate: remove
+#                       PASS_REGULAR_EXPRESSION and drop expected_fail from the labels.
+#   gate_strip_measure  the same measurement, printed; this entry passes (it does not gate) so the widths
+#                       stay visible in CI.  Run:  ctest -L gate   or  ctest -R 'gate_(ground_strip|strip_measure)'
+add_executable(test_layout_strip tests/test_layout_strip.cpp)
+target_link_libraries(test_layout_strip PRIVATE qpuforge)
+target_compile_options(test_layout_strip PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+if(NOT OpenMP_CXX_FOUND)
+  target_compile_options(test_layout_strip PRIVATE -Wno-unknown-pragmas)
+endif()
+target_compile_definitions(test_layout_strip PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
+# The asan+ubsan (gcc) job times out at 75 min because ctest runs serially; under gcc ASan,
+# gate_strip_measure is ~85 s and only repeats the gate's measurement, and gate_ground_strip is
+# ~83 s across three chips. In sanitizer builds only: do not register gate_strip_measure, and run
+# gate_ground_strip on AF-17 only (CLI arg). The 4 um check still runs and still prints
+# GATE_VIOLATION. Normal gcc, clang and werror builds keep the full three-chip workload; the
+# thresholds do not change.
+string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" _qpuforge_fsanitize_pos)
+if(NOT _qpuforge_fsanitize_pos EQUAL -1)
+  add_test(NAME gate_ground_strip COMMAND test_layout_strip strip AF-17)
+else()
+  add_test(NAME gate_ground_strip COMMAND test_layout_strip strip)
+  add_test(NAME gate_strip_measure COMMAND test_layout_strip measure)
+  set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
+                       FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
+endif()
+# PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Flip to a normal
+# pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) the moment the strips pass 4 um.
+set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;hard;layout;strip"
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 180)
+
+# Fabrication gates (include/qpuforge/fab_gates.hpp, tests/test_fab_gates.cpp). A violation prints "FAIL " and exits 1.
+#   fab_gates_mutants   synthetic reference layout passes the LVS plane-ground, strap and flux-reach gates; the mutants
+#                       (shared strap, too-far flux short, SQUID on the XY pad / on the shorted flux line) are each
+#                       caught. A normal test.
+#   gate_lvs_plane      LVS plane-ground rule on the committed AF-17 v1.1 mask: every junction landed island-to-plane and
+#                       touching no other island, every qubit / coupler SQUID ground and qubit flux short on plane metal
+#   gate_strap_load     strap load / inductance on AF-17: at most 1 return per ground strap, at most 30 pH of series strap
+#                       inductance in any return path, no ground without a path to plane metal
+#   gate_flux_reach     flux reach on AF-17: every qubit flux line gives Phi0/2 in its SQUID loop with at most 2 mA
+#   fab_gates_measure   the AF-17 LVS / strap numbers, printed; passes (it does not gate)
+# The committed AF-17 mask fails gate_lvs_plane, gate_strap_load and gate_flux_reach BY DESIGN (shared ground bridge,
+# flux lines that cannot tune the qubits: docs/design/mask-connectivity.md). They are TEMPORARY hard gates pending the
+# scs-bot/fab-readiness geometry, not relaxed gates: nothing in them is loosened. While they are expected failures they
+# pass only if the program prints "GATE_VIOLATION <gate> AF-17 <value>", which it does only after the AF-17 count
+# asserts pass and the gate has fully run and found a violation; a crash or an early exit prints no such line and
+# fails (no WILL_FAIL, which would count a crash as a pass). Label expected_fail.
+# To flip one back to a normal gate when the geometry lands: delete its PASS_REGULAR_EXPRESSION, add
+# FAIL_REGULAR_EXPRESSION "FAIL " and drop expected_fail from its labels; it then passes on exit 0.
+# Run:  ctest -L fab   (or -L gate)
+add_executable(test_fab_gates tests/test_fab_gates.cpp)
+target_link_libraries(test_fab_gates PRIVATE qpuforge)
+target_compile_options(test_fab_gates PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+if(NOT OpenMP_CXX_FOUND)
+  target_compile_options(test_fab_gates PRIVATE -Wno-unknown-pragmas)
+endif()
+target_compile_definitions(test_fab_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME fab_gates_mutants COMMAND test_fab_gates mutants)
+add_test(NAME gate_lvs_plane COMMAND test_fab_gates lvs)
+add_test(NAME gate_strap_load COMMAND test_fab_gates strap)
+add_test(NAME gate_flux_reach COMMAND test_fab_gates flux)
+add_test(NAME fab_gates_measure COMMAND test_fab_gates measure)
+set_tests_properties(fab_gates_mutants PROPERTIES LABELS "fab;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
+set_tests_properties(fab_gates_measure PROPERTIES LABELS "fab;gate;layout;measure" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
+# expected_fail: temporary hard gates pending the scs-bot geometry (see above), not relaxed gates. The exit status 1 of
+# a violated gate is ignored; the GATE_VIOLATION line decides.
+set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES LABELS "fab;gate;expected_fail;hard;layout"
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 300)
+
+
+
+# Hard control-line gates (tests/test_layout_gates.cpp). These are HARD checks, not relaxed gates.
+#   gate_drive_crosstalk  worst XY drive crosstalk <= 10 % (literal; also fails if kMaxDriveCrosstalk is looser)
+#   gate_coupler_t1       coupler T1 limit through the XY line >= 10x the longest qubit design T1 (kLineT1Margin)
+#   gate_lines_measure    the control-line budget once, printed and written to a fixture file; this entry passes.
+# Until the scs-bot corrected geometry lands, the committed masks fail both hard gates by design. When a gate
+# check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>". The
+# entries are registered with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
+# completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup failure before
+# the gate is evaluated would not print GATE_VIOLATION, so the test fails. When the geometry is fixed, flip
+# each to a normal pass-on-exit-0 gate: remove PASS_REGULAR_EXPRESSION and drop expected_fail from the labels.
+# The thresholds are not loosened.
+# The fill-proof strip gate is already registered above (test_layout_strip, #63) and is not repeated.
+# Run:  ctest -L gate   or  ctest -R 'gate_(lines_measure|drive_crosstalk|coupler_t1)'
+add_executable(test_layout_gates tests/test_layout_gates.cpp)
+target_link_libraries(test_layout_gates PRIVATE qpuforge)
+target_compile_options(test_layout_gates PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+if(NOT OpenMP_CXX_FOUND)
+  target_compile_options(test_layout_gates PRIVATE -Wno-unknown-pragmas)
+endif()
+target_compile_definitions(test_layout_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+# Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
+# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). There is
+# no sanitizer-safe reduced fixture yet, so it is not run under -fsanitize. The two hard gates read
+# the fixture that measure writes; running them without that file is a setup failure, prints no
+# GATE_VIOLATION, and would fail the asan/ubsan and sanitizers-nightly jobs. All three tests are
+# still registered under -fsanitize, with the same commands, labels, regex and timeouts, but
+# DISABLED, and labelled sanitizer_disabled for that reason. Normal gcc, clang and werror keep
+# them enabled. Thresholds do not change.
+# The `slow` label from PR #69 is appended to gate_lines_measure below. Regular jobs run
+# `ctest -LE smoke`, which still includes `slow`, so the measure runs there. PR sanitizer jobs
+# exclude `slow`; sanitizers-nightly includes `slow` and is kept off these tests by DISABLED,
+# not by the slow label alone.
+string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" _qpuforge_fsanitize_lines_pos)
+set(QPUFORGE_GATE_LINES ${CMAKE_CURRENT_BINARY_DIR}/gate_lines_measure.txt)
+set(_qpuforge_gate_lines_sanitizer FALSE)
+if(NOT _qpuforge_fsanitize_lines_pos EQUAL -1)
+  set(_qpuforge_gate_lines_sanitizer TRUE)
+endif()
+add_test(NAME gate_lines_measure COMMAND test_layout_gates measure ${QPUFORGE_GATE_LINES})
+add_test(NAME gate_drive_crosstalk COMMAND test_layout_gates crosstalk ${QPUFORGE_GATE_LINES})
+add_test(NAME gate_coupler_t1 COMMAND test_layout_gates coupler_t1 ${QPUFORGE_GATE_LINES})
+set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;lines"
+                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 600)
+# PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Not a relaxed gate.
+# Flip to a normal pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) when the geometry is fixed.
+# A completed violation also prints a line starting "expected_fail:" so the status is in the test
+# output. tools/expected_fail_summary.py copies that into the CI job log and the step summary:
+# ctest --output-on-failure hides passing output, and a green "Passed" must not be read as the
+# 10 % / 10x thresholds being met.
+set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;hard;layout;crosstalk"
+                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1"
+                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+if(_qpuforge_gate_lines_sanitizer)
+  # Reason: no sanitizer-safe reduced fixture (see the comment above). Label sanitizer_disabled.
+  # Do not put "smoke" or "slow" in this label: ctest -LE treats labels as regexes, and the
+  # regular jobs exclude smoke while still running these tests.
+  set_tests_properties(gate_lines_measure gate_drive_crosstalk gate_coupler_t1 PROPERTIES DISABLED TRUE)
+  set_property(TEST gate_lines_measure gate_drive_crosstalk gate_coupler_t1
+               APPEND PROPERTY LABELS sanitizer_disabled)
+endif()
+
+
+# Opt-in GPU frame sampler (docs/design/gpu-frame-sampler.md): -DQPUFORGE_GPU=ON. Off by default, so the CPU build, CI
+# and every committed result are unaffected. The CUDA library is built by nvcc as a shared library with a plain C
+# interface (include/qpuforge/frame_gpu_abi.h), because on Windows nvcc needs MSVC as its host compiler while the rest
+# of the project may be built with another compiler. -fmad=false is the device counterpart of -ffp-contract=off.
+# run_memory_frame (heralds and impact injection included) and run_surgery_frame then sample on the GPU when
+# FrameRunOptions::gpu (or run_surgery_frame's gpu argument) is 1 or the environment has QPUFORGE_FRAME_GPU=1; the
+# result is the same bit for bit (CTest gpu_frame_equivalence, gpu_frame_digest). Decoding stays on the CPU.
+option(QPUFORGE_GPU "Build the opt-in CUDA frame sampler (needs nvcc)" OFF)
+if(QPUFORGE_GPU)
+  find_program(QPUFORGE_NVCC nvcc HINTS ENV CUDA_PATH PATH_SUFFIXES bin REQUIRED)
+  set(QPUFORGE_CUDA_ARCH "61" CACHE STRING "CUDA compute capability to build for, without the dot (61: Pascal, e.g. GTX 1080)")
+  set(QPUFORGE_NVCC_CCBIN "" CACHE PATH "nvcc host compiler (-ccbin); empty: nvcc's default (on Windows the installed MSVC)")
+  set(nvcc_flags -O3 -std=c++17 -fmad=false -shared -gencode arch=compute_${QPUFORGE_CUDA_ARCH},code=[sm_${QPUFORGE_CUDA_ARCH},compute_${QPUFORGE_CUDA_ARCH}]
+      -I${CMAKE_CURRENT_SOURCE_DIR}/include)
+  if(QPUFORGE_NVCC_CCBIN)
+    list(APPEND nvcc_flags -ccbin ${QPUFORGE_NVCC_CCBIN})
+  endif()
+  if(WIN32)
+    set(gpu_lib ${CMAKE_CURRENT_BINARY_DIR}/qpuforge_gpu.dll)
+    set(gpu_implib ${CMAKE_CURRENT_BINARY_DIR}/qpuforge_gpu.lib)
+    # static C runtime, as in nvcc's static cudart: the DLL needs only the NVIDIA driver at run time
+    list(APPEND nvcc_flags -Xcompiler /MT)
+  else()
+    set(gpu_lib ${CMAKE_CURRENT_BINARY_DIR}/libqpuforge_gpu.so)
+    set(gpu_implib ${gpu_lib})
+    list(APPEND nvcc_flags -Xcompiler -fPIC)
+  endif()
+  add_custom_command(OUTPUT ${gpu_lib}
+    COMMAND ${QPUFORGE_NVCC} ${nvcc_flags} -o ${gpu_lib} ${CMAKE_CURRENT_SOURCE_DIR}/gpu/frame_sampler.cu
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gpu/frame_sampler.cu ${CMAKE_CURRENT_SOURCE_DIR}/include/qpuforge/frame_gpu_abi.h
+    COMMENT "nvcc: CUDA frame sampler (sm_${QPUFORGE_CUDA_ARCH})"
+    VERBATIM)
+  add_custom_target(qpuforge_gpu_build DEPENDS ${gpu_lib})
+  add_library(qpuforge_gpu SHARED IMPORTED)
+  set_target_properties(qpuforge_gpu PROPERTIES IMPORTED_LOCATION ${gpu_lib} IMPORTED_IMPLIB ${gpu_implib})
+  target_link_libraries(qpuforge INTERFACE qpuforge_gpu)
+  target_compile_definitions(qpuforge INTERFACE QPUFORGE_GPU)
+  add_executable(test_gpu_frame tests/test_gpu_frame.cpp)
+  target_link_libraries(test_gpu_frame PRIVATE qpuforge)
+  target_compile_options(test_gpu_frame PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
+  target_compile_definitions(test_gpu_frame PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  # every program links the library, so every program waits for it
+  get_property(all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(t ${all_targets})
+    get_target_property(type ${t} TYPE)
+    if(type STREQUAL "EXECUTABLE")
+      add_dependencies(${t} qpuforge_gpu_build)
+    endif()
+  endforeach()
+  add_test(NAME gpu_frame_equivalence COMMAND test_gpu_frame)
+  # the same with a one-entry run list, so that every shot with leakage falls back to the CPU sampler
+  add_test(NAME gpu_frame_fallback COMMAND test_gpu_frame)
+  set_tests_properties(gpu_frame_fallback PROPERTIES ENVIRONMENT QPUFORGE_FRAME_GPU_RUN_CAP=1)
+  set_tests_properties(gpu_frame_equivalence gpu_frame_fallback PROPERTIES LABELS gpu FAIL_REGULAR_EXPRESSION "FAIL "
+                       SKIP_REGULAR_EXPRESSION "gpu_frame_equivalence: skipped")
+  # the determinism digest (memory with heralds, impacts and veto; surgery) with the frame sampler on the CPU and the GPU
+  add_test(NAME gpu_frame_digest COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:test_determinism>
+           -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_gpu_digests.cmake)
+  set_tests_properties(gpu_frame_digest PROPERTIES LABELS gpu)
+endif()
+
+# CI slow-test label. The asan+ubsan jobs on pull_request and push run `ctest -LE slow`
+# so PR sanitizer jobs keep their headroom. The scheduled (and workflow_dispatch) nightly
+# sanitizer job runs the full set, including these. Threshold: more than about 60 s in the
+# main CI gcc job (run 46312271970 on 9b3b54d, 29 Nov 2026). APPEND so existing labels
+# (unit, qec, pulse, layout, ...) are kept.
+# gate_lines_measure is labelled `slow` (long measure). Under -fsanitize it is registered but
+# DISABLED and labelled sanitizer_disabled (no sanitizer-safe reduced fixture; the hard gates
+# need the fixture file). Regular jobs run `ctest -LE smoke`, so `slow` does not drop the
+# measure there. Neither the PR asan job nor sanitizers-nightly runs these three: nightly
+# includes `slow`, and DISABLED is what keeps it off them.
+set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
+             cz_spectators pulse_cz determinism surgery_joint
+             APPEND PROPERTY LABELS slow)
+if(TEST gate_lines_measure)
+  set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)
+endif()

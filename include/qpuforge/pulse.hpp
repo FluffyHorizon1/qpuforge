@@ -382,6 +382,9 @@ struct CZCalibration {
     bool distortion_modeled{false};   // ChipDesign::flux_line.enabled (q18): err_distortion is part of err_ctrl
     double flux_eps_eff{0};           // effective fractional flux-step error over the hold (|static + averaged tails|)
     double err_distortion{0};         // flux-line distortion error, on top of err_residual (0 unless modeled)
+    bool spectators_modeled{false};   // ChipDesign::spectators.enabled (q36): err_spectator / leak_spectator_sim included
+    double err_spectator{0};          // simulated spectator control error (sum over nearest spectators), part of err_ctrl
+    double leak_spectator_sim{0};     // simulated spectator leakage per CZ, part of leak_2q (on top of leak_spectators)
     double err_ctrl{0};           // Pauli-type error handed to the emulators (T1/Tphi during the gate are simulated there)
     double err_total{0};          // average gate infidelity incl. decoherence during the gate, for reporting
     std::vector<std::pair<int, double>> spectators;   // (spectator qubit id, |11>-|20> transfer probability per CZ)
@@ -507,6 +510,12 @@ struct CZCache {
     }
 };
 
+// q36 opt-in spectator term of one calibrated pair and one nearest spectator (defined in spectator.hpp, which this
+// header includes at its end): the error and leakage per CZ that the pair-only model misses.
+struct CZSpectatorTerm { double err_ctrl{0}, leak{0}, err_2q{0}, flux_shift{0}; };
+inline CZSpectatorTerm cz_spectator_term(const CZSystem& pair, const CZPulse& P, int anchor, double f_anchor, double a_anchor, double f_s,
+                                         double a_s, const CouplerElement& ce, double g12);
+
 // Calibrate every coupled pair of a chip with a physical coupler. Unique frequency combinations are simulated once
 // (in parallel); results are written into the report (t_cz, ZZ at park, control error, leakage) and returned.
 inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipReport& R, bool verbose = false, const std::string& cache_path = "") {
@@ -557,7 +566,54 @@ inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipRep
         tmp.push_back(c);
     }
     for (auto& c : tmp) by_pair[{std::min(c.a, c.b), std::max(c.a, c.b)}] = &c;
+    // q36, opt-in (ChipDesign::spectators): the calibrated pulse of each pair with one nearest spectator at a time, each
+    // unique (pair class, spectator, side) combination simulated once, in parallel. Nothing here runs when off.
+    struct SpecJob { int anchor{0}; double fm{0}, am{0}, ft{0}, at{0}, fs{0}, as{0}, g12m{0}, g12s{0}; CZPulse P; };
+    std::vector<SpecJob> spec_jobs;
+    std::vector<std::vector<int>> spec_of;
+    std::vector<CZSpectatorTerm> spec_term;
+    if (D.spectators.enabled) {
+        std::map<std::array<long, 8>, int> seen;
+        spec_of.resize(tmp.size());
+        for (std::size_t i = 0; i < tmp.size(); ++i) {
+            const auto& c = tmp[i];
+            const auto& qm = R.q[std::size_t(D.index_of(c.mover))];
+            const auto& qt = R.q[std::size_t(D.index_of(c.target))];
+            for (int anchor = 0; anchor < (D.spectators.target_side ? 2 : 1); ++anchor) {
+                const int a = anchor == 0 ? c.mover : c.target, other = anchor == 0 ? c.target : c.mover;
+                for (const auto& q2 : R.pairs) {
+                    if (!q2.designed) continue;
+                    int s = -1;
+                    if (q2.a == a && q2.b != other) s = q2.b;
+                    if (q2.b == a && q2.a != other) s = q2.a;
+                    if (s < 0) continue;
+                    auto it = by_pair.find({std::min(a, s), std::max(a, s)});
+                    if (it == by_pair.end()) continue;
+                    const auto& qs = R.q[std::size_t(D.index_of(s))];
+                    SpecJob j;
+                    j.anchor = anchor; j.fm = c.f_mover; j.ft = c.f_target; j.P = c.pulse;
+                    j.am = std::lround(qm.alpha * 1e5) * 1e-5; j.at = std::lround(qt.alpha * 1e5) * 1e-5;   // as the calibration's key
+                    j.fs = std::lround(qs.f01 * 1e5) * 1e-5; j.as = std::lround(qs.alpha * 1e5) * 1e-5;
+                    j.g12m = c.g12_MHz * 1e-3; j.g12s = it->second->g12_MHz * 1e-3;
+                    const std::array<long, 8> key = {std::lround(j.fm * 1e5), std::lround(j.am * 1e5), std::lround(j.ft * 1e5), std::lround(j.at * 1e5),
+                                                     std::lround(j.fs * 1e5), std::lround(j.as * 1e5), long(anchor), std::lround(j.g12s * 1e9)};
+                    auto f = seen.find(key);
+                    if (f == seen.end()) { f = seen.emplace(key, int(spec_jobs.size())).first; spec_jobs.push_back(j); }
+                    spec_of[i].push_back(f->second);
+                }
+            }
+        }
+        spec_term.resize(spec_jobs.size());
+#pragma omp parallel for schedule(dynamic)
+        for (int i = 0; i < int(spec_jobs.size()); ++i) {
+            const auto& j = spec_jobs[std::size_t(i)];
+            spec_term[std::size_t(i)] = cz_spectator_term(pair_system(j.fm, j.am, j.ft, j.at, D.coupler, j.g12m), j.P, j.anchor, j.anchor == 0 ? j.fm : j.ft,
+                                                          j.anchor == 0 ? j.am : j.at, j.fs, j.as, D.coupler, j.g12s);
+        }
+        if (verbose) std::fprintf(stderr, "CZ spectators (opt-in): %zu pair/spectator combinations simulated\n", spec_jobs.size());
+    }
     for (auto& c : tmp) {
+        const std::size_t ci = std::size_t(&c - tmp.data());
         const auto& qm = R.q[std::size_t(D.index_of(c.mover))];
         const auto& qt = R.q[std::size_t(D.index_of(c.target))];
         // mover's local dephasing at the excursion (Gaussian 1/f decay over the time spent away from the sweet spot)
@@ -601,8 +657,14 @@ inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipRep
         c.err_residual = D.coupler.residual_ctrl_err;
         c.err_ctrl = std::max(0.0, c.err_coherent - c.leakage) + c.err_flux_local + c.err_flux_quasistatic + c.err_residual;
         if (c.distortion_modeled) c.err_ctrl += c.err_distortion;   // additive, after the unchanged sum (off: same bits)
+        if (D.spectators.enabled) {                                 // q36: additive in the same way
+            c.spectators_modeled = true;
+            for (int s : spec_of[ci]) { c.err_spectator += spec_term[std::size_t(s)].err_ctrl; c.leak_spectator_sim += spec_term[std::size_t(s)].leak; }
+            c.err_ctrl += c.err_spectator;
+        }
         auto rates = [&](const QubitReport& q) { return 1e6 / q.T1_us + (std::isfinite(q.Tphi_us) ? 1e6 / q.Tphi_us : 0.0); };
         c.err_total = c.err_ctrl + c.leakage + c.leak_spectators + 0.8 * (c.t_cz_ns * 1e-9 / 2) * (rates(qm) + rates(qt));
+        if (c.spectators_modeled) c.err_total += c.leak_spectator_sim;
     }
     // write back
     double sum = 0; int n = 0;
@@ -613,6 +675,7 @@ inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipRep
             p.zz_idle_kHz = c.zz_idle_kHz;
             p.err_2q_ctrl = c.err_ctrl;
             p.leak_2q = c.leakage + c.leak_spectators;
+            if (c.spectators_modeled) p.leak_2q += c.leak_spectator_sim;   // q36, opt-in
             p.leak_qubit = c.mover;
             p.err_2q = c.err_total;
             p.cz_interaction_GHz = c.f_int_GHz;
@@ -639,6 +702,7 @@ inline Json cz_calibration_json(const std::vector<CZCalibration>& cal) {
         o.set("err_flux_local", c.err_flux_local); o.set("err_flux_quasistatic", c.err_flux_quasistatic);
         o.set("leak_spectators", c.leak_spectators); o.set("err_residual", c.err_residual);
         if (c.distortion_modeled) { o.set("flux_eps_eff", c.flux_eps_eff); o.set("err_distortion", c.err_distortion); }   // q18, only when on
+        if (c.spectators_modeled) { o.set("err_spectator", c.err_spectator); o.set("leak_spectator_sim", c.leak_spectator_sim); }   // q36, only when on
         o.set("err_ctrl", c.err_ctrl); o.set("err_total", c.err_total);
         arr.push(o);
     }
@@ -646,3 +710,5 @@ inline Json cz_calibration_json(const std::vector<CZCalibration>& cal) {
 }
 
 } // namespace qpuforge
+
+#include "spectator.hpp"   // defines cz_spectator_term (declared above); includes this header first

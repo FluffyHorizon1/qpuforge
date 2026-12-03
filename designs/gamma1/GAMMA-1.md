@@ -136,29 +136,44 @@ the review does not use; what is still open is named in each item:
 
 - **Logical operations.** Lattice surgery is simulated (`surgery.hpp`, `qpuforge surgery`,
   `../../docs/design/lattice-surgery.md`): logical ZZ and XX measurement between two patches and the three-patch CNOT,
-  at d = 3 and 5 (`../../results/surgery_study.txt`). With Beta-1 physics (also Gamma-1's) at d = 5 the ZZ outcome is
-  wrong in 0.14 % of measurements and a CNOT on |00⟩ gets some output wrong in 0.71 % of runs. A joint decoder for all
-  observables gives the same predictions as separate decoders in 1.9–3.4× less decode time; a two-pass correlated
-  decoder lowers the CNOT's 0.71 % to 0.42 % but takes 184 µs per shot against 15 µs, so it is not a real-time
-  candidate. Operations through a straight routing strip take the same number of rounds; with strips of 7 the CNOT is
-  wrong in 1.82 % of runs. Two adjacent d = 5 patches need 109 qubits and 432 lines, the three patches of a CNOT 169
+  at d = 3 and 5 (`../../results/surgery_study.txt`), with the qubits that join at a merge prepared just in time. With
+  Beta-1 physics (also Gamma-1's) at d = 5 the ZZ outcome is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets
+  some output wrong in 0.62 % of runs. A joint decoder for all observables gives the same predictions as separate
+  decoders in 1.9–3.7× less decode time; a two-pass correlated decoder lowers the CNOT's 0.62 % to 0.40 % but takes
+  164 µs per shot against 14.5 µs, so it is not a real-time candidate. Operations through a straight routing strip take
+  the same number of rounds; with strips of 7 the CNOT is wrong in 1.09 % of runs. Two adjacent d = 5 patches need 109 qubits and 432 lines, the three patches of a CNOT 169
   to 289 qubits; the 8-frequency plan and the 16 CZ calibrations of this chip cover them without a frequency
   collision. Open: a layout and control-line routing for the patches and their routing region (only the qubit and line
   count exists), routes with bends, real-time feed-forward of the corrections.
 - **Leakage-aware decoding.** Implemented (`HeraldSpec`, `qpuforge qec --herald`,
   `../../docs/design/heralded-leakage.md`): three-state readout heralds a leaked measure qubit and the matching is
   re-weighted. At d = 7 with the leakage-removing reset and exact matching, heralds lower the logical error by 10 % at
-  the chip's own CZ leakage and by 46 % at ten times that (`../../results/decoder_study.txt` §3).
+  the chip's own CZ leakage and by 40 % at ten times that (`../../results/decoder_study.txt` §3).
+- **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 1.00–1.13× the logical error of
+  exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.08× of batch
+  union-find with a 10-round window committing 5, and takes 1.7–1.8 µs per committed round at d = 7, against a round of
+  the chip's own CZ leakage and by 46 % at ten times that (`../../results/decoder_study.txt` §3, CZ model version 2).
+  Weights derived from the leakage model (`--herald-weights derived`, `../../docs/design/derived-herald-weights.md`)
+  are an option; the fixed factors stay the default. On the same syndromes with exact matching (CZ model version 4),
+  at d = 7 and ten times the leakage they give 199 failures in 200,000 shots against 227 for the fixed factors (3.4
+  standard errors, shot by shot) and 375 without heralds (`../../results/decoder_study2.txt` §1). Heralding data-qubit
+  leakage by leaving it on the measure qubit after DQLR was modelled and does not pay: with heralds it is never better
+  than DQLR that dumps the leakage on a resolved difference (§2 of the same file).
 - **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 0.98–1.10× the logical error of
   exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.16× of batch
   union-find with a 10-round window committing 5, and takes 1.5–1.8 µs per committed round at d = 7, against a round of
   0.73 µs in that 50-round run (`../../results/decoder_study.txt` §2, §5). §3 gives the exact-matching reference. Open:
   a decoder under 1 µs per round on an FPGA, and a faster, pipelined window scheme.
+  An operation-count model with two stated hardware cost models (`../../docs/design/streaming-union-find-fpga.md`,
+  `../../results/decoder_study2.txt` §3; a model, nothing synthesised) puts a serial block-RAM design at 250 MHz at
+  78 % of the round on average for a 10-round window committing 5, at the chip's own noise, with a largest backlog
+  seen of 1205 rounds in 50,000 shots, and a design that grows all clusters of a window in parallel at 6 % of the
+  round, with a largest backlog seen of 4.7 rounds; these are the largest values seen, not bounds.
 - **Impact veto.** Implemented in software (`qpuforge qec --bursts --veto`, `../../docs/design/impact-veto.md`): at
-  d = 7 a 3-round × radius-2 window catches 90–95 % of impacts and removes 98–99.5 % of the failures in impacted
-  shots. Shot-by-shot discard leaves the floor of §4 at 3.7e-08 per round; holding the chip for 7 recovery times (T1
-  burst) or 10 (dephasing burst) after a veto brings it below what the study resolves, at 1.8 % and 0.1 % dead time
-  (`../../results/decoder_study.txt` §4). Open: the restart protocol on hardware.
+  d = 7 a 3-round × radius-2 window catches 90–95 % of impacts and removes 97–99.5 % of the failures in impacted shots.
+  Shot-by-shot discard leaves the floor of §4 at 3.7e-08 per round; holding the chip for 7 recovery times (T1 burst) or
+  10 (dephasing burst) after a veto brings it below what the study resolves (an extrapolated 3.2e-10 for the dephasing
+  burst), at 1.8 % and 0.1 % dead time (`../../results/decoder_study.txt` §4). Open: the restart protocol on hardware.
 
 ## 10. Assumptions and limitations
 

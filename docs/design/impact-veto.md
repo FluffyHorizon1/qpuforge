@@ -71,23 +71,25 @@ a 1e-3 target):
 
 | | T1 burst, τ = 25 ms (memory-Z) | dephasing burst, τ = 1 ms (memory-X) |
 |---|---|---|
-| false-veto rate, calibration / fresh shots | 7.2e-4 / 7.6e-4 | 7.1e-4 / 9.4e-4 |
+| false-veto rate, calibration / fresh shots | 6.5e-4 / 7.5e-4 | 8.3e-4 / 8.4e-4 |
 | impacts in 5% of shots: caught | 90% | 95% |
-| shots discarded | 4.64% | 4.89% |
-| ε per round: burst-free / impacts, no veto / impacts, veto | 3.36e-5 / 1.73e-3 / 7.20e-5 | 3.29e-5 / 1.80e-3 / 4.06e-5 |
-| failures of impacted shots, without → after the veto | 2322 → 51 | 2417 → 11 |
+| shots discarded | 4.62% | 4.89% |
+| ε per round: burst-free / impacts, no veto / impacts, veto | 3.00e-5 / 1.73e-3 / 7.65e-5 | 3.15e-5 / 1.79e-3 / 4.28e-5 |
+| failures of impacted shots, without → after the veto | 2325 → 60 | 2406 → 13 |
 | `burst_floor()` | 3.73e-8 per round | 3.73e-8 per round |
 | ladder with shot-by-shot discard | 3.73e-8 (58.4 ms discarded per impact) | 3.73e-8 (4.3 ms) |
-| latched hold, floor (dead-time fraction) | 5 τ: 3.7e-8 (1.3e-2); 7 τ and beyond: not resolved | 5 τ: 3.7e-8 (5e-4); 7 τ: 3.2e-9 (7e-4); 10 τ and beyond: not resolved |
+| latched hold, floor (dead-time fraction) | 5 τ: 3.7e-8 (1.3e-2); 7 τ and beyond: not resolved | 5 τ: 3.7e-8 (5e-4); 7 τ: 6.5e-9 (7e-4); 10 τ: 3.2e-10 (1e-3), 15 τ: 2.2e-12 (1.5e-3), linear tail |
 
-"Not resolved" means a reported floor of 0: the hold reaches past the last ladder point where the excess error is
-still above Monte Carlo noise (s = 1e-3 for the T1 burst, 1e-4 for the dephasing one), so the tail is below what
-20,000 shots per point can see. Every impact still flips the logical qubit with probability 1/2 unless the hold
-covers the strong part of the burst, so p_fail = 1/2 and the floor equals `burst_floor()` both without the veto and
-with shot-by-shot discard. The floor is 0.1% of the d = 7 error, so the Gamma gate (below 10%) holds either way. The
-veto's value at d = 7 is that impacts no longer corrupt the logical qubit silently: 98–99.5% of the failures in
-impacted shots are removed. A hold of 7 τ for the T1 burst (1.75% dead time) or 10 τ for the dephasing burst
-(0.1%) brings the floor below what the ladder resolves; that is the floor that would otherwise limit the code near
+The ladder stops at the first severity whose excess is within Monte Carlo noise (s = 1e-3 for the T1 burst, 1e-4 for the
+dephasing one), and below that point the excess is extrapolated linearly in s from it. "Not resolved" means a reported
+floor of 0: the hold reaches below the last point and the excess measured there is 0. For the dephasing burst the last
+point shows a small excess, within its noise, and the floors from 10 τ on are its extrapolation ("linear tail"). Either
+way the tail is below what 20,000 shots per point can see. Every impact still flips the logical qubit with probability
+1/2 unless the hold covers the strong part of the burst, so p_fail = 1/2 and the floor equals `burst_floor()` both
+without the veto and with shot-by-shot discard. The floor is 0.1% of the d = 7 error, so the Gamma gate (below 10%)
+holds either way. The veto's value at d = 7 is that impacts no longer corrupt the logical qubit silently: 97–99.5% of
+the failures in impacted shots are removed. A hold of 7 τ for the T1 burst (1.75% dead time) or 10 τ for the dephasing
+burst (0.1%) brings the floor below what the ladder resolves; that is the floor that would otherwise limit the code near
 d = 15 (`designs/gamma1/gamma1_review.txt`).
 
 ## Validation

@@ -40,7 +40,15 @@
     "results/test_output.txt",
     "results/cz_cache.json",
     "results/flux_distortion_study.json",
-    "results/flux_distortion_study.txt"
+    "results/flux_distortion_study.txt",
+    "results/cz_spectator_study.json",
+    "results/cz_spectator_study.txt",
+    "results/cz_spectator_level_convergence.json",
+    "results/cz_spectator_level_convergence.txt",
+    "results/surgery_study.json",
+    "results/surgery_study.txt",
+    "results/decoder_study2.json",
+    "results/decoder_study2.txt"
   ],
   "gds": [
     {
@@ -97,6 +105,8 @@
     "designs/gamma1/GF97.gds",
     "results/design_study.csv",
     "results/design_study.txt",
-    "results/cz_cache.json"
+    "results/cz_cache.json",
+    "results/surgery_study.json",
+    "results/surgery_study.txt"
   ]
 }

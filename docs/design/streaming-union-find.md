@@ -62,20 +62,20 @@ which is what has to stay below the round time.
 - The thread-count determinism digest includes a streaming run.
 
 Gamma-1, d = 7, 50 rounds, memory-Z, 50,000 shots, same syndromes (`results/decoder_study.txt`, section 5). Exact
-matching gives 95 failures and batch union-find 94:
+matching gives 68 failures and batch union-find 79:
 
 | window / commit | failures | × batch | µs per committed round |
 |---|---|---|---|
-| 2 / 1 | 2217 | 23.6 | 1.78 |
-| 4 / 2 | 356 | 3.79 | 1.72 |
-| 6 / 3 | 168 | 1.79 | 1.53 |
-| 10 / 5 | 109 | 1.16 | 1.73 |
-| 20 / 10 | 99 | 1.05 | 1.84 |
+| 2 / 1 | 2189 | 27.7 | 1.69 |
+| 4 / 2 | 284 | 3.59 | 1.67 |
+| 6 / 3 | 125 | 1.58 | 1.75 |
+| 10 / 5 | 85 | 1.08 | 1.77 |
+| 20 / 10 | 80 | 1.01 | 1.68 |
 
 The window that d = 5 tolerates is far too short at d = 7. The rounds beyond the commit region (W − C) must be
 comparable to the code distance: an error chain can stretch over about d rounds before its two ends meet. With
-W − C = 5 (10/5) the cost is 16%, and with W − C = 10 ≥ d (20/10) it is 5%. On one core in software, the time per
-committed round (1.5–1.8 µs) is about twice the 0.73 µs round time, so this implementation would not keep up as it
+W − C = 5 (10/5) the cost is 8%, and with W − C = 10 ≥ d (20/10) it is 1%. On one core in software, the time per
+committed round (1.7–1.8 µs) is more than twice the 0.73 µs round time, so this implementation would not keep up as it
 stands.
 
 ## Limits

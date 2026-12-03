@@ -1,0 +1,22 @@
+# Dependency updates for qpuforge (SCS CI & Security Standard §3).
+# Pip is not listed: tools/ holds standalone Python scripts (check_reproducibility.py,
+# gds_preview.py, fill_spec.py, expected_fail_summary.py) but the repository has no
+# requirements file, pyproject.toml, Pipfile, or setup.py for Dependabot to read.
+# Add a `pip` entry here when one is introduced (e.g. a pinned tools/requirements.txt).
+# The C++ code is header-only and STL-only, so there is no package ecosystem for it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Minor and patch updates share one PR. Major bumps stay ungrouped so
+      # each one is reviewed on its own and is never auto-merged.
+      github-actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch

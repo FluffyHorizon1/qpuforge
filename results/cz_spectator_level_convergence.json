@@ -1,0 +1,75 @@
+{
+  "provenance": {
+    "source_commit": "9212c2ad423e27822f1bf32713b19d9b1d865af2",
+    "source_tree_dirty": false,
+    "compiler": "g++ 13.3.0",
+    "openmp_threads": 4,
+    "date_utc": "2026-11-30T15:33:53Z",
+    "seeds": "none (deterministic)",
+    "cz_model_version": 4,
+    "cz_cache": "results/cz_cache.json",
+    "arguments": "--level-convergence --out results --cache results/cz_cache.json",
+    "smoke": false
+  },
+  "rows": [
+    {
+      "tag": "ls3",
+      "Ls": 3,
+      "Lsc": 4,
+      "max_levels": 7,
+      "dt_ns": 0.1,
+      "states": 446,
+      "leak_s1": 0.00084560947483,
+      "term_leak": 0.000413025840378,
+      "term_err_ctrl": 1.03657548054e-06,
+      "seconds": 1.823071984
+    },
+    {
+      "tag": "ls4",
+      "Ls": 4,
+      "Lsc": 4,
+      "max_levels": 8,
+      "dt_ns": 0.1,
+      "states": 667,
+      "leak_s1": 0.000338497730325,
+      "term_leak": 0.000159469222509,
+      "term_err_ctrl": 6.13960213003e-07,
+      "seconds": 5.624967403
+    },
+    {
+      "tag": "ls5",
+      "Ls": 5,
+      "Lsc": 4,
+      "max_levels": 9,
+      "dt_ns": 0.1,
+      "states": 908,
+      "leak_s1": 0.00033822549673,
+      "term_leak": 0.000159333194875,
+      "term_err_ctrl": 6.11690934194e-07,
+      "seconds": 8.114720271
+    },
+    {
+      "tag": "ls5-all",
+      "Ls": 5,
+      "Lsc": 4,
+      "max_levels": 0,
+      "dt_ns": 0.1,
+      "states": 1280,
+      "leak_s1": 0.000338225667044,
+      "term_leak": 0.000159333306219,
+      "term_err_ctrl": 6.11562081798e-07,
+      "seconds": 62.971506002
+    }
+  ],
+  "term_leak_ls3": 0.000413025840378,
+  "term_leak_ls4": 0.000159469222509,
+  "term_leak_ls5": 0.000159333194875,
+  "term_leak_ls5_uncapped": 0.000159333306219,
+  "leak_s1_ls3": 0.00084560947483,
+  "leak_s1_ls4": 0.000338497730325,
+  "leak_s1_ls5": 0.00033822549673,
+  "relative_change_4_to_5": 0.000853002428341,
+  "converged_4_to_5": true,
+  "criterion": "|term_leak(Ls=5, levels<=9) - term_leak(Ls=4, levels<=8)| / term_leak(Ls=4) < 0.10",
+  "runtime_s": 73.32776714
+}

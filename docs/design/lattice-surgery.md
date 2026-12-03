@@ -68,6 +68,28 @@ The protocols:
   ZZ split and the XX merge happen at the same phase boundary. With g > 1 there is a strip between C and A and one
   between A and T, both of length g.
 
+**Just-in-time preparation** (`SurgerySchedule::just_in_time`, on by default). `compile()` schedules every qubit as soon
+as possible. A qubit that joins a region at a merge (gap and strip data, the new faces of a seam) has nothing to wait
+for, so it used to be reset at the start of the program and then wait, prepared, until the patches had finished the
+phases before the merge, exposed meanwhile to T1, T2 and the residual ZZ of its couplers: in the study 0.8 µs for two
+patches with Beta-1 physics (1.0 µs with Alpha-1 v1.1), and for the CNOT's A–T region, which waits for the whole ZZ
+merge, 3.0 µs at d = 3 and 4.6 µs at d = 5 (3.8 and 5.8 µs). `prepare_surgery` now gives `compile()` a retime hook
+(`CompileOptions::retime`, `surgery_detail::retime_joining`). The qubits that join one region at one phase boundary are
+released only when the region's other qubits (patch data and faces that carry on) have finished every op before the
+boundary, so that their resets end as the region finishes. The program is then scheduled as soon as possible again from
+those release times. Boundaries are taken in program order, each against the schedule as retimed for the boundaries
+before it, because the ZZ merge's releases delay what the A–T region finishes before the XX merge. Nothing moves
+earlier, and durations and the order of the ops on each qubit are kept; `compile()` checks this. The circuits,
+detectors and observables do not change (a test freezes a digest of the adjacent-patch circuits of PR #21), and every
+circuit outside lattice surgery compiles exactly as before. The cost is time where a strip used to run ahead: in the
+as-soon-as-possible schedule the faces inside a strip, whose data are all strip qubits, start their first merged
+round before the patches have finished, and without that head start a long strip can set the pace of the merged rounds.
+In the study the operations of the first table take at most 0.9 % longer than with every qubit prepared as soon as
+possible (79 ns for the d = 5 CNOT), and those through strips at d = 3 up to 4.4 % (the ZZ measurement through a strip
+of 7: 3.87 µs against 3.71 µs) or 210 ns (the CNOT with strips of 7: 6.09 µs against 5.88 µs); at d = 5 at most
+0.9 %. `SurgerySetup::timing` reports the joining qubits, how far ahead they would be ready as soon as possible,
+the ops delayed and the as-soon-as-possible length; `qpuforge surgery` prints the first two.
+
 ## Detectors
 
 Detectors are derived from the schedule, not written out per protocol. When a face is measured, it is compared with its
@@ -157,9 +179,10 @@ The result depends only on the setup, the shot count and the seed. For a single-
 `run_memory_frame` shot for shot (tested), so a change to the shared sampler changes both runners together.
 
 `run_surgery_decoders` decodes every shot with each decoder in a list, so decoders are compared on the same syndromes.
-For each it returns the error of every observable, the shots with any observable wrong, and against the first decoder
-of the list the shots whose prediction differs, the shots it fixes and the shots it breaks. It also returns the mean
-decode time per shot, which is wall time and the only field that is not reproducible. `run_surgery_frame(M, shots,
+For each it returns the error of every observable, the shots with any observable wrong, against the first decoder of
+the list the shots whose prediction differs, the shots it fixes and the shots it breaks, and against every decoder of
+the list the shots whose prediction differs (`differ_with`). It also returns the mean decode time per shot, which is
+wall time and the only field that is not reproducible. `run_surgery_frame(M, shots,
 seed, decoder)` is the same run with one decoder; its default is separate matching.
 
 ## Chips
@@ -172,9 +195,9 @@ patch with `beta1` the chip equals `beta1(3)` qubit for qubit (tested).
 Strip qubits get their frequencies from the same colouring by site, so a lattice with strips uses the same eight
 design frequencies and the same sixteen (measure, data) frequency pairs as one patch, and the CZ calibrations of
 `results/cz_cache.json` cover it. The study's chip account (section 6, see Results) counts qubits, couplers, feedlines
-and control lines for two and three d = 5 patches with and without strips and runs the collision rules and the
-fabrication Monte Carlo on them. It is an account of the lattice only: there is no placement of control lines, no
-cell layout and no mask for these chips.
+and control lines for two and three patches with and without strips at d = 3 and 5, runs the collision rules on each
+lattice and the fabrication Monte Carlo on each d = 5 lattice. It is an account of the lattice only: there is no
+placement of control lines, no cell layout and no mask for these chips.
 
 ## Verification
 
@@ -195,54 +218,82 @@ cell layout and no mask for these chips.
 - The d = 3 detector error models of ZZ, XX and the CNOT have no undetectable logical faults, and `prepare_surgery`
   refuses an observable that a single fault can flip without a decoded detector (a mis-typed observable). Distance
   check with uniform edge weights, built from every mechanism (parallel edges keep the observable flag with the larger
-  probability) and decoding every mechanism, hyperedges included: on the Beta-1 chip every fault is corrected except a
-  few coherent-ZZ twirl terms, 2 for the ZZ measurement's Z-type decoders (total p 6.7e-8), 3 for the CNOT's Z-type
-  decoders (2.1e-7, one of them a hyperedge) and 1 for its X-type decoders (3.3e-8). They come from as-soon-as-possible
-  scheduling: a seam measure qubit can start the next round while a neighbouring gap qubit is still in the CZ steps of
-  the previous one, so a twirled conditional phase between them straddles two rounds and acts as a weight-2 error. The
-  test allows twirl terms only, and bounds their total probability.
+  probability) and decoding every mechanism, hyperedges included: on the Beta-1 chip every single fault is corrected,
+  and the d = 3 models have no hyperedge. With the joining qubits prepared as soon as possible, a few coherent-ZZ
+  twirl terms were not corrected: 2 for the ZZ measurement's Z-type decoders (total p 6.7e-8), 3 for the CNOT's
+  Z-type decoders (2.1e-7, one of them a hyperedge) and 1 for its X-type decoders (3.3e-8): a seam measure qubit could
+  start the next round while a neighbouring gap qubit was still in the CZ steps of the previous one, so that a twirled
+  conditional phase between them straddled two rounds and acted as a weight-2 error. The test still allows twirl
+  terms, and only those, and bounds their total probability.
 - The noiseless frame run of a ZZ measurement has no defects and no errors.
 - Joint decoding (`surgery_joint` test group). A matching decoder built from a hand-made edge list returns the XOR of
-  the masks along the matching, with matching and with union-find. For the d = 3 ZZ measurement and CNOT in both
-  bases, the joint model has the same detector pairs as each per-observable model, and each edge's probability is
-  that of the pair's two classes combined. With uniform weights the joint decoder corrects every single fault except
-  the coherent-ZZ twirl terms listed above. On 10,000 shots, `run_surgery_decoders` reproduces `run_surgery_frame` for
-  the separate and the joint decoder, the tallies of every decoder are consistent, union-find stays within 1.3× of
+  the masks along the matching, with matching and with union-find; on a hand-made graph where the two disagree,
+  matching returns 0 and union-find 4, so a test can tell which one ran. `build_correlations` on a hand-made list of
+  five mechanisms finds the two expected (other-type edge, joint edge) pairs with their factors log((1 − c)/c) / w0.
+  For the d = 3 ZZ measurement and CNOT in both bases, the joint model has the same detector pairs as each
+  per-observable model, each edge's probability is that of the pair's two classes combined, and the observable mask of
+  every fault equals the one the per-observable fault enumeration gives. With uniform weights the joint decoder
+  corrects every single fault. On 10,000 shots, `run_surgery_decoders` reproduces `run_surgery_frame` for the separate
+  and the joint decoder, and its tallies (errors per observable, any wrong, differing, fixed and broken shots, and the
+  differences between every pair of decoders) equal a shot-by-shot recount from the decoders' own predictions. Joint
+  matching agrees with separate matching in every shot and joint union-find with separate union-find; union-find and
+  matching differ in some shots, and so do the correlated decoder and joint matching. Union-find stays within 1.3× of
   matching, and the correlated decoder fixes more shots than it breaks. Without noise every decoder is silent.
 - Routing strips (`surgery_routing` test group). Qubit and face counts of the strip at d = 3 and 5 for strips of 1, 3
-  and 5, and one closing detector per strip face of the other type. A strip of length 1 gives the adjacent-patch
-  circuit. The tableau check passes for ZZ and XX on the eight inputs (strips 3 and 5 at d = 3, strip 3 at d = 5; at
+  and 5, and one closing detector per strip face of the other type. A strip length that is even, below 1 or above 999
+  is refused. A strip of length 1 gives the adjacent-patch circuit: a digest of the circuits, detectors and observables
+  of 94 adjacent-patch experiments (ZZ and XX on every input at d = 3 and 5, the CNOT on every input, Bell-pair inputs,
+  merges from the first round, the reference-qubit CNOT, one-patch memory) is frozen at its value before routing was
+  added. The tableau check passes for ZZ and XX on the eight inputs (strips 3 and 5 at d = 3, strip 3 at d = 5; at
   d = 3 with a strip of 3 also merging from the first round), for the CNOT on Z- and X-basis inputs, on Bell-pair
   inputs (d = 3) and with reference qubits. Negative controls: dropping any strip qubit from X_A X_B, and an X error
   in the middle of the strip, are caught; with the strip's closing detectors removed, `prepare_surgery` refuses
-  X_A X_B. The d = 3 detector error models with strips of 3 have no undetectable logical faults, and uniform-weight
-  decoding leaves only coherent-ZZ twirl terms uncorrected (at most 4 mechanisms, total p 2.4e-7, for the CNOT's
-  Z-type detectors; the same for separate and joint decoding). A strip of 5 raises the error of the ZZ outcome at
-  d = 3 by more than 1.5×, at the same number of rounds.
-- The thread-count determinism digest covers every decoder on the same shots and a routed XX measurement.
+  X_A X_B. The d = 3 detector error models with strips of 3 have no undetectable logical faults and no hyperedge,
+  and uniform-weight decoding corrects every single fault, separate and joint (with the joining qubits prepared as
+  soon as possible it left up to 4 coherent-ZZ twirl terms, total p 2.4e-7, for the CNOT's Z-type detectors). A strip
+  of 5 raises the error of the ZZ outcome at d = 3 by more than 1.5×, at the same number of rounds.
+- Just-in-time preparation (`surgery_routing`). 7 qubits join at the ZZ merge of two d = 3 patches, 14 in the CNOT (7
+  at each merge), none when the merge starts in the first round. The as-soon-as-possible re-run with no release
+  reproduces `compile()`'s schedule bit for bit. With the releases, for the ZZ measurement, the CNOT and a CNOT with two
+  separate rounds: nothing starts earlier, every duration is kept, no op before the first release moves, and no joining
+  qubit is prepared before the rest of its region has finished (counted again in the test from the compiled schedule),
+  where as soon as possible they were ready 0.69 µs (ZZ), 2.67 µs (CNOT) and 3.32 µs ahead. The program is at most 2 %
+  longer, and a hook that only measures changes nothing. `compile()` refuses eight hooks that break the retime contract
+  (a removed op, a time that is not finite, a changed classical bit, angle or qubit, an op moved earlier, a changed
+  duration, an overlap). On 100,000 shots of the d = 3 CNOT on |00⟩ through strips of 3 (Beta-1 chip, joint matching),
+  Z_T is wrong in 5.80 % ± 0.07 of runs just in time against 6.44 % ± 0.08 as soon as possible.
+- Chip account (`surgery_routing`): two adjacent d = 5 patches on Beta-1 physics have 109 qubits (55 data), 188
+  couplers, 13 feedlines and 432 lines, 8 design frequencies and 16 CZ frequency pairs, and no collision.
+- The thread-count determinism digest covers every decoder on the same shots and their pairwise differences, a routed
+  XX measurement, and the setups (fault count, ops delayed just in time, the as-soon-as-possible margin, the compiled
+  length and the joint graph).
+- Command line (CTest): `qpuforge surgery --decoder` with each decoder and with `all` decodes shots and prints every
+  decoder it ran; inputs it cannot run (`--input 0`, `--input 0+`, a CNOT on |++⟩ read out in Z) are usage errors
+  (exit 1).
 
 ## Results
 
 From `results/surgery_study.txt` (CZ model v4; 100,000 shots per point; one separate round, d rounds per merge, one round after the
-split; ± is the 1σ Monte Carlo error). Logical error per operation:
+split, the qubits that join at a merge prepared just in time; ± is the 1σ Monte Carlo error). Logical error per
+operation:
 
 | Operation | Observable | Alpha-1 v1.1, d = 3 | d = 5 | Beta-1, d = 3 | d = 5 |
 |---|---|---|---|---|---|
-| ZZ on \|00⟩ | m_ZZ | 2.35 % ± 0.05 | 0.82 % ± 0.03 | 0.74 % ± 0.03 | 0.14 % ± 0.01 |
-| | any observable wrong | 4.11 % | 1.48 % | 1.26 % | 0.24 % |
-| XX on \|++⟩ | m_XX | 2.29 % ± 0.05 | 0.80 % ± 0.03 | 0.76 % ± 0.03 | 0.16 % ± 0.01 |
-| | any observable wrong | 4.05 % | 1.46 % | 1.25 % | 0.27 % |
-| CNOT on \|00⟩ (Z readout) | Z_C / Z_T | 2.37 % / 7.81 % | 1.22 % / 3.71 % | 0.69 % / 2.24 % | 0.16 % / 0.58 % |
-| | any observable wrong | 9.49 % | 4.69 % | 2.74 % | 0.71 % |
-| CNOT on \|++⟩ (X readout) | X_C / X_T | 8.44 % / 2.47 % | 4.20 % / 1.25 % | 2.45 % / 0.67 % | 0.65 % / 0.15 % |
-| | any observable wrong | 9.22 % | 4.47 % | 2.71 % | 0.70 % |
+| ZZ on \|00⟩ | m_ZZ | 2.16 % ± 0.05 | 0.68 % ± 0.03 | 0.72 % ± 0.03 | 0.15 % ± 0.01 |
+| | any observable wrong | 3.87 % | 1.32 % | 1.21 % | 0.27 % |
+| XX on \|++⟩ | m_XX | 2.12 % ± 0.05 | 0.75 % ± 0.03 | 0.74 % ± 0.03 | 0.18 % ± 0.01 |
+| | any observable wrong | 3.82 % | 1.36 % | 1.25 % | 0.28 % |
+| CNOT on \|00⟩ (Z readout) | Z_C / Z_T | 2.50 % / 7.12 % | 1.15 % / 3.51 % | 0.66 % / 2.05 % | 0.16 % / 0.50 % |
+| | any observable wrong | 8.89 % | 4.43 % | 2.54 % | 0.62 % |
+| CNOT on \|++⟩ (X readout) | X_C / X_T | 7.54 % / 2.45 % | 4.07 % / 1.24 % | 2.26 % / 0.68 % | 0.59 % / 0.15 % |
+| | any observable wrong | 8.36 % | 4.34 % | 2.50 % | 0.63 % |
 
-- Going from d = 3 to d = 5 lowers every error: by 1.9–2.9× with Alpha-1 v1.1 physics and by 3.8–6.4× with Beta-1
+- Going from d = 3 to d = 5 lowers every error: by 1.9–3.2× with Alpha-1 v1.1 physics and by 3.9–5.0× with Beta-1
   physics.
-- In the CNOT, the observable that carries the corrections (Z_T in the Z basis, X_C in the X basis) fails 3.0–4.3 times
+- In the CNOT, the observable that carries the corrections (Z_T in the Z basis, X_C in the X basis) fails 2.8–4.0 times
   as often as the other: it collects the merge outcome, the ancilla's readout and a split byproduct, each
   of which is decoded through the merged region and its time boundaries.
-- The CNOT takes 2d + 2 rounds (5.98 µs at d = 3, 9.06 µs at d = 5 on Beta-1) and 169 qubits at d = 5.
+- The CNOT takes 2d + 2 rounds (6.03 µs at d = 3, 9.14 µs at d = 5 on Beta-1) and 169 qubits at d = 5.
 - The 52 noiseless tableau checks in the study (d = 3 and 5) all pass.
 
 ### Decoders on the same shots
@@ -252,68 +303,102 @@ mean decode time per shot on one thread (wall time, indicative only):
 
 | Operation (d = 5) | Separate matching | Joint matching | Joint union-find | Correlated matching |
 |---|---|---|---|---|
-| Alpha-1 v1.1, ZZ on \|00⟩ | 1.48 % (35 µs) | 1.48 % (10 µs) | 1.59 % (9 µs) | 0.98 % (123 µs) |
-| Alpha-1 v1.1, CNOT on \|00⟩ | 4.69 % (102 µs) | 4.69 % (42 µs) | 5.07 % (22 µs) | 2.89 % (604 µs) |
-| Beta-1, ZZ on \|00⟩ | 0.24 % (12 µs) | 0.24 % (4 µs) | 0.25 % (4 µs) | 0.16 % (35 µs) |
-| Beta-1, XX on \|++⟩ | 0.27 % (13 µs) | 0.27 % (4 µs) | 0.29 % (4 µs) | 0.17 % (35 µs) |
-| Beta-1, CNOT on \|00⟩ | 0.71 % (38 µs) | 0.71 % (15 µs) | 0.75 % (13 µs) | 0.42 % (184 µs) |
-| Beta-1, CNOT on \|++⟩ | 0.70 % (47 µs) | 0.70 % (18 µs) | 0.74 % (17 µs) | 0.39 % (224 µs) |
+| Alpha-1 v1.1, ZZ on \|00⟩ | 1.32 % (23 µs) | 1.32 % (6 µs) | 1.47 % (6 µs) | 0.93 % (79 µs) |
+| Alpha-1 v1.1, CNOT on \|00⟩ | 4.43 % (88 µs) | 4.43 % (37 µs) | 4.77 % (21 µs) | 2.59 % (509 µs) |
+| Beta-1, ZZ on \|00⟩ | 0.27 % (11 µs) | 0.27 % (4 µs) | 0.29 % (4 µs) | 0.20 % (30 µs) |
+| Beta-1, XX on \|++⟩ | 0.28 % (11 µs) | 0.28 % (4 µs) | 0.30 % (4 µs) | 0.15 % (31 µs) |
+| Beta-1, CNOT on \|00⟩ | 0.62 % (34 µs) | 0.62 % (14 µs) | 0.66 % (14 µs) | 0.40 % (164 µs) |
+| Beta-1, CNOT on \|++⟩ | 0.63 % (33 µs) | 0.63 % (14 µs) | 0.69 % (14 µs) | 0.36 % (162 µs) |
 
 - **Joint matching gives the same prediction as the separate decoders in every one of the 1,600,000 shots** (16
-  points, both chips, d = 3 and 5). The reason is in the model: at d = 5 no edge has mechanisms with different
-  observable masks, and at d = 3 one or two edges do, with a total probability below 1e-7. The disagreement on ties
-  that the PR #21 note expected does not occur at these sizes. What joint decoding buys here is consistency by
-  construction and time: one matching instead of two or three, 1.9–3.4× less decode time.
-- Joint and separate union-find also agree shot for shot. Union-find gets some observable wrong 1.02–1.09 times as
+  points, both chips, d = 3 and 5). The reason is in the model: no edge of any joint graph has mechanisms with
+  different observable masks (with the joining qubits prepared as soon as possible, one or two edges at d = 3 had, with
+  a total probability below 1e-7). The disagreement on ties that the PR #21 note expected does not occur at these
+  sizes. What joint decoding buys here is consistency by construction and time: one matching instead of two or three,
+  1.9–3.7× less decode time.
+- Joint and separate union-find also agree shot for shot. Union-find gets some observable wrong 1.01–1.12 times as
   often as matching.
-- **Correlated matching lowers "any observable wrong" to 0.56–0.85 of joint matching**: 0.81–0.85 at d = 3 and
-  0.56–0.69 at d = 5. With Beta-1 physics at d = 5 a CNOT on |00⟩ goes from 0.71 % to 0.42 % (389 shots fixed, 103
+- **Correlated matching lowers "any observable wrong" to 0.54–0.86 of joint matching**: 0.79–0.86 at d = 3 and
+  0.54–0.74 at d = 5. With Beta-1 physics at d = 5 a CNOT on |00⟩ goes from 0.62 % to 0.40 % (341 shots fixed, 120
   broken, of 100,000). The gain grows with distance, as expected when the decoder uses more of the information.
-- **Its cost: 7–16 times the decode time of joint matching** (d = 5 CNOT with Beta-1 physics: 184 µs per shot
-  against 15 µs; with Alpha-1 v1.1 physics 604 µs against 42 µs). The second pass rebuilds shortest paths over the
+- **Its cost: 7–15 times the decode time of joint matching** (d = 5 CNOT with Beta-1 physics: 164 µs per shot
+  against 14.5 µs; with Alpha-1 v1.1 physics 509 µs against 37 µs). The second pass rebuilds shortest paths over the
   defects and the ends of every re-weighted edge for each shot. As it stands it is an offline reference, not a
   real-time candidate: a 12-round CNOT lasts 9 µs.
 
 ### Routing strips
 
 Section 5 of the study, Beta-1 physics, joint matching, 100,000 shots per point (strip 1 is the adjacent-patch row of
-the first table). Logical error per operation, and the footprint:
+the first table). ZZ on |++⟩ and XX on |00⟩ decode the logical that crosses the strip: X_A X_B through a ZZ merge and
+Z_A Z_B through an XX merge, each of which includes every strip qubit of its column or row at the split. Logical error
+per operation, and the footprint:
 
 | d | Operation | Observable | Strip 1 | Strip 3 | Strip 5 | Strip 7 |
 |---|---|---|---|---|---|---|
-| 3 | ZZ on \|00⟩ | m_ZZ | 0.74 % | 1.31 % | 1.87 % | 2.17 % |
-| | | any observable wrong | 1.26 % | 1.83 % | 2.42 % | 2.71 % |
+| 3 | ZZ on \|00⟩ | m_ZZ | 0.72 % | 1.11 % | 1.56 % | 1.89 % |
+| | | any observable wrong | 1.21 % | 1.65 % | 2.11 % | 2.40 % |
 | | | qubits | 41 | 53 | 65 | 77 |
-| 3 | CNOT on \|00⟩ | Z_C / Z_T | 0.69 % / 2.24 % | 0.66 % / 3.50 % | 0.69 % / 4.87 % | 0.62 % / 6.02 % |
-| | | any observable wrong | 2.74 % | 3.99 % | 5.39 % | 6.48 % |
+| 3 | ZZ on \|++⟩ | X_A X_B (crosses the strip) | 1.34 % | 1.68 % | 1.92 % | 2.18 % |
+| 3 | XX on \|00⟩ | Z_A Z_B (crosses the strip) | 1.34 % | 1.66 % | 1.95 % | 2.25 % |
+| 3 | CNOT on \|00⟩ | Z_C / Z_T | 0.66 % / 2.05 % | 0.65 % / 2.79 % | 0.66 % / 3.47 % | 0.68 % / 4.20 % |
+| | | any observable wrong | 2.54 % | 3.27 % | 3.94 % | 4.70 % |
 | | | qubits | 65 | 89 | 113 | 137 |
-| 5 | ZZ on \|00⟩ | m_ZZ | 0.14 % ± 0.01 | 0.24 % ± 0.02 | 0.35 % ± 0.02 | 0.45 % ± 0.02 |
-| | | any observable wrong | 0.24 % | 0.37 % | 0.45 % | 0.55 % |
+| 5 | ZZ on \|00⟩ | m_ZZ | 0.15 % ± 0.01 | 0.22 % ± 0.01 | 0.32 % ± 0.02 | 0.42 % ± 0.02 |
+| | | any observable wrong | 0.27 % | 0.34 % | 0.45 % | 0.54 % |
 | | | qubits | 109 | 129 | 149 | 169 |
-| 5 | XX on \|++⟩ | m_XX | 0.16 % ± 0.01 | 0.25 % ± 0.02 | 0.39 % ± 0.02 | 0.49 % ± 0.02 |
-| | | any observable wrong | 0.27 % | 0.35 % | 0.48 % | 0.61 % |
-| 5 | CNOT on \|00⟩ | Z_C / Z_T | 0.16 % / 0.58 % | 0.15 % / 0.92 % | 0.15 % / 1.32 % | 0.16 % / 1.69 % |
-| | | any observable wrong | 0.71 % | 1.03 % | 1.44 % | 1.82 % |
-| | | any wrong, correlated matching | 0.42 % | 0.66 % | 0.89 % | 1.11 % |
+| 5 | XX on \|++⟩ | m_XX | 0.18 % ± 0.01 | 0.25 % ± 0.02 | 0.34 % ± 0.02 | 0.39 % ± 0.02 |
+| | | any observable wrong | 0.28 % | 0.36 % | 0.45 % | 0.50 % |
+| 5 | ZZ on \|++⟩ | X_A X_B (crosses the strip) | 0.32 % ± 0.02 | 0.36 % ± 0.02 | 0.43 % ± 0.02 | 0.52 % ± 0.02 |
+| 5 | XX on \|00⟩ | Z_A Z_B (crosses the strip) | 0.35 % ± 0.02 | 0.33 % ± 0.02 | 0.44 % ± 0.02 | 0.50 % ± 0.02 |
+| 5 | CNOT on \|00⟩ | Z_C / Z_T | 0.16 % / 0.50 % | 0.18 % / 0.63 % | 0.17 % / 0.80 % | 0.18 % / 0.94 % |
+| | | any observable wrong | 0.62 % | 0.79 % | 0.94 % | 1.09 % |
+| | | any wrong, correlated matching | 0.40 % | 0.49 % | 0.57 % | 0.62 % |
 | | | qubits | 169 | 209 | 249 | 289 |
-| 5 | CNOT on \|++⟩ | X_C / X_T | 0.65 % / 0.15 % | 0.88 % / 0.15 % | 1.20 % / 0.16 % | 1.48 % / 0.16 % |
-| | | any observable wrong | 0.70 % | 0.93 % | 1.25 % | 1.53 % |
+| 5 | CNOT on \|++⟩ | X_C / X_T | 0.59 % / 0.15 % | 0.74 % / 0.15 % | 0.85 % / 0.14 % | 1.08 % / 0.17 % |
+| | | any observable wrong | 0.63 % | 0.77 % | 0.90 % | 1.11 % |
 
-- **The strip costs error in the merge outcome only, and about linearly in its length.** At d = 5 the ZZ outcome
-  goes from 0.14 % to 0.45 % between strips of 1 and 7, about 0.05 % per strip row. The patch logicals next to the
-  seam (Z_A, Z_B, and Z_C or X_T in the CNOT) do not change within the Monte Carlo error. The merge outcome is the
+- **The strip costs error in the merge outcome and in the logical that crosses it, about linearly in its length.** At
+  d = 5 the ZZ outcome goes from 0.15 % to 0.42 % between strips of 1 and 7, about 0.045 % per strip row: it is the
   product of all seam faces of the first merged round, so each strip row adds faces whose measurement error can flip
-  it, while the d merged rounds that protect it stay the same.
-- Any observable wrong rises by 1.3–1.6× for a strip of 3 and 2.2–2.6× for a strip of 7, at d = 3 and at d = 5. Going
-  from d = 3 to d = 5 lowers the error by about the same factor at every strip length (CNOT on |00⟩: 3.9× adjacent,
-  3.6× with strips of 7).
-- **Time: none.** The operations take the same number of rounds whatever the strip (5 and 7 rounds for a parity
-  measurement at d = 3 and 5, 8 and 12 for the CNOT), and the same duration within 5 % (d = 5 CNOT: 9.06 µs adjacent,
-  9.17 µs with strips of 7; the small differences come from the as-soon-as-possible schedule and the readout plan).
+  it, while the d merged rounds that protect it stay the same. The logical that crosses the strip carries the strip's
+  data through every merged round, and pays for each row too: X_A X_B goes from 0.32 % to 0.52 % (ZZ on |++⟩) and
+  Z_A Z_B from 0.35 % to 0.50 % (XX on |00⟩) at d = 5, and from 1.34 % to 2.18 % and 2.25 % at d = 3. The patch
+  logicals that stay outside it (Z_A, Z_B, X_A, X_B, and Z_C or X_T in the CNOT) do not change with the strip beyond
+  the Monte Carlo error: the largest difference from adjacent patches is 2.5 standard errors of the difference, among 36,
+  with no trend in the length.
+- Any observable wrong rises by 1.22–1.37× for a strip of 3 and 1.76–2.02× for a strip of 7 for the four operations of
+  the first table, at d = 3 and at d = 5; the crossing logicals rise less, by 0.96–1.25× and 1.43–1.68×. Going from
+  d = 3 to d = 5 lowers the error by about the same factor at every strip length (CNOT on |00⟩: 4.1× adjacent, 4.3×
+  with strips of 7).
+- **Time: none in rounds.** The operations take the same number of rounds whatever the strip (5 and 7 rounds for a
+  parity measurement at d = 3 and 5, 8 and 12 for the CNOT), and the same duration within 1.5 % (d = 3 CNOT: 6.03 µs
+  adjacent, 6.09 µs with strips of 7; d = 5 CNOT: 9.14 µs and 9.18 µs). The small differences come from the schedule,
+  where a long strip can set the pace of the merged rounds (see Schedules), and from the readout plan.
 - **Footprint:** 2d qubits per strip row. A d = 5 ZZ or XX measurement needs 109 qubits with adjacent patches and
   169 with a strip of 7; the three-patch CNOT needs 169 and 289.
 - The 108 noiseless tableau checks with strips of 3, 5 and 7 (d = 3 and 5) all pass.
-- The correlated decoder keeps its gain with strips (d = 5 CNOT on |00⟩ with strips of 7: 1.82 % to 1.11 %).
+- The correlated decoder keeps its gain through strips: on every strip point it gets some observable wrong 0.47–0.74
+  times as often as joint matching at d = 5 and 0.78–0.86 times at d = 3, as on adjacent patches (d = 5 CNOT on |00⟩
+  with strips of 7: 1.09 % to 0.62 %).
+
+### Merged rounds through a strip
+
+Section 5c runs the ZZ measurement through a strip of 5 with d, d + 2 and d + 4 merged rounds (Beta-1 physics, joint
+matching, 100,000 shots per point; the d-round points are those of the table above):
+
+| d | Merged rounds | Duration | m_ZZ (ZZ on \|00⟩) | any observable wrong (ZZ on \|00⟩) | X_A X_B (ZZ on \|++⟩) |
+|---|---|---|---|---|---|
+| 3 | 3 | 3.87 µs | 1.56 % | 2.11 % | 1.92 % |
+| | 5 | 5.37 µs | 0.48 % | 1.03 % | 2.77 % |
+| | 7 | 6.82 µs | 0.46 % | 1.03 % | 3.45 % |
+| 5 | 5 | 5.44 µs | 0.32 % ± 0.02 | 0.45 % | 0.43 % ± 0.02 |
+| | 7 | 6.95 µs | 0.11 % ± 0.01 | 0.22 % | 0.56 % ± 0.02 |
+| | 9 | 8.41 µs | 0.09 % ± 0.01 | 0.19 % | 0.70 % ± 0.03 |
+
+- **More merged rounds trade the merge outcome against the logical that crosses the strip.** The outcome is decided
+  over more rounds of seam faces, so two more rounds lower its error 3× at d = 3 and d = 5, after which the patch
+  logicals dominate "any observable wrong". The crossing logical is exposed for every merged round, and its error grows
+  by about 0.4 % per extra round at d = 3 and 0.07 % at d = 5. Each round costs about 0.75 µs.
 
 ### Chip account for two and three d = 5 patches
 
@@ -336,9 +421,12 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
 - **The 8-frequency plan fits.** Every lattice uses the same 8 design frequencies and the same 16 (measure, data)
   frequency pairs as Beta-1 and Gamma-1, so no new CZ calibration is needed; the collision rules flag no pair, and the
   largest residual ZZ is 5.0 kHz, as on Beta-1.
-- Fabrication Monte Carlo (100 samples, static collision rules): with 0.5 % junction spread (after trimming) 99 of 100
-  chips are collision-free for two adjacent patches, 98 with a strip of 3 and 99 for the three adjacent patches of the
-  CNOT, against the 80 % of the Gamma gate. At 2 % spread (as fabricated) the numbers are 91, 86 and 82.
+- Fabrication Monte Carlo on each of the twelve two- and three-patch lattices (100 samples each, static collision
+  rules): with 0.5 % junction spread (after trimming) 96–100 of 100 chips are collision-free (99 for two adjacent ZZ
+  patches, 98 with a strip of 3, 99 for the three adjacent patches of the CNOT, 96 for the CNOT with strips of 7),
+  against the 80 % of the Gamma gate. At 2 % spread (as fabricated) 66–91 are: 91, 86 and 82 for those three
+  lattices, and fewer on the larger lattices, 75 and 78 for two patches with a strip of 7 (ZZ, XX) and 66 for the CNOT
+  with strips of 7.
 - **The smallest "2 × d5 + routing" chip is larger than Gamma-1.** Two adjacent patches (one ZZ or one XX
   measurement, no CNOT) need 109 qubits and 432 lines, against 97 and 384 for Gamma-1. A CNOT needs the third patch:
   169 qubits and 672 lines at least. Wiring, already the open item for Gamma-1, is the constraint here too.
@@ -352,19 +440,25 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   Routing strips are straight and as wide as the patches, and the two strips of the CNOT have the same length; there
   is no route with a bend or around other patches, and no general router.
 - Corrections are applied in post-processing; real-time feed-forward is not modelled.
-- The merge still runs for d rounds whatever the strip length, so the error of the merge outcome grows with the strip
-  (see Results). More merged rounds for long strips have not been studied.
+- The merge runs for d rounds by default whatever the strip length, so the error of the merge outcome grows with the
+  strip (see Results). More merged rounds protect the outcome but expose the logical that crosses the strip for longer
+  (5c: at d = 5 through a strip of 5, 9 merged rounds lower the ZZ outcome's error from 0.32 % to 0.09 % and raise
+  X_A X_B's from 0.43 % to 0.70 %). Which number of rounds is best depends on the logical the computation needs most;
+  the study does not choose one.
 - The joint decoder gives each edge one observable mask. Where mechanisms of one detector pair flip different
-  observables it keeps the most likely class; at d = 3 and 5 this concerns at most 3 edges per graph and a
-  probability below 1e-7.
+  observables it keeps the most likely class. No edge of the study's graphs has mixed masks (d = 3 and 5, every strip;
+  with the joining qubits prepared as soon as possible at most 3 edges per graph did, with a probability below 1e-7),
+  so only the hand-made test exercises this.
 - The correlated decoder's first pass is union-find, not matching; weights are lowered and never raised; the edge
-  masks are not updated; and it is 7–16 times slower than joint matching (see Results). It has not been tried with a
+  masks are not updated; and it is 7–15 times slower than joint matching (see Results). It has not been tried with a
   union-find second pass.
-- Mechanisms that flip more than two decoded detectors stay out of every graph. The CNOT's coherent-ZZ twirls leave a
-  few of them in the Z-basis model, of total probability 1.2e-6 at d = 3 and 2.4e-6 at d = 5 with adjacent patches,
-  and 4.3e-6 at d = 5 with strips (`hyperedge_p` and `routing[].hyperedge_p` in the study's JSON).
-- Rounds are scheduled as soon as possible, not in lockstep, so a few coherent-ZZ twirl terms straddle two rounds
-  (see Verification; total probability at most 2.1e-7 on the Beta-1 chip at d = 3 with adjacent patches, 2.4e-7 with
-  strips of 3).
+- Mechanisms that flip more than two decoded detectors stay out of every graph. With the joining qubits prepared just
+  in time the study has none (`hyperedge_p` and `routing[].hyperedge_p` in its JSON are 0); prepared as soon as
+  possible, the CNOT's coherent-ZZ twirls left a few in the Z-basis model, of total probability 1.2e-6 at d = 3 and
+  2.4e-6 at d = 5 with adjacent patches and 4.3e-6 at d = 5 with strips.
+- Rounds are scheduled as soon as possible, not in lockstep. With the joining qubits prepared ahead, a few coherent-ZZ
+  twirl terms straddled two rounds (see Verification); just in time none remains at d = 3, but nothing keeps the
+  rounds in step, and preparing just in time lengthens an operation where a strip used to run ahead (up to 4.4 %, see
+  Schedules).
 - The chip account counts qubits, couplers and lines and checks frequencies. It has no layout, no control-line routing
   and no mask.

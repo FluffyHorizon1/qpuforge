@@ -10,17 +10,12 @@
 // count that is not a multiple of the block size, in both memory bases and with two decode methods, including the setup
 // (parallel fault enumeration -> DEM) and the 0.4 syndrome statistics; the same memory decoded with union-find (batch and
 // streaming), with heralded leakage (fixed factors, weights derived from the leakage model, DQLR with heralding), with
-// the streaming decoder's operation profile, and with per-shot impact injection and a calibrated veto; run_surgery_frame on a
-// d = 3 lattice-surgery ZZ measurement and a d = 3 three-patch CNOT with leakage on (each observable has its own decoder),
-// with their setups (parallel fault enumeration, just-in-time schedule, joint model) rebuilt at every thread count;
-// the ZZ shots again through run_surgery_decoders with every surgery decoder (joint matching, union-find, two-pass
-// correlated), and an XX measurement through a routing strip decoded jointly; and the trajectory emulator's sampled XEB
-// (a double reduction).
 // the streaming decoder's operation profile (two of these runs also with their per-shot records), and with per-shot
 // impact injection and a calibrated veto; run_surgery_frame on a d = 3 lattice-surgery ZZ measurement and a d = 3
-// three-patch CNOT with leakage on (each observable has its own decoder); the ZZ shots again through
-// run_surgery_decoders with every surgery decoder (joint matching, union-find, two-pass correlated), and an XX
-// measurement through a routing strip decoded jointly; and the trajectory emulator's sampled XEB (a double reduction).
+// three-patch CNOT with leakage on (each observable has its own decoder), with their setups (parallel fault enumeration,
+// just-in-time schedule, joint model) rebuilt at every thread count; the ZZ shots again through run_surgery_decoders with
+// every surgery decoder (joint matching, union-find, two-pass correlated), and an XX measurement through a routing strip
+// decoded jointly; and the trajectory emulator's sampled XEB (a double reduction).
 #include "qpuforge/qpuforge.hpp"
 #include <cstdio>
 #include <cstring>

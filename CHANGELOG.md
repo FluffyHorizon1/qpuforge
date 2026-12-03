@@ -393,26 +393,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   comparison with its paired standard error.
 - `examples/decoder_study2.cpp` and `results/decoder_study2.{txt,json}`; `docs/design/derived-herald-weights.md`,
   `data-leakage-herald.md`, `streaming-union-find-fpga.md`.
-- Tests: groups `herald_weights` (7 checks), `dqlr_herald` (6) and `stream_ops` (5), label `qec`: 18 checks. The
+- Tests: groups `herald_weights` (8 checks), `dqlr_herald` (7) and `stream_ops` (6), label `qec`: 21 checks. The
   thread-count determinism digest also covers the herald model, derived weights through the batch and the streaming
-  decoder, DQLR with heralding, and the operation profile. CLI guards for the two new options, and `cli_herald_stream`
-  (below).
+  decoder, DQLR with heralding, the operation profile, and the per-shot records of two runs. CLI guards for the two new
+  options, and `cli_herald_stream` (below).
 - The previous test log (`main` at `8de7512`) held 500 validation checks: 346 on `main` before the decoding work (the
   321 of 0.4.0 plus 25 in `materials`), plus 21 from the decoding work (#20), 48 from fabrication readiness (#19), 3
   from the streaming decoder (#27) and 82 from lattice surgery (#21). The 0.4 groups now give 328: fabrication readiness
   added four `pulse_cz` checks and one `layout` check, the decoding work two `fault_enumeration` checks. The strict CLI
   (#24) adds CTest guards, not validation checks.
-- Tests: groups `herald_weights` (8 checks), `dqlr_herald` (7) and `stream_ops` (6), label `qec`: 21 checks on top of
-  the 500 below (`results/test_output.txt` predates them). The thread-count determinism digest also covers the herald
-  model, derived weights through the batch and the streaming decoder, DQLR with heralding, the operation profile, and
-  the per-shot records of two runs.
-  CLI guards for the two new options, and `cli_herald_stream` (below).
-- 504 validation checks in all: 500 on `main` (`results/test_output.txt`, not regenerated for the mask-connectivity work) and
-  four more from it (below). Of the 500: 346 on `main` before the decoding work (the 321 of 0.4.0
-  plus 25 in `materials`), plus 21 from the decoding work (#20), 48 from fabrication readiness (#19), 3 from the
-  streaming decoder (#27) and 82 from lattice surgery (#21). The 0.4 groups now give 328: fabrication readiness added
-  four `pulse_cz` checks and one `layout` check, the decoding work two `fault_enumeration` checks. The strict CLI (#24)
-  adds CTest guards, not validation checks.
 - `docs/DATA_CONTRACT.md`: an "Implementation status" section. The proposal text is unchanged.
 - `materials.hpp`: `provenance` is an enumerated field on `forge.materials.v0` (decision D4, Finnian Bond,
   2026-11-28): `placeholder`, `assumed`, `literature`, `measured`, `dft-loss-tangent`, `participation-weighted`. A

@@ -236,7 +236,7 @@ jobs:
     timeout-minutes: 90
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install toolchain
         run: |
@@ -292,7 +292,9 @@ jobs:
               )
           print("relaxed per-test TIMEOUT to 2400s")
           PY
-          ctest -LE smoke -j2 --output-on-failure --timeout 2400
+          # Exclude smoke and slow, same as the PR sanitizer jobs (slow label from #69).
+          # Slow tests at -O0 --coverage overran the 90-minute job timeout (PR #79).
+          ctest -LE 'smoke|slow' -j2 --output-on-failure --timeout 2400
 
       - name: Collect coverage
         if: always()
@@ -319,6 +321,8 @@ jobs:
             echo '```'
             lcov --summary build/coverage.info --rc branch_coverage=1 --ignore-errors "$IGNORE"
             echo '```'
+            echo
+            echo "Slow tests (ctest label \`slow\`, from #69) are excluded, same as the PR sanitizer jobs (\`ctest -LE 'smoke|slow'\`)."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report

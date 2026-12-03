@@ -38,8 +38,10 @@ inline ChipDesign gen0_surface17(int d = 3) {
 
 // Alpha-1 chip with a given bare direct coupling g (GHz) per data-measure link. alpha1() uses 1 MHz (PR #2: the coupler
 // transmon supplies the gate coupling); alpha1_v11() and beta1() keep the 4 MHz (0.14 fF) their v0.3 outputs were built with.
-inline ChipDesign alpha1_with_coupling(int d, double g_GHz) {
+// pitch_um: the qubit pitch of the lattice (surface_spec: 900 um).
+inline ChipDesign alpha1_with_coupling(int d, double g_GHz, double pitch_um = 900) {
     GenSpec s = surface_spec(d);
+    s.pitch_um = pitch_um;
     s.architecture = "tunable-coupler-cz";
     s.g = g_GHz;
     s.kappa_MHz = 4.0; s.chi_MHz = 4.0;            // 2chi = kappa: optimal readout SNR
@@ -61,8 +63,11 @@ inline ChipDesign alpha1(int d = 3) {
 
 // Alpha-1 v1.1: the same chip with the abstract couplers replaced by physical coupler transmons (calibrated pulse-level
 // CZ, per-pair direct coupling for an exchange-free park point at the coupler sweet spot) and a leakage model.
+// AF-17 (d = 3) has a qubit pitch of 1050 um: the owner decided on 3 Dec 2026 to widen it from 900 um (a flux line's
+// pick-up on its neighbours falls with the pitch). Only the layout uses the positions, and it places the qubits at the
+// cell file's pitch (layout.hpp, at_pitch). The extended variants (d > 3) keep 900 um.
 inline ChipDesign alpha1_v11(int d = 3) {
-    ChipDesign D = alpha1_with_coupling(d, 0.004); // bare g = 4 MHz (0.14 fF), as before PR #2; pulse.hpp sets g12 per pair
+    ChipDesign D = alpha1_with_coupling(d, 0.004, d == 3 ? 1050 : 900); // bare g = 4 MHz (0.14 fF), as before PR #2; pulse.hpp sets g12 per pair
     D.name = d == 3 ? "Alpha-1 v1.1 (AF-17)" : "Alpha-1 v1.1 extended to d=" + std::to_string(d);
     D.tc_model = false; D.cz_flux_noise = false;  // pulse.hpp calibration has its own flux-noise terms
     D.coupler.physical = true;

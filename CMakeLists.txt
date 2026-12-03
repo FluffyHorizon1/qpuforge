@@ -367,7 +367,7 @@ set(QPUFORGE_TESTS
   "leakage_frame:qec" "calibrated_noise_plumbing:qec" "layout:layout" "layout_geometry:layout" "layout_checks:layout" "layout_presets:layout" "json_rfc:unit" "json_depth:unit" "gds_write:layout"
   "matching:qec" "fault_enumeration:qec" "memory_bases:qec" "bursts:qec" "characterisation:qec" "designs_v04:physics"
   "union_find:qec" "heralds:qec" "impact_veto:qec" "streaming_uf:qec" "herald_weights:qec" "dqlr_herald:qec" "stream_ops:qec" "parallel_windows:qec"
-  "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec")
+  "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec" "surgery_bends:qec")
 # fast unit groups for the serialisation layers (JSON parser/writer + design files, GDSII stream writer)
 list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")
 # forge.materials.v0 sidecar reader (atomforge -> qpuforge, docs/DATA_CONTRACT.md); fixtures in tests/data
@@ -634,7 +634,7 @@ endif()
 # job excludes it, and sanitizers-nightly runs it. Regular jobs run `ctest -LE smoke`, so `slow`
 # does not drop the full measure there.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
-             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
+             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint surgery_bends
              APPEND PROPERTY LABELS slow)
 if(TEST gate_lines_measure)
   set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)

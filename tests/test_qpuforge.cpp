@@ -4125,6 +4125,372 @@ static void test_surgery_routing() {
     }
 }
 
+// Routes with bends (surgery.hpp: SurgeryRect, SurgeryRegion::more, region_faces, surgery_detail::notch_corners and
+// route_path, surgery_parity with a shift, surgery_parity_bus) and the circuit-level fault distance.
+// GF(2) rank of a set of supports (data qubit ids below n)
+static int gf2_rank(std::vector<std::vector<int>> rows, int n) {
+    const std::size_t W = std::size_t((n + 63) / 64);
+    std::vector<std::vector<std::uint64_t>> m;
+    for (const auto& r : rows) { std::vector<std::uint64_t> b(W, 0); for (int q : r) b[std::size_t(q / 64)] ^= 1ULL << (q % 64); m.push_back(b); }
+    int rank = 0;
+    for (int col = 0; col < n && rank < int(m.size()); ++col) {
+        const std::size_t w = std::size_t(col / 64); const std::uint64_t bit = 1ULL << (col % 64);
+        int piv = -1;
+        for (int r = rank; r < int(m.size()); ++r) if (m[std::size_t(r)][w] & bit) { piv = r; break; }
+        if (piv < 0) continue;
+        std::swap(m[std::size_t(piv)], m[std::size_t(rank)]);
+        for (int r = 0; r < int(m.size()); ++r)
+            if (r != rank && (m[std::size_t(r)][w] & bit)) for (std::size_t k = 0; k < W; ++k) m[std::size_t(r)][k] ^= m[std::size_t(rank)][k];
+        ++rank;
+    }
+    return rank;
+}
+static void test_surgery_bends() {
+    std::puts("[surgery-bends] routes with bends: faces of a union of rectangles, notched corners, stabiliser algebra, tableau check, fault distance");
+    // (1) a rectangle gives the faces of the rule of PR #21, written out here: weight-2 X faces along the top and bottom,
+    // weight-2 Z faces along the sides, no corner faces; any origin, sizes 1 to 6
+    {
+        int bad = 0, n = 0;
+        for (int i0 : {0, 1, 2, 3}) for (int j0 : {0, 1, 2}) for (int w = 1; w <= 6; ++w) for (int h = 1; h <= 6; ++h) {
+            std::vector<std::tuple<int, int, char, std::vector<std::pair<int, int>>>> want;
+            for (int b = 0; b <= h; ++b) for (int a = 0; a <= w; ++a) {
+                const bool tb = b == 0 || b == h, lr = a == 0 || a == w;
+                if (tb && lr) continue;
+                const int A = i0 + a, B = j0 + b;
+                const char type = (A + B) % 2 == 0 ? 'X' : 'Z';
+                if ((tb && type != 'X') || (lr && type != 'Z')) continue;
+                const std::array<std::pair<int, int>, 4> c{{{A - 1, B - 1}, {A, B - 1}, {A - 1, B}, {A, B}}};
+                const std::array<int, 4> ord = type == 'X' ? std::array<int, 4>{{0, 1, 2, 3}} : std::array<int, 4>{{0, 2, 1, 3}};
+                std::vector<std::pair<int, int>> sup;
+                for (int k : ord) if (c[std::size_t(k)].first >= i0 && c[std::size_t(k)].first < i0 + w && c[std::size_t(k)].second >= j0 && c[std::size_t(k)].second < j0 + h) sup.push_back(c[std::size_t(k)]);
+                want.push_back({2 * B, 2 * A, type, sup});
+            }
+            std::sort(want.begin(), want.end());
+            std::map<std::pair<int, int>, int> at;   // number the data cells so that supports can be compared
+            for (int j = j0; j < j0 + h; ++j) for (int i = i0; i < i0 + w; ++i) at[{2 * i + 1, 2 * j + 1}] = int(at.size());
+            std::vector<std::tuple<int, int, char, std::vector<std::pair<int, int>>>> got;
+            for (const auto& f : region_faces(SurgeryRegion{i0, j0, w, h, 0, {}}, at)) {
+                std::vector<std::pair<int, int>> sup;
+                for (int k = 0; k < 4; ++k) if (f.order[std::size_t(k)] >= 0) for (const auto& [xy, q] : at) if (q == f.order[std::size_t(k)]) sup.push_back({(xy.first - 1) / 2, (xy.second - 1) / 2});
+                got.push_back({f.y, f.x, f.type, sup});
+            }
+            std::sort(got.begin(), got.end());
+            ++n; bad += got != want;
+        }
+        CHECK(bad == 0, "region_faces on %d rectangles: %d differ from the rule of PR #21", n, bad);
+    }
+    // (2) shapes that region_faces refuses, each with its reason
+    {
+        auto refuses = [](const SurgeryRegion& R, const char* why) {
+            try { region_faces(R, {}); } catch (const std::exception& e) { return std::string(e.what()).find(why) != std::string::npos; }
+            return false;
+        };
+        SurgeryRegion pinch{0, 0, 3, 3, 0, {{3, 3, 3, 3, 0}}};                    // two blocks touching at a corner only
+        SurgeryRegion naked{0, 0, 3, 3, 0, {{0, 3, 4, 3, 'Z'}}};                  // corner (8, 6) between two Z boundaries is a Z face
+        SurgeryRegion mixed{0, 0, 3, 3, 0, {{0, 3, 5, 3, 0}}};                    // concave corner (6, 6) between Z (A's side) and X
+        SurgeryRegion change{0, 0, 3, 3, 0, {{3, 0, 3, 3, 'Z'}}};                 // A's top (X) runs on into a Z boundary
+        // the straight XX region of two adjacent patches written as a union (A, the strip, B) has the faces of the rectangle
+        SurgeryRegion seam{0, 0, 3, 3, 'X', {{3, 0, 1, 3, 'X'}, {4, 0, 3, 3, 0}}};
+        bool fine = true;
+        try {
+            const auto u = region_faces(seam, {}), r = region_faces(SurgeryRegion{0, 0, 7, 3, 'X', {}}, {});
+            fine = u.size() == r.size();
+            for (std::size_t k = 0; fine && k < u.size(); ++k) fine = u[k].x == r[k].x && u[k].y == r[k].y && u[k].type == r[k].type && u[k].support.size() == r[k].support.size();
+        } catch (const std::exception&) { fine = false; }
+        CHECK(refuses(pinch, "corner only") && refuses(naked, "convex corner") && refuses(mixed, "concave corner") && refuses(change, "straight edge") && fine,
+              "region_faces refusals: pinch %d, naked corner %d, mixed concave corner %d, type change along an edge %d; a valid union accepted %d",
+              refuses(pinch, "corner only"), refuses(naked, "convex corner"), refuses(mixed, "concave corner"), refuses(change, "straight edge"), fine);
+        // notch_corners cuts the naked corner, and the region is then accepted with a weight-3 Z face at the notch
+        SurgeryRegion fixed = naked;
+        const auto cut = surgery_detail::notch_corners(fixed);
+        int w3 = 0; bool ok = cut.size() == 1 && cut[0] == std::make_pair(3, 3) && !fixed.contains(3, 3) && fixed.contains(2, 3) && fixed.contains(3, 4);
+        try { for (const auto& f : region_faces(fixed, {})) w3 += f.support.size() == 3 && f.type == 'Z' && f.x == 6 && f.y == 8; } catch (const std::exception&) { ok = false; }
+        CHECK(ok && w3 == 1, "notch_corners: cut %zu cells, weight-3 face at the notch %d", cut.size(), w3);
+        bool threw = false;
+        try { SurgeryRegion m{0, 0, 3, 3, 0, {}}; surgery_detail::remove_cell(m, 1, 1); } catch (const std::exception&) { threw = true; }
+        CHECK(threw, "remove_cell took a cell of the main rectangle");
+        // rules of the whole region (make_surgery_lattice): no hole, and a route meets a patch only across a side of the
+        // merge's type. A ring of route between two stacked patches passes every local face rule but has a hole; a ZZ
+        // route along the right sides of two stacked patches meets them across Z sides
+        auto refused_by_lattice = [](const std::vector<SurgeryPatch>& ps, const SurgeryRegion& R, const char* why) {
+            try { make_surgery_lattice(3, ps, {R}); } catch (const std::exception& e) { return std::string(e.what()).find(why) != std::string::npos; }
+            return false;
+        };
+        const std::vector<SurgeryPatch> stacked = {{"A", 0, 0}, {"B", 0, 6}};
+        const SurgeryRegion ring{0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 1, 1, 'Z'}, {2, 4, 1, 1, 'Z'}, {0, 5, 3, 1, 'Z'}, {0, 6, 3, 3, 0}}};
+        const std::vector<SurgeryPatch> stacked2 = {{"A", 0, 0}, {"B", 0, 4}};
+        const SurgeryRegion side{0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {3, 0, 2, 7, 'Z'}}};
+        const SurgeryRegion side_x{0, 0, 3, 3, 'X', {{0, 3, 3, 1, 'X'}, {0, 4, 3, 3, 0}}};   // an XX route below A: across its bottom (X) side
+        CHECK(refused_by_lattice(stacked, ring, "hole") && refused_by_lattice(stacked2, side, "top or bottom side") && refused_by_lattice(stacked2, side_x, "left or right side"),
+              "make_surgery_lattice accepted a merged region with a hole or a route on the wrong side of a patch");
+    }
+    // (3) stabiliser algebra of every bent merged region at d = 3 and 5: the faces commute, the merged region encodes
+    // one logical qubit, and the product of the new faces of the merge's type is the product of the two patch logicals
+    // next to the seam (Z_A Z_B or X_A X_B) as an operator
+    {
+        struct Shape { const char* name; char type; int d, gap, shift, bus; int notches; };
+        const std::vector<Shape> shapes = {{"ZZ S", 'Z', 3, 3, 4, 0, 0}, {"ZZ S", 'Z', 3, 3, 2, 0, 0}, {"ZZ S", 'Z', 5, 5, 6, 0, 0}, {"XX S", 'X', 3, 3, 4, 0, 2},
+                                           {"XX S", 'X', 5, 5, 6, 0, 2}, {"ZZ U", 'Z', 3, 1, 0, 3, 1}, {"ZZ U", 'Z', 5, 3, 0, 5, 1}, {"XX U", 'X', 3, 1, 0, 3, 1},
+                                           {"XX U", 'X', 5, 1, 0, 9, 1}};
+        for (const auto& sh : shapes) {
+            const char in0 = sh.type == 'Z' ? '0' : '+';
+            const auto E = sh.bus ? surgery_parity_bus(sh.d, sh.type, in0, in0, {}, sh.gap, sh.bus) : surgery_parity(sh.d, sh.type, in0, in0, {}, sh.gap, sh.shift);
+            const auto& L = E.sched.lat;
+            const auto& R = E.sched.phases[1].regions[0];
+            const auto& faces = E.phase_faces[1];
+            std::vector<int> local(L.sites.size(), -1);
+            int n = 0;
+            for (const auto& [i, j] : R.cells()) local[std::size_t(L.data_qubit(i, j))] = n++;
+            std::vector<std::vector<int>> xs, zs;
+            int w3 = 0;
+            for (const auto& f : faces) {
+                std::vector<int> sup; for (int q : f.support) sup.push_back(local[std::size_t(q)]);
+                (f.type == 'X' ? xs : zs).push_back(sup);
+                w3 += f.support.size() == 3;
+            }
+            int anti = 0;
+            for (const auto& a : xs) for (const auto& b : zs) { int o = 0; for (int q : a) o += std::count(b.begin(), b.end(), q); anti += o % 2; }
+            const int k = n - gf2_rank(xs, n) - gf2_rank(zs, n);
+            // product of the new faces of the merge's type against the seam logicals
+            std::set<int> own;
+            for (int p = 0; p < 2; ++p) for (const auto& f : region_faces(L.patch_region(p), L.at)) own.insert(f.qubit);
+            std::vector<char> prod(std::size_t(n), 0), want(std::size_t(n), 0);
+            for (const auto& f : faces) if (f.type == sh.type && !own.count(f.qubit)) for (int q : f.support) prod[std::size_t(local[std::size_t(q)])] ^= 1;
+            const int a_seam = sh.d - 1, b_seam = sh.bus ? sh.d - 1 : 0;
+            for (int t = 0; t < sh.d; ++t) {
+                const auto& pa = L.patches[0]; const auto& pb = L.patches[1];
+                const int qa = sh.type == 'Z' ? L.data_qubit(pa.i0 + t, pa.j0 + a_seam) : L.data_qubit(pa.i0 + a_seam, pa.j0 + t);
+                const int qb = sh.type == 'Z' ? L.data_qubit(pb.i0 + t, pb.j0 + b_seam) : L.data_qubit(pb.i0 + b_seam, pb.j0 + t);
+                want[std::size_t(local[std::size_t(qa)])] ^= 1; want[std::size_t(local[std::size_t(qb)])] ^= 1;
+            }
+            // every data cell of the merged region holds at least one face of each type
+            std::vector<int> nx(std::size_t(n), 0), nz(std::size_t(n), 0);
+            for (const auto& s : xs) for (int q : s) ++nx[std::size_t(q)];
+            for (const auto& s : zs) for (int q : s) ++nz[std::size_t(q)];
+            int bare = 0; for (int q = 0; q < n; ++q) bare += nx[std::size_t(q)] == 0 || nz[std::size_t(q)] == 0;
+            int notches = 0;
+            {
+                // cells of the region's bounding rectangles that are left out: the rectangles as built before the notches
+                SurgeryRegion unnotched = R;
+                if (sh.bus) unnotched.more = sh.type == 'Z' ? std::vector<SurgeryRect>{{sh.d + sh.gap, 0, sh.d, sh.d, 0}, {0, sh.d, 2 * sh.d + sh.gap, sh.bus, 'Z'}}
+                                                            : std::vector<SurgeryRect>{{0, sh.d + sh.gap, sh.d, sh.d, 0}, {sh.d, 0, sh.bus, 2 * sh.d + sh.gap, 'X'}};
+                else unnotched.more = sh.type == 'Z' ? std::vector<SurgeryRect>{{0, sh.d, sh.shift + sh.d, sh.gap, 'Z'}, {sh.shift, sh.d + sh.gap, sh.d, sh.d, 0}}
+                                                     : std::vector<SurgeryRect>{{sh.d, 0, sh.gap, sh.shift + sh.d, 'X'}, {sh.d + sh.gap, sh.shift, sh.d, sh.d, 0}};
+                notches = int(unnotched.cells().size()) - n;
+            }
+            std::printf("  %s d=%d %s %d: %d data, %zu X + %zu Z faces (%d of weight 3), %d notched corners, k = %d\n", sh.name, sh.d, sh.bus ? "bus" : "band", sh.bus ? sh.bus : sh.gap,
+                        n, xs.size(), zs.size(), w3, notches, k);
+            CHECK(anti == 0 && k == 1 && prod == want && bare == 0 && notches == sh.notches,
+                  "%s d=%d: %d anticommuting face pairs, k = %d, product of the new faces %s the seam logicals, %d data in no face of a type, %d notches (expected %d)", sh.name, sh.d,
+                  anti, k, prod == want ? "equals" : "differs from", bare, notches, sh.notches);
+        }
+    }
+    // (4) noiseless tableau check: every logical input of the S- and U-routes at d = 3, and the Z-basis and X-basis
+    // inputs at d = 5; merging from the first round as well at d = 3
+    {
+        int runs = 0, bad = 0;
+        std::uint64_t seed = 8100;
+        SurgeryRounds pre0; pre0.pre = 0;
+        auto tab = [&](const SurgeryExperiment& E, int samples) {
+            const auto c = check_surgery_noiseless(E, samples, ++seed);
+            ++runs;
+            if (surgery_failed(c)) { ++bad; std::printf("    %s: fired %d, wrong observables %d, reference %d/%d\n", E.sched.name.c_str(), c.fired, c.wrong_observables, c.wrong_reference, c.random_reference); }
+        };
+        for (char ty : {'Z', 'X'})
+            for (const char* in : {"00", "01", "10", "11", "++", "+-", "-+", "--"}) {
+                tab(surgery_parity(3, ty, in[0], in[1], {}, 3, 4), 3);
+                tab(surgery_parity(3, ty, in[0], in[1], {}, 5, 2), 2);
+                tab(surgery_parity_bus(3, ty, in[0], in[1], {}, 1, 3), 3);
+                tab(surgery_parity_bus(3, ty, in[0], in[1], {}, 3, 4), 2);
+                tab(surgery_parity(3, ty, in[0], in[1], pre0, 3, 4), 2);
+                tab(surgery_parity_bus(3, ty, in[0], in[1], pre0, 1, 3), 2);
+            }
+        for (char ty : {'Z', 'X'})
+            for (const char* in : {"01", "+-"}) { tab(surgery_parity(5, ty, in[0], in[1], {}, 5, 6), 2); tab(surgery_parity_bus(5, ty, in[0], in[1], {}, 1, 5), 2); }
+        std::printf("  noiseless tableau check: %d experiments through bent routes, %d failed\n", runs, bad);
+        CHECK(bad == 0, "noiseless bent routes: %d experiments with a fired detector or a wrong observable", bad);
+        // the outcomes: ZZ through an S on |01> gives m_ZZ = 1; X_A X_B through a bus on |+-> is 1
+        const auto m = check_surgery_noiseless(surgery_parity(3, 'Z', '0', '1', {}, 3, 4), 2, 5);
+        const auto x = check_surgery_noiseless(surgery_parity_bus(3, 'Z', '+', '-', {}, 1, 3), 2, 6);
+        CHECK(m.observable_values.size() == 3 && m.observable_values[0] == 1 && x.observable_values.size() == 1 && x.observable_values[0] == 1,
+              "bent routes: m_ZZ on |01> and X_A X_B on |+->");
+        // negative controls: each route qubit of the conserved product's string matters
+        int missed = 0, total = 0;
+        for (int variant = 0; variant < 2; ++variant) {
+            const auto E0 = variant ? surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3) : surgery_parity(3, 'Z', '+', '+', {}, 3, 4);
+            const std::size_t nb = E0.observables[0].bits.size(), patch_bits = 2 * 3;
+            for (std::size_t k = patch_bits; k < nb; ++k) {
+                auto E = E0;
+                auto& bits = E.observables[0].bits;
+                bits.erase(bits.begin() + std::ptrdiff_t(k));
+                int wrong = 0; for (int s = 0; s < 6; ++s) wrong += check_surgery_noiseless(E, 1, std::uint64_t(900 + s)).wrong_observables;
+                missed += wrong == 0; ++total;
+            }
+        }
+        CHECK(missed == 0 && total > 4, "dropping a route qubit from X_A X_B through a bent route went unnoticed (%d of %d)", missed, total);
+    }
+    // (5) arguments
+    {
+        int refused = 0;
+        auto no = [&](auto f) { try { f(); } catch (const std::exception&) { ++refused; } };
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 3, 3); });     // odd shift
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 1, 4); });     // bent route through a band 1 deep
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 3, -2); });
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 2); });  // bus 2 deep
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 2, 3); });  // even distance between the patches
+        no([] { surgery_experiment("cnot", 3, "00", 0, {}, 1, 2, 0); });
+        no([] { surgery_experiment("zz", 3, "00", 0, {}, 3, 2, 3); });
+        CHECK(refused == 7, "bent-route arguments: %d of 7 refused", refused);
+        // shift 0 is the straight strip, bit for bit
+        SurgeryDigest a, b; a.add(surgery_parity(3, 'Z', '+', '-', {}, 3, 0)); b.add(surgery_parity(3, 'Z', '+', '-', {}, 3));
+        SurgeryDigest c, e; c.add(surgery_experiment("xx", 3, "01", 0, {}, 3, 4, 0)); e.add(surgery_parity(3, 'X', '0', '1', {}, 3, 4));
+        CHECK(a.h == b.h && c.h == e.h, "surgery_parity with shift 0 or by name differs from the straight strip");
+    }
+    // (6) the circuit-level fault distance: on hand-made graphs, then on the patches and routes at d = 3
+    {
+        auto fault = [](std::vector<int> d, int mask) { SurgeryFault f; f.dets = std::move(d); f.mask = std::uint8_t(mask); f.p = 0.01; return f; };
+        // boundary -0- d0 -1- d1 -2- boundary, the observable on the first edge only: the cycle through all three is the
+        // shortest odd one (3). A second edge d0 - boundary without the observable closes an odd cycle of 2 with the
+        // first; a mechanism that flips the observable and no detector is distance 1; with the observable on no edge there
+        // is no odd cycle (-1); a mechanism that flips three detectors is left out (and counted)
+        std::vector<SurgeryFault> chain = {fault({0}, 1), fault({0, 1}, 0), fault({1}, 0)};
+        const auto c3 = surgery_fault_distance(chain, 2, 0);
+        auto two = chain; two.push_back(fault({0}, 0));
+        const auto c2 = surgery_fault_distance(two, 2, 0);
+        auto one = chain; one.push_back(fault({}, 1));
+        const auto c1 = surgery_fault_distance(one, 2, 0);
+        auto none = chain; none[0].mask = 0;
+        const auto c0 = surgery_fault_distance(none, 2, 0);
+        auto hyper = chain; hyper.push_back(fault({0, 1, 2}, 1));
+        const auto ch = surgery_fault_distance(hyper, 3, 0);
+        const bool path_ok = c3.path.size() == 3 && std::set<int>(c3.path.begin(), c3.path.end()) == std::set<int>{0, 1, 2};
+        CHECK(c3.distance == 3 && path_ok && c2.distance == 2 && c1.distance == 1 && c0.distance == -1 && ch.distance == 3 && ch.hyperedges == 1,
+              "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges)", c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges);
+    }
+    // (7) hook-aware CZ orders in the route (surgery_detail::orient_route_hooks, on by default): the faces it changes,
+    // the classical record it keeps (surgery_patch_orders), and a valid circuit either way
+    {
+        const auto S = surgery_parity(3, 'Z', '+', '+', {}, 3, 4), U = surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), X = surgery_parity(3, 'X', '0', '0', {}, 3, 4);
+        auto changed = [](const SurgeryExperiment& E) {
+            const auto P = surgery_patch_orders(E);
+            int n = 0, wrong_type = 0, keeps_ends = 0;
+            for (std::size_t k = 0; k < E.phase_faces[1].size(); ++k) {
+                const auto& a = E.phase_faces[1][k]; const auto& b = P.phase_faces[1][k];
+                if (a.order == b.order) continue;
+                ++n; wrong_type += a.type != E.sched.phases[1].regions[0].merge;
+                // NW first and SE last in both orders: steps 0 and 3 unchanged
+                keeps_ends += a.order[0] == b.order[0] && a.order[3] == b.order[3];
+            }
+            return std::array<int, 3>{n, wrong_type, keeps_ends};
+        };
+        const auto cs = changed(S), cu = changed(U), cx = changed(X);
+        bool record = true;
+        for (const auto* E : {&S, &U, &X}) { const auto P = surgery_patch_orders(*E); record = record && P.detectors == E->detectors && P.observables.size() == E->observables.size(); }
+        // straight regions never change; every other phase keeps the patches' orders
+        const auto St = surgery_parity(3, 'Z', '+', '+', {}, 3);
+        const auto cst = changed(St);
+        int clean = 0;
+        for (const auto* E : {&S, &U, &X}) for (int b : {0, 1})
+            clean += !surgery_failed(check_surgery_noiseless(b ? surgery_patch_orders(*E) : *E, 3, std::uint64_t(700 + b)));
+        std::printf("  hook-aware orders: %d faces reoriented in the ZZ S at d=3, %d in the ZZ U, %d in the XX S; straight strip %d\n", cs[0], cu[0], cx[0], cst[0]);
+        CHECK(cs[0] > 0 && cu[0] > 0 && cx[0] > 0 && cs[1] + cu[1] + cx[1] == 0 && cs[2] == cs[0] && cu[2] == cu[0] && cx[2] == cx[0] && cst[0] == 0 && record && clean == 6,
+              "hook-aware orders: reoriented %d/%d/%d (other type %d, ends moved %d), straight %d, record kept %d, valid circuits %d of 6", cs[0], cu[0], cx[0], cs[1] + cu[1] + cx[1],
+              cs[0] + cu[0] + cx[0] - cs[2] - cu[2] - cx[2], cst[0], record, clean);
+    }
+    // (8) the U bus has no hook-safe 4-step schedule: an exhaustive search over the CZ orders of every face that is not a
+    // patch's own (24 per face), the patches' faces fixed, for an assignment in which the Z faces of the bus between the
+    // two patches leave horizontal hooks. Constraints: four faces meet each data qubit at four different steps, and two
+    // faces of different types that share two data qubits meet both in the same order. The same search on the S finds one.
+    {
+        auto search = [](const SurgeryExperiment& E, int lo, int hi) {   // the zone: Z faces with lo <= A <= hi in the band's inner rows
+            const auto& L = E.sched.lat; const auto& F = E.phase_faces[1];
+            const int d = L.d, nf = int(F.size());
+            std::set<int> own;   // the patches' faces with their patch support
+            for (int p = 0; p < 2; ++p) for (const auto& pf : region_faces(L.patch_region(p), L.at))
+                for (const auto& f : F) if (f.qubit == pf.qubit) { auto a = pf.support, b = f.support; std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); if (a == b) own.insert(f.qubit); }
+            std::vector<std::array<int, 4>> perms; { std::array<int, 4> a{{0, 1, 2, 3}}; do perms.push_back(a); while (std::next_permutation(a.begin(), a.end())); }
+            std::vector<std::array<int, 4>> corner(static_cast<std::size_t>(nf));   // data qubit at NW NE SW SE (-1 absent)
+            std::vector<std::vector<std::array<int, 4>>> dom(static_cast<std::size_t>(nf));
+            for (int k = 0; k < nf; ++k) {
+                const auto& f = F[std::size_t(k)];
+                const int A = f.x / 2, B = f.y / 2;
+                const std::array<std::pair<int, int>, 4> c{{{A - 1, B - 1}, {A, B - 1}, {A - 1, B}, {A, B}}};
+                for (int i = 0; i < 4; ++i) { const int q = L.data_qubit(c[std::size_t(i)].first, c[std::size_t(i)].second); corner[std::size_t(k)][std::size_t(i)] = q >= 0 && std::count(f.support.begin(), f.support.end(), q) ? q : -1; }
+                if (own.count(f.qubit)) { dom[std::size_t(k)] = {f.type == 'X' ? std::array<int, 4>{{0, 1, 2, 3}} : std::array<int, 4>{{0, 2, 1, 3}}}; continue; }
+                const bool zone = f.type == 'Z' && A >= lo && A <= hi && B > d && B < 2 * d;
+                for (const auto& p : perms) {
+                    if (zone) { int a = -1, b = -1; for (int i = 0; i < 4; ++i) { if (p[std::size_t(i)] == 2) a = i; if (p[std::size_t(i)] == 3) b = i; }
+                                if (corner[std::size_t(k)][std::size_t(a)] < 0 || corner[std::size_t(k)][std::size_t(b)] < 0 || a / 2 != b / 2) continue; }
+                    bool dup = false;
+                    for (const auto& o : dom[std::size_t(k)]) { bool same = true; for (int i = 0; i < 4; ++i) if (corner[std::size_t(k)][std::size_t(i)] >= 0 && o[std::size_t(i)] != p[std::size_t(i)]) same = false; dup = dup || same; }
+                    if (!dup) dom[std::size_t(k)].push_back(p);
+                }
+            }
+            std::vector<std::vector<int>> nb(static_cast<std::size_t>(nf));
+            for (int a = 0; a < nf; ++a) for (int b = 0; b < nf; ++b) {
+                bool sh = false; for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) sh = sh || (a != b && corner[std::size_t(a)][std::size_t(i)] >= 0 && corner[std::size_t(a)][std::size_t(i)] == corner[std::size_t(b)][std::size_t(j)]);
+                if (sh) nb[std::size_t(a)].push_back(b);
+            }
+            std::vector<int> pick(static_cast<std::size_t>(nf), -1), ord(static_cast<std::size_t>(nf));
+            std::iota(ord.begin(), ord.end(), 0);
+            std::sort(ord.begin(), ord.end(), [&](int a, int b) { return std::make_pair(F[std::size_t(a)].y, F[std::size_t(a)].x) < std::make_pair(F[std::size_t(b)].y, F[std::size_t(b)].x); });
+            auto fits = [&](int a, int b) {
+                const auto& pa = dom[std::size_t(a)][std::size_t(pick[std::size_t(a)])]; const auto& pb = dom[std::size_t(b)][std::size_t(pick[std::size_t(b)])];
+                int shared = 0, a_first = 0;
+                for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j)
+                    if (corner[std::size_t(a)][std::size_t(i)] >= 0 && corner[std::size_t(a)][std::size_t(i)] == corner[std::size_t(b)][std::size_t(j)]) {
+                        if (pa[std::size_t(i)] == pb[std::size_t(j)]) return false;
+                        ++shared; a_first += pa[std::size_t(i)] < pb[std::size_t(j)];
+                    }
+                return !(shared == 2 && F[std::size_t(a)].type != F[std::size_t(b)].type && a_first == 1);
+            };
+            bool found = false;
+            std::function<void(int)> go = [&](int k) {
+                if (found) return;
+                if (k == nf) { found = true; return; }
+                const int f = ord[std::size_t(k)];
+                for (int v = 0; v < int(dom[std::size_t(f)].size()) && !found; ++v) {
+                    pick[std::size_t(f)] = v;
+                    bool ok = true; for (int g : nb[std::size_t(f)]) if (pick[std::size_t(g)] >= 0 && !fits(f, g)) { ok = false; break; }
+                    if (ok) go(k + 1);
+                    if (!found) pick[std::size_t(f)] = -1;
+                }
+            };
+            go(0);
+            return found;
+        };
+        // the gap column between the patches is data column d: Z faces at A = d and d + 1
+        const bool u = search(surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 3), 3, 4), sr = search(surgery_parity(3, 'Z', '0', '0', {}, 3, 4), 3, 4);
+        CHECK(!u && sr, "hook-safe 4-step schedule: U bus %s, S band %s", u ? "found" : "none", sr ? "found" : "none");
+    }
+    // on the chip (Beta-1 physics, its noise model): the straight strip keeps distance 3 for every observable; with the
+    // patches' CZ order a bend costs the conserved product that crosses the band (hook errors there run along the short
+    // way across it), and nothing else; hook-aware orders restore it in the S; in the U they cannot, and a bus 2d - 1
+    // deep does
+    {
+        struct Case { const char* name; SurgeryExperiment E; std::vector<int> want; };
+        std::vector<Case> cases;
+        cases.push_back({"ZZ strip 3 |00>", surgery_parity(3, 'Z', '0', '0', {}, 3), {3, 3, 3}});
+        cases.push_back({"ZZ strip 3 |++>", surgery_parity(3, 'Z', '+', '+', {}, 3), {3}});
+        cases.push_back({"ZZ S |00>", surgery_parity(3, 'Z', '0', '0', {}, 3, 4), {3, 3, 3}});
+        cases.push_back({"ZZ S |++>", surgery_parity(3, 'Z', '+', '+', {}, 3, 4), {3}});
+        cases.push_back({"ZZ S |++>, patch orders", surgery_patch_orders(surgery_parity(3, 'Z', '+', '+', {}, 3, 4)), {2}});
+        cases.push_back({"XX S |00>", surgery_parity(3, 'X', '0', '0', {}, 3, 4), {3}});
+        cases.push_back({"ZZ U 3 |++>", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), {2}});
+        cases.push_back({"ZZ U 5 |++>", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 5), {3}});
+        for (auto& c : cases) {
+            const auto D = surgery_chip(c.E.sched.lat, "beta1"); const auto R = analyze(D);
+            auto M = prepare_surgery(D, R, noise_model(D, R), c.E, surgery_decode_basis(c.E));
+            const auto faults = surgery_faults(M);
+            std::vector<int> got;
+            for (std::size_t k = 0; k < M.obs.size(); ++k) got.push_back(surgery_fault_distance(faults, int(M.view.detectors.size()), int(k)).distance);
+            std::string s; for (int g : got) s += std::to_string(g) + " ";
+            std::printf("  fault distance, d=3 %s: %s\n", c.name, s.c_str());
+            CHECK(got == c.want, "fault distance d=3 %s: %s", c.name, s.c_str());
+        }
+    }
+}
+
 // q18 (docs/design/flux-line-distortion.md): the opt-in flux-line distortion term. Off by default and then invisible
 // (no key written, the same bits); on, it is added on top of residual_ctrl_err and reaches err_2q_ctrl (what the
 // emulators read). No pulse simulation here: the Alpha-1 v1.1 calibrations come from a copy of results/cz_cache.json.
@@ -4745,6 +5111,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"surgery_cnot", test_surgery_cnot},
     {"surgery_joint", test_surgery_joint},
     {"surgery_routing", test_surgery_routing},
+    {"surgery_bends", test_surgery_bends},
     {"flux_line", test_flux_line},
     {"cz_spectators", test_cz_spectators},
     {"cz_spectator_followups", test_cz_spectator_followups},

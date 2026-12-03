@@ -115,9 +115,8 @@ up at all, and the tail decides how far it falls behind.
 ## Counts
 
 `results/decoder_study2.txt`, section 3: Gamma-1, memory-Z, 50 rounds, 50,000 shots, with the window / commit settings
-and the seed (601) of `decoder_study` section 5. That section was made with CZ model version 2 and this one with
-version 4, so the syndromes are not the same: with a 10-round window committing 5, its 50,000 shots give 109 failures
-and these 85. Per window: mean / 99th percentile / 99.9th percentile / maximum.
+and the seed (601) of `decoder_study` section 5. Both are made with CZ model version 4, so the syndromes are the same:
+with a 10-round window committing 5 both give 85 failures in 50,000 shots, and with a 20-round window 80. Per window: mean / 99th percentile / 99.9th percentile / maximum.
 
 d = 7, window 10 / commit 5 (500,000 windows):
 
@@ -300,8 +299,8 @@ the tail, and it is not free in logical error.
 
 What would have to be checked before any of this is believed for hardware: the two timing assumptions of model P by
 synthesis, the tail under bursts and stressed leakage, and the logical error of the window scheme itself, which
-`streaming-union-find.md` measures against the batch decoder (with CZ model version 2; here, with version 4, a 10-round
-window committing 5 gives 85 failures in 50,000 shots and a 20-round window 80).
+`streaming-union-find.md` measures against the batch decoder on the same syndromes (a 10-round window committing 5
+gives 85 failures in 50,000 shots and a 20-round window 80).
 
 ## Limits
 

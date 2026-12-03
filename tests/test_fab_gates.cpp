@@ -10,10 +10,10 @@
 //   fab_gates_measure   the same numbers on AF-17, printed; passes unless the measurement cannot be made
 //
 // A violation prints "FAIL " and the program exits 1. An AF-17 gate that has fully run (after its AF-17 count asserts)
-// and found a violation also prints "GATE_VIOLATION <gate> AF-17 <value>". The committed mask fails these gates by
-// design, so CMakeLists.txt registers them with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" (no WILL_FAIL: a crash or an
-// early exit prints no such line and fails): TEMPORARY hard gates pending the scs-bot/fab-readiness geometry, not
-// relaxed gates. When that geometry lands, drop the regex and the expected_fail label so the gate is a normal exit-0 test.
+// and found a violation also prints "GATE_VIOLATION <gate> AF-17 <value>". The AF-17 mask has the scs-bot/fab-readiness
+// geometry and meets the three gates, so CMakeLists.txt registers them as normal gates (FAIL_REGULAR_EXPRESSION "FAIL ",
+// pass on exit 0). Before that geometry they were expected failures (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label
+// expected_fail); nothing in them was loosened.
 //
 // Run:  test_fab_gates mutants | lvs | strap | flux | measure
 #include "qpuforge/qpuforge.hpp"
@@ -187,8 +187,8 @@ static int run_chip(const std::string& gate) {
     const int setup_failures = g_fail;                 // the AF-17 count asserts above: no GATE_VIOLATION after any of them fails
     const FabGates G = fab_gates(L, gate == "flux" ? &kFluxMesh : nullptr);
     print("AF-17", G);
-    // A gate that has fully run and found a violation prints "GATE_VIOLATION <gate> <chip> <value>": CTest requires that
-    // line (PASS_REGULAR_EXPRESSION) while the gate is an expected failure, so a crash or an early exit cannot pass.
+    // A gate that has fully run and found a violation prints "GATE_VIOLATION <gate> <chip> <value>" besides its FAIL line
+    // (an expected-failure registration would require it; these three gates are normal gates now).
     bool ok = true; char value[96] = "";
     if (gate == "lvs") {
         ok = G.lvs_ok();

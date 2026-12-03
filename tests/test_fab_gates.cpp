@@ -48,8 +48,9 @@ void finish(ChipLayout& L) {
 
 // Reference cell: Q1 (a square island) in its cut-out with its SQUID landing on the plane below it, a flux line FQ1
 // from a bump, shorted to the plane `short_y` (below the cut-out at y = 220), and an open XY line XY1 from its own bump.
-// `loop_x`: the SQUID's x (the flux line runs at x = 300).
-struct Cell { double short_y{212}, loop_x{340}; };
+// `loop_x`: the SQUID's x (the flux line runs at x = 300). 320, 20 um from the line's axis: under the corrected flux
+// model (docs/design/mask-connectivity.md) the reference needs 1.39 mA for Phi0/2; at 340 it needed 2.39 mA.
+struct Cell { double short_y{212}, loop_x{320}; };
 ChipLayout reference(const Cell& c = {}) {
     ChipLayout L; L.outline = {0, 0, 700, 600};
     std::vector<Rect> fm, fh, xm, xh;
@@ -141,7 +142,7 @@ static int run_mutants() {
     }
     // mutant 2, too-far flux: the flux line shorted 80 um further from the SQUID
     {
-        const ChipLayout M = reference({140, 340});
+        const ChipLayout M = reference({140, 320});
         const FabGates G = fab_gates(M, &kFluxMesh);
         print("mutant: flux short too far from the SQUID", G);
         GATE(M.conn.nets_clean() && G.lvs_ok() && G.strap_ok(), "too-far flux mutant: nets %d, LVS %d, strap %d (it must differ from the reference only in flux reach)",

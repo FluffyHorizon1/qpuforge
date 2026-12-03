@@ -291,6 +291,10 @@ SURGERY_SECTIONS = (
     ('merged_rounds', ('op', 'inputs', 'd', 'strip', 'merged_rounds'), ('seed', 'rounds', 'duration_ns', 'detectors', 'hyperedge_faults', 'hyperedge_p')),
     ('chip_account', ('lattice', 'd'), ('strip', 'qubits', 'data', 'measure', 'couplers', 'feedlines', 'lines', 'design_frequencies', 'collisions',
                                        'cz_frequency_combinations', 'max_abs_zz_kHz')),
+    ('uf_cost', ('chip', 'op', 'inputs', 'd'), ('seed', 'rounds', 'duration_ns')),
+    ('bends_noiseless_check', ('route', 'op', 'd'), ('depth', 'qubits', 'data', 'merged_faces', 'weight3_faces', 'notched_cells', 'experiments', 'failed')),
+    ('bends', ('op', 'inputs', 'd', 'route', 'depth'), ('seed', 'qubits', 'rounds', 'duration_ns', 'detectors', 'fault_mechanisms', 'hyperedge_faults',
+                                                        'hyperedge_p', 'fault_distance')),
 )
 
 

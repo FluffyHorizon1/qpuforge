@@ -1215,7 +1215,10 @@ inline SurgerySetup prepare_surgery(const ChipDesign& D, const ChipReport& R, co
 //   JointUF      one union-find pass on the joint graph
 //   Correlated   two passes: union-find on the detectors of the other Pauli type, then exact matching on the joint graph
 //                with the weights of the edges correlated with that correction lowered (needs correlated = true at setup)
-enum class SurgeryDecoder { Separate, Joint, SeparateUF, JointUF, Correlated };
+//   CorrelatedUF the same two passes with union-find in the second as well (the same lowered weights, as edge lengths
+//                of that call): no shortest paths or matching anywhere, so both passes are the real-time candidate's
+//                algorithm (needs correlated = true at setup; cost model: run_surgery_uf_profile)
+enum class SurgeryDecoder { Separate, Joint, SeparateUF, JointUF, Correlated, CorrelatedUF };
 inline const char* surgery_decoder_name(SurgeryDecoder m) {
     switch (m) {
     case SurgeryDecoder::Separate: return "separate matching";
@@ -1223,9 +1226,11 @@ inline const char* surgery_decoder_name(SurgeryDecoder m) {
     case SurgeryDecoder::SeparateUF: return "separate union-find";
     case SurgeryDecoder::JointUF: return "joint union-find";
     case SurgeryDecoder::Correlated: return "correlated joint matching";
+    case SurgeryDecoder::CorrelatedUF: return "correlated joint union-find";
     }
     return "?";
 }
+inline bool surgery_decoder_two_pass(SurgeryDecoder m) { return m == SurgeryDecoder::Correlated || m == SurgeryDecoder::CorrelatedUF; }
 
 struct SurgeryResult {
     long shots{0};
@@ -1260,13 +1265,13 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
     const auto& F = M.frame;
     const std::size_t no = M.obs.size(), nm = modes.size();
     if (nm == 0) throw std::runtime_error("run_surgery_decoders: no decoder");
-    for (auto m : modes) if (m == SurgeryDecoder::Correlated && !M.other_uf) throw std::runtime_error("run_surgery_decoders: correlated decoding needs prepare_surgery(..., correlated = true)");
+    for (auto m : modes) if (surgery_decoder_two_pass(m) && !M.other_uf) throw std::runtime_error("run_surgery_decoders: correlated decoding needs prepare_surgery(..., correlated = true)");
     struct Tally { long fired{0}, leak_ev{0}; int max_def{0}; std::vector<long> err, any, differ, fixed, broken, dw; std::vector<double> ns; };
     const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
     std::vector<Tally> part(static_cast<std::size_t>(nblocks));
     std::vector<std::vector<int>> obs_bits;
     for (int k : M.obs) obs_bits.push_back(M.exp.observables[std::size_t(k)].bits);
-    const bool need_other = std::find(modes.begin(), modes.end(), SurgeryDecoder::Correlated) != modes.end();
+    const bool need_other = std::any_of(modes.begin(), modes.end(), surgery_decoder_two_pass);
 #ifdef QPUFORGE_GPU
     // opt-in: every shot's frame sampled on the device up front, folded in below where sample_shot would run
     frame_gpu::Samples gpu_samples;
@@ -1336,12 +1341,14 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
                     case SurgeryDecoder::Joint: pr = unsigned(M.joint->decode(fired, ws[m * no])); break;
                     case SurgeryDecoder::JointUF: pr = unsigned(M.joint->decode(fired, ws[m * no], DecodeMethod::UnionFind)); break;
                     case SurgeryDecoder::Correlated:
+                    case SurgeryDecoder::CorrelatedUF:
                         scaled.clear();
                         if (!other_fired.empty()) {
                             M.other_uf->decode(other_fired, other_ws);
                             for (int e : other_ws.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef);
                         }
-                        pr = unsigned(M.joint->decode_scaled(fired, scaled, ws[m * no]));
+                        pr = unsigned(M.joint->decode_scaled(fired, scaled, ws[m * no],
+                                                             modes[m] == SurgeryDecoder::CorrelatedUF ? DecodeMethod::UnionFind : DecodeMethod::Auto));
                         break;
                     }
                     T_.ns[m] += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
@@ -1407,6 +1414,140 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
 inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::uint64_t seed, SurgeryDecoder decoder = SurgeryDecoder::Separate,
                                        int gpu = -1) {
     return run_surgery_decoders(M, shots, seed, {decoder}, gpu)[0];
+}
+
+// ================================================================== cost model of the union-find decoders
+// Operation counts of the two union-find decoders of a surgery experiment, on the shots of run_surgery_decoders(M,
+// shots, seed, ...) (the same draws), turned into clock cycles by the hardware cost models of
+// docs/design/streaming-union-find-fpga.md (UFCostModel). It is a model of a design, not a measurement of one.
+//   joint union-find    one pass on the joint graph (SurgeryDecoder::JointUF)
+//   correlated UF       pass 1 on the graph of the other Pauli type, the re-weighting, then pass 2 on the joint graph
+//                       with the lowered weights (SurgeryDecoder::CorrelatedUF), one after the other
+// Each shot is decoded as one batch, a single window, once its last round (the final data readout) has arrived: a pass
+// with no defects costs the model's `empty` cycles, any other its fixed cost plus its weighted operation counts (no
+// pre-decoder). The re-weighting costs `reweight_cycles` per correlation-table entry applied (one write of an edge
+// length, the smaller factor kept when an edge comes twice). Latency: the time from the arrival of the last round to
+// the end of the decode, with the decoder idle when the shot starts (latency = cycles), and in a continuous stream
+// where the shots of one block (kFrameBlock) follow each other, one operation every Compiled::duration_ns, the
+// decoder's queue carried from shot to shot (as run_stream_profile's stream). Everything is an integer count, so the
+// result does not depend on the thread count. Needs prepare_surgery(..., correlated = true).
+struct SurgeryUFProfile {
+    using Hist = StreamProfile::Hist;                 // value -> number of shots
+    long shots{0};
+    int rounds{0};
+    double duration_ns{0};                            // one operation (the compiled program)
+    long joint_any_errors{0}, corr_any_errors{0};     // shots with some decoded observable wrong
+    std::vector<Hist> joint_counts, pass1_counts, pass2_counts;   // per UFOpCounts field: its value per shot
+    Hist reweights;                                   // per shot: correlation-table entries applied
+    std::vector<Hist> joint_cycles, corr_cycles;      // per cost model: cycles per shot (= latency with an idle decoder)
+    std::vector<Hist> joint_stream, corr_stream;      // per cost model: latency in cycles in the continuous stream
+};
+inline SurgeryUFProfile run_surgery_uf_profile(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<UFCostModel>& models,
+                                               long reweight_cycles = 1) {
+    if (!M.other_uf) throw std::runtime_error("run_surgery_uf_profile: needs prepare_surgery(..., correlated = true)");
+    if (models.empty()) throw std::runtime_error("run_surgery_uf_profile: no cost model");
+    const auto& F = M.frame;
+    const auto& J = M.joint->union_find();
+    const std::size_t no = M.obs.size(), nmod = models.size();
+    SurgeryUFProfile P;
+    P.shots = shots; P.rounds = M.exp.total_rounds; P.duration_ns = M.prog.duration_ns;
+    P.joint_counts.assign(UFOpCounts::kFields, {}); P.pass1_counts.assign(UFOpCounts::kFields, {}); P.pass2_counts.assign(UFOpCounts::kFields, {});
+    P.joint_cycles.assign(nmod, {}); P.corr_cycles.assign(nmod, {}); P.joint_stream.assign(nmod, {}); P.corr_stream.assign(nmod, {});
+    std::vector<std::vector<int>> obs_bits;
+    for (int k : M.obs) obs_bits.push_back(M.exp.observables[std::size_t(k)].bits);
+    const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
+#pragma omp parallel
+    {
+        Xoshiro256 rng(0);
+        std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
+        std::vector<int> fired, other_fired;
+        UFScratch jws, ows, cws;
+        UnionFindDecoder::Scaled scaled;
+        SurgeryUFProfile T;
+        T.joint_counts.assign(UFOpCounts::kFields, {}); T.pass1_counts.assign(UFOpCounts::kFields, {}); T.pass2_counts.assign(UFOpCounts::kFields, {});
+        T.joint_cycles.assign(nmod, {}); T.corr_cycles.assign(nmod, {}); T.joint_stream.assign(nmod, {}); T.corr_stream.assign(nmod, {});
+        std::vector<double> jbusy(nmod), cbusy(nmod);
+        long leak_ev = 0; double leak_d = 0, leak_m = 0;
+#pragma omp for schedule(dynamic, 1)
+        for (long b = 0; b < nblocks; ++b) {
+            const long s_end = std::min(shots, (b + 1) * kFrameBlock);
+            std::fill(jbusy.begin(), jbusy.end(), 0.0); std::fill(cbusy.begin(), cbusy.end(), 0.0);   // each block starts with an idle decoder
+            for (long s = b * kFrameBlock; s < s_end; ++s) {
+                rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
+                std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
+                std::fill(L.begin(), L.end(), 0);
+                frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, leak_ev, leak_d, leak_m);
+                fired.clear(); other_fired.clear();
+                for (std::size_t d = 0; d < M.view.detectors.size(); ++d) {
+                    std::uint8_t v = 0; for (int c : M.view.detectors[d]) v ^= flips[std::size_t(c)];
+                    if (v) fired.push_back(int(d));
+                }
+                for (std::size_t d = 0; d < M.other_detectors.size(); ++d) {
+                    std::uint8_t v = 0; for (int c : M.other_detectors[d]) v ^= flips[std::size_t(c)];
+                    if (v) other_fired.push_back(int(d));
+                }
+                unsigned truth = 0;
+                for (std::size_t k = 0; k < no; ++k) {
+                    std::uint8_t ob = 0; for (int c : obs_bits[k]) ob ^= flips[std::size_t(c)];
+                    truth |= unsigned(ob) << k;
+                }
+                // joint union-find
+                UFOpCounts cj;
+                const unsigned pj = unsigned(J.decode_counted(fired, jws, cj));
+                // correlated union-find: pass 1, the entries of the correlation tables for its correction (each edge once,
+                // its smallest factor, factors below 1 only: MatchingDecoder::decode_scaled's rule), pass 2
+                UFOpCounts c1, c2;
+                long entries = 0;
+                scaled.clear();
+                if (!other_fired.empty()) {
+                    M.other_uf->decode_counted(other_fired, ows, c1);
+                    for (int e : ows.correction) for (const auto& ef : M.correlated[std::size_t(e)]) { scaled.push_back(ef); ++entries; }
+                }
+                std::sort(scaled.begin(), scaled.end());
+                {
+                    std::size_t w = 0;
+                    for (std::size_t i = 0; i < scaled.size(); ++i)
+                        if (w > 0 && scaled[w - 1].first == scaled[i].first) scaled[w - 1].second = std::min(scaled[w - 1].second, scaled[i].second);
+                        else scaled[w++] = scaled[i];
+                    scaled.resize(w);
+                    w = 0;
+                    for (std::size_t i = 0; i < scaled.size(); ++i) if (scaled[i].second < 1.0) scaled[w++] = scaled[i];
+                    scaled.resize(w);
+                }
+                const unsigned pc = unsigned(J.decode_counted(fired, cws, c2, scaled.empty() ? nullptr : &scaled));
+                if (pj != truth) ++T.joint_any_errors;
+                if (pc != truth) ++T.corr_any_errors;
+                for (int k = 0; k < UFOpCounts::kFields; ++k) {
+                    T.joint_counts[std::size_t(k)][cj.get(k)] += 1; T.pass1_counts[std::size_t(k)][c1.get(k)] += 1; T.pass2_counts[std::size_t(k)][c2.get(k)] += 1;
+                }
+                T.reweights[entries] += 1;
+                const long in_block = s - b * kFrameBlock;
+                for (std::size_t mi = 0; mi < nmod; ++mi) {
+                    const auto& md = models[mi];
+                    const long cyc_j = md.cycles(cj, fired.empty() ? 0 : 2);
+                    const long cyc_c = md.cycles(c1, other_fired.empty() ? 0 : 2) + reweight_cycles * entries + md.cycles(c2, fired.empty() ? 0 : 2);
+                    T.joint_cycles[mi][cyc_j] += 1; T.corr_cycles[mi][cyc_c] += 1;
+                    const double per_op = P.duration_ns * md.clock_mhz * 1e-3;   // cycles in one operation
+                    const double arr = double(in_block + 1) * per_op;
+                    jbusy[mi] = std::max(jbusy[mi], arr) + double(cyc_j);
+                    cbusy[mi] = std::max(cbusy[mi], arr) + double(cyc_c);
+                    T.joint_stream[mi][std::lround(jbusy[mi] - arr)] += 1;
+                    T.corr_stream[mi][std::lround(cbusy[mi] - arr)] += 1;
+                }
+            }
+        }
+#pragma omp critical(qpuforge_surgery_uf_profile)
+        {
+            P.joint_any_errors += T.joint_any_errors; P.corr_any_errors += T.corr_any_errors;
+            auto merge = [](std::vector<SurgeryUFProfile::Hist>& into, const std::vector<SurgeryUFProfile::Hist>& from) {
+                for (std::size_t i = 0; i < into.size(); ++i) for (const auto& [v, k] : from[i]) into[i][v] += k;
+            };
+            merge(P.joint_counts, T.joint_counts); merge(P.pass1_counts, T.pass1_counts); merge(P.pass2_counts, T.pass2_counts);
+            for (const auto& [v, k] : T.reweights) P.reweights[v] += k;
+            merge(P.joint_cycles, T.joint_cycles); merge(P.corr_cycles, T.corr_cycles); merge(P.joint_stream, T.joint_stream); merge(P.corr_stream, T.corr_stream);
+        }
+    }
+    return P;
 }
 
 } // namespace qpuforge

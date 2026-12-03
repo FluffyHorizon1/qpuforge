@@ -3697,6 +3697,16 @@ static void test_surgery_joint() {
                 CHECK(bad_bits == 0, "%s d=3 (%c): %d fault masks disagree with the per-observable enumeration", name.c_str(), ty, bad_bits);
             }
             const auto sf = surgery_single_faults_joint(faults, M.jdem.n_det);
+            {
+                std::string dist; bool all3 = true;
+                for (std::size_t k = 0; k < M.obs.size(); ++k) {
+                    const auto fd = surgery_fault_distance(faults, M.jdem.n_det, int(k));
+                    dist += " " + E.observables[std::size_t(M.obs[k])].name + " " + std::to_string(fd.distance);
+                    all3 = all3 && fd.distance == 3 && fd.hyperedges == M.jdem.hyperedge_faults && int(fd.path.size()) == 3;
+                }
+                std::printf("  d=3 %s (%c): fault distance%s\n", name.c_str(), ty, dist.c_str());
+                CHECK(all3, "%s d=3 (%c): fault distance%s", name.c_str(), ty, dist.c_str());
+            }
             // the correlation tables: every entry lowers a weight, and points at edges of the two graphs
             bool tables = M.other_uf && M.correlated.size() == M.other_uf->edge.size() && M.correlated_pairs > 0;
             for (const auto& v : M.correlated) for (const auto& ef : v) tables = tables && ef.first >= 0 && ef.first < int(M.joint->union_find().edge.size()) && ef.second > 0 && ef.second < 1;

@@ -27,6 +27,7 @@
 #include "presets.hpp"
 #include <limits>
 #include <set>
+#include <tuple>
 
 namespace qpuforge {
 
@@ -1116,6 +1117,70 @@ inline std::vector<std::vector<FaultSignature>> surgery_fault_signatures(const s
 }
 inline std::vector<std::vector<FaultSignature>> surgery_fault_signatures(SurgerySetup& M) {
     return surgery_fault_signatures(surgery_faults(M), M.obs.size());
+}
+
+// Circuit-level fault distance of one decoded observable (bit `bit` of SurgeryFault::mask): the smallest number of
+// single-fault mechanisms that together flip the observable and no decoded detector. In the graph of the decoders
+// (detectors and one boundary vertex; a mechanism that flips one detector is an edge to the boundary, two detectors
+// an edge between them) such a set is a cycle whose observable parity is odd, so the distance is the length of the
+// shortest odd cycle: a breadth-first search over (vertex, parity) from every vertex. Every mechanism is its own
+// edge (parallel edges with different masks are kept apart, unlike the decoders' graphs, which keep one mask per
+// pair). Mechanisms that flip more than two decoded detectors are left out, as they are of every graph
+// (`hyperedges` counts them): with none, the result is exact for the graph-like errors. A mechanism that flips the
+// observable and no detector gives distance 1. `path` lists the mechanisms of one shortest cycle (indices into the
+// fault list).
+struct SurgeryFaultDistance { int distance{-1}; std::vector<int> path; int hyperedges{0}; };
+inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFault>& faults, int n_det, int bit) {
+    SurgeryFaultDistance R;
+    const int V = n_det + 1, B = n_det;               // vertex n_det is the boundary
+    struct Arc { int to, par, fault; };
+    std::vector<std::vector<Arc>> adj(static_cast<std::size_t>(V));
+    {
+        std::set<std::tuple<int, int, int>> seen;      // one edge per (a, b, parity): the first mechanism found
+        for (int i = 0; i < int(faults.size()); ++i) {
+            const auto& f = faults[std::size_t(i)];
+            const int par = (f.mask >> bit) & 1;
+            if (f.dets.empty()) { if (par) { R.distance = 1; R.path = {i}; return R; } continue; }
+            if (f.dets.size() > 2) { ++R.hyperedges; continue; }
+            int a = f.dets[0], b = f.dets.size() == 2 ? f.dets[1] : B;
+            if (a < 0 || a >= n_det || b < 0 || b > n_det) throw std::runtime_error("surgery_fault_distance: detector index out of range");
+            if (a > b) std::swap(a, b);
+            if (a == b) continue;
+            if (!seen.insert({a, b, par}).second) continue;
+            adj[std::size_t(a)].push_back({b, par, i});
+            adj[std::size_t(b)].push_back({a, par, i});
+        }
+    }
+    // shortest closed walk from (s, 0) to (s, 1); the shortest over all s is an odd cycle (a shorter odd closed walk
+    // would contain a shorter odd cycle)
+    const std::size_t V2 = static_cast<std::size_t>(2 * V);
+    std::vector<int> dist(V2), from(V2), via(V2), queue(V2);
+    int best = std::numeric_limits<int>::max(), best_s = -1;
+    for (int s = 0; s < V; ++s) {
+        if (adj[std::size_t(s)].empty()) continue;
+        std::fill(dist.begin(), dist.end(), -1);
+        std::size_t qh = 0, qt = 0;
+        dist[std::size_t(2 * s)] = 0; queue[qt++] = 2 * s;
+        while (qh < qt) {
+            const int u = queue[qh++];
+            const int du = dist[std::size_t(u)];
+            if (du + 1 >= best) break;                 // no shorter cycle from this source
+            for (const auto& a : adj[std::size_t(u / 2)]) {
+                const int w = 2 * a.to + ((u & 1) ^ a.par);
+                if (dist[std::size_t(w)] >= 0) continue;
+                dist[std::size_t(w)] = du + 1; from[std::size_t(w)] = u; via[std::size_t(w)] = a.fault;
+                queue[qt++] = w;
+            }
+        }
+        const int d1 = dist[std::size_t(2 * s + 1)];
+        if (d1 > 0 && d1 < best) {
+            best = d1; best_s = s;
+            R.path.clear();
+            for (int w = 2 * s + 1; w != 2 * s; w = from[std::size_t(w)]) R.path.push_back(via[std::size_t(w)]);
+        }
+    }
+    if (best_s >= 0) R.distance = best;
+    return R;
 }
 
 namespace surgery_detail {

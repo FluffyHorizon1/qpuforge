@@ -48,7 +48,8 @@ static const UsageBlock kUsageCommands[] = {
     {"fab", "  qpuforge fab <chip.json> [--samples N] [--seed S] fabrication Monte Carlo (junction spread)\n"},
     {"qec",
      "  qpuforge qec <chip.json> [--rounds 2,4,6,8,10] [--shots N] [--seed S] [--basis Z|X|both] [--statevector N]\n"
-     "                [--off SRC,..] [--decoder exact|uf|uf-stream|legacy|greedy [--window R] [--commit R]]\n"
+     "                [--off SRC,..] [--decoder exact|uf|uf-stream|uf-parallel|legacy|greedy [--window R] [--commit R]\n"
+     "                [--buffer R] [--gap R]]\n"
      "                [--leakage-removal lrr|dqlr|lrr+dqlr|none]\n"
      "                [--cache file] [--herald [--herald-fidelity F] [--herald-false P] [--herald-factor X]\n"
      "                [--herald-rule footprint|detector] [--herald-weights fixed|derived] [--dqlr-herald]]\n"
@@ -60,6 +61,8 @@ static const UsageBlock kUsageCommands[] = {
      "                injected per shot and detected by a sliding-window veto (residual floor, discard fraction);\n"
      "                --decoder legacy reproduces the pre-v0.4 decoder (greedy above 22 defects) on the same syndromes;\n"
      "                --decoder uf-stream: union-find over a sliding window of --window rounds (6), committing --commit (3);\n"
+     "                --decoder uf-parallel: parallel windows, each committing --commit rounds (3) with --buffer rounds (3)\n"
+     "                on both sides, and seams of --gap rounds (3) between them, decoded once their neighbours are done;\n"
      "                --herald: 3-state readout heralds leaked measure qubits; decoded with and without them, both by\n"
      "                the chosen decoder; --herald-weights derived takes the edge weights from the leakage model\n"
      "                instead of the fixed factors; --dqlr-herald (with --leakage-removal lrr+dqlr): the removal pulse\n"
@@ -825,10 +828,13 @@ static int cmd_qec(const Args& a) {
             if (a.has(o)) throw UsageError(std::string(o) + " applies to --herald-weights fixed only");
     if (a.flag("--dqlr-herald") && a.text("--leakage-removal") != "lrr+dqlr")
         throw UsageError("--dqlr-herald needs --leakage-removal lrr+dqlr");
-    if (a.text("--decoder", "exact") != "uf-stream")
-        for (const char* o : {"--window", "--commit"})
-            if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-stream");
-    if (a.integer("--commit", 3) >= a.integer("--window", 6))
+    const std::string dec = a.text("--decoder", "exact");
+    if (dec != "uf-stream" && a.has("--window")) throw UsageError("--window needs --decoder uf-stream");
+    if (dec != "uf-stream" && dec != "uf-parallel" && a.has("--commit")) throw UsageError("--commit needs --decoder uf-stream or uf-parallel");
+    if (dec != "uf-parallel")
+        for (const char* o : {"--buffer", "--gap"})
+            if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-parallel");
+    if (dec == "uf-stream" && a.integer("--commit", 3) >= a.integer("--window", 6))
         throw UsageError("--commit (" + std::to_string(a.integer("--commit", 3)) + ") must be smaller than --window (" +
                          std::to_string(a.integer("--window", 6)) + ")");
     auto D = load_design_cli(a, a.pos(0));
@@ -849,18 +855,22 @@ static int cmd_qec(const Args& a) {
     const std::vector<char> bases = bsel == "both" ? std::vector<char>{'Z', 'X'} : std::vector<char>{bsel == "X" || bsel == "x" ? 'X' : 'Z'};
     FrameRunOptions fro;
     {
-        const std::string dsel = a.text("--decoder", "exact");   // exact, uf (union-find), uf-stream, legacy or greedy (checked)
+        const std::string dsel = a.text("--decoder", "exact");   // exact, uf (union-find), uf-stream, uf-parallel, legacy or greedy (checked)
         if (dsel == "legacy") fro.method = DecodeMethod::Legacy;
         else if (dsel == "greedy") fro.method = DecodeMethod::Greedy;
         else if (dsel == "uf" || dsel == "union-find") fro.method = DecodeMethod::UnionFind;
-        else if (dsel == "uf-stream") fro.method = DecodeMethod::UnionFind;   // the streaming decoder is built per setup below
+        else if (dsel == "uf-stream" || dsel == "uf-parallel") fro.method = DecodeMethod::UnionFind;   // the streaming decoder is built per setup below
         if (dsel != "exact")
             std::printf("decoder: %s\n", dsel == "legacy" ? "pre-v0.4 behaviour (exact up to 22 defects, greedy beyond)"
                                          : dsel == "greedy" ? "greedy matching"
                                          : dsel == "uf-stream" ? "streaming union-find (sliding window over rounds; not exact)"
+                                         : dsel == "uf-parallel" ? "parallel-window union-find (independent windows, then the seams between them; not exact)"
                                                                : "weighted union-find (real-time candidate; not exact)");
         if (dsel == "uf-stream")
             std::printf("  window %lld rounds, committing %lld per step\n", a.integer("--window", 6), a.integer("--commit", 3));
+        if (dsel == "uf-parallel")
+            std::printf("  first-layer windows commit %lld rounds with %lld-round buffers on both sides; seams of %lld rounds\n",
+                        a.integer("--commit", 3), a.integer("--buffer", 3), a.integer("--gap", 3));
     }
     const bool herald = a.flag("--herald");
     if (herald) {
@@ -897,6 +907,10 @@ static int cmd_qec(const Args& a) {
                 stream = std::make_unique<StreamingUnionFind>(int(M.exp.detectors.size()), M.dem.edges, M.exp.detector_round,
                                                               int(a.integer("--window", 6)), int(a.integer("--commit", 3)));
                 fr.stream = stream.get();
+            } else if (a.text("--decoder", "exact") == "uf-parallel") {
+                const ParallelWindows pw{int(a.integer("--commit", 3)), int(a.integer("--buffer", 3)), int(a.integer("--gap", 3))};
+                stream = std::make_unique<StreamingUnionFind>(int(M.exp.detectors.size()), M.dem.edges, M.exp.detector_round, pw);
+                fr.stream = stream.get();
             }
             const auto res = run_memory_frame(M, shots, seed + unsigned(r) + (basis == 'X' ? 7919u : 0u), fr);
             all.push_back(res);
@@ -909,7 +923,7 @@ static int cmd_qec(const Args& a) {
                 FrameRunOptions blind = fr; blind.herald.use_in_decoder = false;
                 const auto nb = run_memory_frame(M, shots, seed + unsigned(r) + (basis == 'X' ? 7919u : 0u), blind);
                 std::printf("          heralds %.2f per shot (%.0f%% leaked); same syndromes decoded without heralds%s: P_L %.5f, eps %.5f (with: %.5f)\n",
-                            res.heralds_per_shot, 100 * res.herald_true_frac, fr.stream ? " (streaming union-find)" : "", nb.p_logical, nb.eps_per_round,
+                            res.heralds_per_shot, 100 * res.herald_true_frac, !fr.stream ? "" : fr.stream->parallel() ? " (parallel-window union-find)" : " (streaming union-find)", nb.p_logical, nb.eps_per_round,
                             res.eps_per_round);
             }
             if (res.ignored_exchange_pairs) std::printf("    ! %d near-degenerate exchange pair(s) not modelled by the Pauli-frame simulator\n", res.ignored_exchange_pairs);
@@ -1143,7 +1157,8 @@ static const std::vector<Command>& commands() {
         {"qec", cmd_qec, {"<chip.json>"},
          with_materials({int_list("--rounds", 1), integer("--shots", 1, std::numeric_limits<long>::max()), seed("--seed"),
           choice("--basis", "Z|X|both|z|x"), integer("--statevector", 0), choice_list("--off", kNoiseSources),
-          choice("--decoder", "exact|uf|union-find|uf-stream|legacy|greedy"), integer("--window", 2), integer("--commit", 1),
+          choice("--decoder", "exact|uf|union-find|uf-stream|uf-parallel|legacy|greedy"), integer("--window", 2), integer("--commit", 1),
+          integer("--buffer", 1), integer("--gap", 1),
           choice("--leakage-removal", "lrr|dqlr|lrr+dqlr|none"),
           text("--cache"), flag("--herald"), real("--herald-fidelity", 0, 1), real("--herald-false", 0, 1),
           real("--herald-factor", 0, 1), choice("--herald-rule", "footprint|detector"),

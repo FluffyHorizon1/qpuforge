@@ -405,16 +405,14 @@ endforeach()
 
 
 # Hard fill-proof ground-strip gate (tests/test_layout_strip.cpp).
-#   gate_ground_strip   every XY-to-coupler/bus ground strip in the final mask (after the ground-sliver fill)
-#                       is at least 4 um, on AF-17, BF-49 and GF-97. A violation prints "FAIL " and exits 1.
-#                       Until the scs-bot corrected geometry lands, the committed masks fail this by design
-#                       (narrowest strip 0 um). When the gate check runs to completion and is violated, the
-#                       program prints "GATE_VIOLATION <gate> <chip> <value>". The entry is registered with
-#                       PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a completed
-#                       violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup
-#                       failure before the gate is evaluated would not print GATE_VIOLATION, so the test
-#                       fails. When the geometry is fixed, flip to a normal pass-on-exit-0 gate: remove
-#                       PASS_REGULAR_EXPRESSION and drop expected_fail from the labels.
+#   gate_ground_strip   every ground strip between a drive line and a coupler or bus pad within 60 um, in the
+#                       final mask (after the ground-sliver fill), is at least 4 um, on AF-17, BF-49 and GF-97.
+#                       The drive line is the XY line where a chip has one, otherwise the combined flux/drive
+#                       line (FQ): the owner decided on 3 Dec 2026 that the gate applies to the combined line.
+#                       No combined line comes within 60 um of a coupler or bus pad on the three masks (nearest
+#                       87-89 um), so the gate is met and is a normal gate: a violation prints "FAIL " and exits 1
+#                       (FAIL_REGULAR_EXPRESSION "FAIL "); it passes on exit 0. With XY lines it was an expected
+#                       failure (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label expected_fail). Threshold unchanged.
 #   gate_strip_measure  the same measurement, printed; this entry passes (it does not gate) so the widths
 #                       stay visible in CI.  Run:  ctest -L gate   or  ctest -R 'gate_(ground_strip|strip_measure)'
 add_executable(test_layout_strip tests/test_layout_strip.cpp)
@@ -428,9 +426,8 @@ target_compile_definitions(test_layout_strip PRIVATE QPUFORGE_SOURCE_DIR="${CMAK
 # The asan+ubsan (gcc) job times out at 75 min because ctest runs serially; under gcc ASan,
 # gate_strip_measure is ~85 s and only repeats the gate's measurement, and gate_ground_strip is
 # ~83 s across three chips. In sanitizer builds only: do not register gate_strip_measure, and run
-# gate_ground_strip on AF-17 only (CLI arg). The 4 um check still runs and still prints
-# GATE_VIOLATION. Normal gcc, clang and werror builds keep the full three-chip workload; the
-# thresholds do not change.
+# gate_ground_strip on AF-17 only (CLI arg). The 4 um check still runs. Normal gcc, clang and
+# werror builds keep the full three-chip workload; the thresholds do not change.
 string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" _qpuforge_fsanitize_pos)
 if(NOT _qpuforge_fsanitize_pos EQUAL -1)
   add_test(NAME gate_ground_strip COMMAND test_layout_strip strip AF-17)
@@ -440,10 +437,8 @@ else()
   set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
                        FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
 endif()
-# PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Flip to a normal
-# pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) the moment the strips pass 4 um.
-set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;hard;layout;strip"
-                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 180)
+set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;hard;layout;strip"
+                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
 
 # Fabrication gates (include/qpuforge/fab_gates.hpp, tests/test_fab_gates.cpp). A violation prints "FAIL " and exits 1.
 #   fab_gates_mutants   synthetic reference layout passes the LVS plane-ground, strap and flux-reach gates; the mutants
@@ -479,10 +474,16 @@ set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES L
 
 
 # Hard control-line gates (tests/test_layout_gates.cpp). These are HARD checks, not relaxed gates.
-#   gate_drive_crosstalk  worst XY drive crosstalk <= 10 % (literal; also fails if kMaxDriveCrosstalk is looser)
-#   gate_coupler_t1       coupler T1 limit through the XY line >= 10x the longest qubit design T1 (kLineT1Margin)
-#   gate_lines_measure    the control-line budget once, printed and written to a fixture file; this entry passes.
-# Until the scs-bot corrected geometry lands, the committed masks fail both hard gates by design. When a gate
+#   gate_drive_crosstalk  worst drive crosstalk <= 10 % (literal; also fails if kMaxDriveCrosstalk is looser). It
+#                         reads the crosstalk solve (line_budget_crosstalk): the drive the representative measure and
+#                         data qubits' combined flux/drive lines put on every coupled neighbour.
+#   gate_coupler_t1       coupler T1 limit through the coupler's own flux line >= 10x the longest qubit design T1
+#                         (kLineT1Margin).
+#   gate_lines_measure    the control-line budget once, with its crosstalk solve, printed and written to a fixture
+#                         file; this entry passes.
+# What the gates read was re-pointed from the XY lines (which the masks no longer have) by the owner's decision of
+# 3 Dec 2026; thresholds unchanged. Until the scs-bot corrected geometry lands on every chip, the committed masks fail
+# both hard gates (crosstalk: all three chips; coupler T1: BF-49 and GF-97). When a gate
 # check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>". The
 # entries are registered with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
 # completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup failure before
@@ -499,7 +500,7 @@ if(NOT OpenMP_CXX_FOUND)
 endif()
 target_compile_definitions(test_layout_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
-# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). There is
+# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan before its crosstalk solve). There is
 # no sanitizer-safe reduced fixture yet, so it is not run under -fsanitize. The two hard gates read
 # the fixture that measure writes; running them without that file is a setup failure, prints no
 # GATE_VIOLATION, and would fail the asan/ubsan and sanitizers-nightly jobs. All three tests are
@@ -519,8 +520,10 @@ endif()
 add_test(NAME gate_lines_measure COMMAND test_layout_gates measure ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_drive_crosstalk COMMAND test_layout_gates crosstalk ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_coupler_t1 COMMAND test_layout_gates coupler_t1 ${QPUFORGE_GATE_LINES})
+# TIMEOUT 1800: the crosstalk solve on every coupled neighbour (16 grid solves per chip) took the three chips to about
+# 700 s on 4 threads.
 set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;lines"
-                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 600)
+                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
 # PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Not a relaxed gate.
 # Flip to a normal pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) when the geometry is fixed.
 # A completed violation also prints a line starting "expected_fail:" so the status is in the test

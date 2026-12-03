@@ -1,25 +1,30 @@
 // Hard fill-proof ground-strip gate (Finnian Bond, 2026-11-29).
 //
-//   gate_ground_strip   every ground strip between an XY drive line and a coupler or bus pad that the mask
+//   gate_ground_strip   every ground strip between a drive line and a coupler or bus pad that the mask
 //                       clean-up leaves is at least 4 um wide (fill-proof: measured on the final etch layer, after
 //                       the ground-sliver fill), on AF-17, BF-49 and GF-97
 //   gate_strip_measure  the same measurement, printed; this entry passes so the widths stay visible in CI
 //
+// What the gate reads: the drive line is the XY line on a chip that has XY lines, and otherwise the combined flux and
+// drive line of each qubit (island FQ<n>: the qubits are driven through their flux lines and the masks have no XY
+// lines). The owner decided on 3 Dec 2026 that the 4 um gate applies to the combined flux/drive line; the threshold
+// and the 60 um search distance are unchanged. On all three masks no combined line comes within 60 um of a coupler or
+// bus pad (nearest metal 87-89 um), so no ground strip there can be narrower than 4 um: the gate is met, and it prints
+// the nearest distance. It is vacuous, and fails as a setup error, only when a chip has no drive line or no coupler /
+// bus island at all.
+//
 // The 4 um threshold is a literal, on purpose: a test that read it from layout.hpp would follow someone who
 // loosens DrcRules. The hard gate also fails if the library sliver threshold is looser than the literal.
-// A violation prints "FAIL " and the program exits 1. Until the scs-bot corrected geometry lands, the
-// committed masks fail this gate by design (narrowest strip 0 um). When the gate check runs to completion
-// and is violated, the program also prints a line "GATE_VIOLATION <gate> <chip> <value>". CMake registers
-// gate_ground_strip with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
-// completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or a setup failure
-// before the gate is evaluated would not print GATE_VIOLATION, so the test fails. When the geometry is
-// fixed, flip gate_ground_strip to a normal pass-on-exit-0 gate: remove PASS_REGULAR_EXPRESSION and drop
-// expected_fail from the labels.
+// A violation prints "FAIL " and the program exits 1; when the gate check runs to completion and is violated, it
+// also prints "GATE_VIOLATION <gate> <chip> <value>". With XY lines the committed masks failed this gate (narrowest
+// strip 0 um) and it was registered as an expected failure (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label
+// expected_fail). Re-pointed to the combined lines it passes on all three chips, so CMake registers it as a normal
+// gate (FAIL_REGULAR_EXPRESSION "FAIL ", pass on exit 0).
 //
 // Run:  test_layout_strip strip [CHIP] | measure
 // An optional CHIP (AF-17, BF-49 or GF-97) limits the hard gate to that chip. Sanitizer CI
-// uses AF-17 only so the 4 um check still runs and still prints GATE_VIOLATION, without
-// the cost of BF-49 and GF-97. The threshold is unchanged.
+// uses AF-17 only so the 4 um check still runs, without the cost of BF-49 and GF-97. The
+// threshold is unchanged.
 // Uses ChipLayout, assemble_chip and slivers_filled (on main from #45). Does not use #28's line_budget.
 #include "qpuforge/qpuforge.hpp"
 #include "qpuforge/layout.hpp"
@@ -41,8 +46,8 @@ using namespace qpuforge::layout;
 static int g_fail = 0, g_pass = 0;
 #define GATE(cond, ...) do { if (cond) { ++g_pass; } else { ++g_fail; std::printf("  FAIL %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
-static constexpr double kGateStripUm = 4.0;      // ground strip between an XY line and a coupler / bus pad
-static constexpr double kStripSearchUm = 60.0;   // XY line and pad closer than this are checked
+static constexpr double kGateStripUm = 4.0;      // ground strip between a drive line and a coupler / bus pad
+static constexpr double kStripSearchUm = 60.0;   // drive line and pad closer than this are checked
 
 struct Chip { const char* name; ChipDesign D; const char* cells; };
 static std::vector<Chip> chips() {
@@ -90,19 +95,30 @@ void nearest_points(const Rect& a, const Rect& b, double& px, double& py, double
     axis(a.x0, a.x1, b.x0, b.x1, px, qx); axis(a.y0, a.y1, b.y0, b.y1, py, qy);
 }
 bool is_xy(const std::string& n) { return n.rfind("XY", 0) == 0; }
+bool is_flux_drive(const std::string& n) { return n.rfind("FQ", 0) == 0; }                          // combined flux/drive line
 bool is_coupler_or_bus(const std::string& n) { return !n.empty() && (n[0] == 'C' || n[0] == 'B'); }   // not Q, R, FQ, FC, XY
 
-struct StripResult { int pairs{0}, below{0}; double min_um{1e300}; std::string worst; std::vector<std::string> first; };
-// For every XY line island and every coupler / bus island within kStripSearchUm: the ground metal that lies between them on
-// the straight line joining their nearest points, in the final etch layer (assemble_chip's mask after the ground-sliver
-// fill). A strip the fill removed, or never left, is 0 um.
+struct StripResult {
+    int pairs{0}, below{0}, drive_lines{0}, pads{0};      // pairs within kStripSearchUm; drive-line and coupler / bus islands on the chip
+    double min_um{1e300}, nearest_um{1e300};              // narrowest strip of those pairs; nearest drive-line-to-pad metal of any pair
+    std::string worst, nearest, drive; std::vector<std::string> first;
+};
+// For every drive line island and every coupler / bus island within kStripSearchUm: the ground metal that lies between
+// them on the straight line joining their nearest points, in the final etch layer (assemble_chip's mask after the
+// ground-sliver fill). A strip the fill removed, or never left, is 0 um. The drive lines are the XY lines if the layout
+// has any, else the combined flux/drive lines (FQ).
 StripResult measure_strips(const ChipLayout& L) {
     std::vector<Rect> blocked = L.etch;
     for (const auto& [n, rs] : L.islands) blocked.insert(blocked.end(), rs.begin(), rs.end());
     const RectGrid G(L.outline, blocked);
     StripResult R;
+    bool has_xy = false;
+    for (const auto& isl : L.islands) has_xy = has_xy || is_xy(isl.first);
+    R.drive = has_xy ? "XY" : "FQ (combined flux/drive)";
+    for (const auto& isl : L.islands) R.pads += is_coupler_or_bus(isl.first);
     for (const auto& [xn, xr] : L.islands) {
-        if (!is_xy(xn)) continue;
+        if (has_xy ? !is_xy(xn) : !is_flux_drive(xn)) continue;
+        ++R.drive_lines;
         for (const auto& [cn, cr] : L.islands) {
             if (!is_coupler_or_bus(cn)) continue;
             double best_d = 1e300, bpx = 0, bpy = 0, bqx = 0, bqy = 0;
@@ -111,6 +127,7 @@ StripResult measure_strips(const ChipLayout& L) {
                 const double d = std::hypot(qx - px, qy - py);
                 if (d < best_d) { best_d = d; bpx = px; bpy = py; bqx = qx; bqy = qy; }
             }
+            if (best_d < R.nearest_um) { R.nearest_um = best_d; R.nearest = xn + " - " + cn; }
             if (best_d > kStripSearchUm) continue;
             const int n = std::max(1, int(std::ceil(best_d / 0.05)));
             int ground = 0;
@@ -131,13 +148,14 @@ StripResult measure_strips(const ChipLayout& L) {
 }
 }  // namespace
 
-// the measurement itself, on a hand-made layout: an XY pad and a coupler pad 30 um apart, each in its cut-out, with a ground
-// strip of `strip` um left between the cut-outs (0: the cut-outs merged, as after the ground-sliver fill)
-static StripResult synthetic_strip(double strip) {
+// the measurement itself, on a hand-made layout: a drive-line pad (XY, or FQ for the combined line) and a coupler pad 30 um
+// apart, each in its cut-out, with a ground strip of `strip` um left between the cut-outs (0: the cut-outs merged, as
+// after the ground-sliver fill)
+static StripResult synthetic_strip(double strip, const char* line = "XY0") {
     ChipLayout L; L.outline = {0, 0, 200, 100};
     const double cut = 8, gap = 30;                                    // cut-out ring around a pad; pad-to-pad distance
     const Rect xy{40, 40, 60, 60}, cp{60 + gap, 40, 80 + gap, 60};
-    L.islands.push_back({"XY0", {xy}}); L.islands.push_back({"C0-1", {cp}});
+    L.islands.push_back({line, {xy}}); L.islands.push_back({"C0-1", {cp}});
     const double mid = 0.5 * (xy.x1 + cp.x0);
     const double e0 = mid - 0.5 * strip, e1 = mid + 0.5 * strip;       // ground between e0 and e1; etch either side
     const double y0 = 40 - cut, y1 = 60 + cut;
@@ -146,21 +164,30 @@ static StripResult synthetic_strip(double strip) {
     return measure_strips(L);
 }
 static void selftest_strip() {
-    for (double w : {0.0, 2.0, 3.9, 4.0, 6.0, 10.0}) {
-        const auto r = synthetic_strip(w);
-        GATE(r.pairs == 1 && std::abs(r.min_um - w) < 0.06, "gate self-test: a %.1f um strip measured as %.2f um (%d pairs)", w, r.min_um, r.pairs);
-        GATE((r.below == 0) == (w >= kGateStripUm), "gate self-test: a %.1f um strip must %s the %.1f um gate", w, w >= kGateStripUm ? "pass" : "fail", kGateStripUm);
-    }
+    for (const char* line : {"XY0", "FQ0"})
+        for (double w : {0.0, 2.0, 3.9, 4.0, 6.0, 10.0}) {
+            const auto r = synthetic_strip(w, line);
+            GATE(r.pairs == 1 && std::abs(r.min_um - w) < 0.06, "gate self-test (%s): a %.1f um strip measured as %.2f um (%d pairs)", line, w, r.min_um, r.pairs);
+            GATE((r.below == 0) == (w >= kGateStripUm), "gate self-test (%s): a %.1f um strip must %s the %.1f um gate", line, w, w >= kGateStripUm ? "pass" : "fail", kGateStripUm);
+        }
 }
 
 static void print_strip(const char* name, const StripResult& R, int slivers_filled) {
-    std::printf("  %s: %d XY-to-coupler/bus pairs within %.0f um, narrowest ground strip %.2f um (%s), %d below %.1f um, %d sliver fills\n",
-                name, R.pairs, kStripSearchUm, R.pairs ? R.min_um : 0.0, R.worst.c_str(), R.below, kGateStripUm, slivers_filled);
+    std::printf("  %s: drive lines %s (%d, against %d coupler / bus islands); %d pairs within %.0f um, narrowest ground strip %.2f um (%s), %d below %.1f um; "
+                "nearest drive-line-to-coupler/bus metal %.1f um (%s); %d sliver fills\n", name, R.drive.c_str(), R.drive_lines, R.pads, R.pairs, kStripSearchUm,
+                R.pairs ? R.min_um : 0.0, R.pairs ? R.worst.c_str() : "-", R.below, kGateStripUm, R.nearest_um < 1e299 ? R.nearest_um : 0.0, R.nearest.c_str(), slivers_filled);
+    if (R.drive_lines > 0 && R.pads > 0 && R.pairs == 0)
+        std::printf("    no drive line comes within %.0f um of a coupler or bus pad: no ground strip there can be narrower than %.1f um\n", kStripSearchUm, kGateStripUm);
     for (const auto& line : R.first) std::printf("    %s\n", line.c_str());
 }
+// The gate is vacuous when the chip has no drive line or no coupler / bus island (renamed islands, a broken assembly):
+// a setup failure. Drive lines that all keep further than kStripSearchUm from every coupler and bus pad are not: the
+// combined flux/drive lines do on all three masks (nearest 87-89 um), and then no strip below 4 um can exist.
+static bool vacuous(const StripResult& R) { return R.drive_lines == 0 || R.pads == 0; }
 
 static int run_strip(const std::string& only) {
-    std::puts("[gate_ground_strip] ground strip between each XY line and each coupler / bus pad within 60 um, final mask, at least 4 um");
+    std::puts("[gate_ground_strip] ground strip between each drive line (XY, or the combined flux/drive line FQ where there are no XY lines; owner's "
+              "decision of 3 Dec 2026) and each coupler / bus pad within 60 um, final mask, at least 4 um");
     selftest_strip();
     GATE(DrcRules{}.etch_min_space_um >= kGateStripUm, "library ground-sliver threshold %.2f um is below the %.1f um gate", DrcRules{}.etch_min_space_um, kGateStripUm);
     std::vector<Chip> wanted;
@@ -178,7 +205,7 @@ static int run_strip(const std::string& only) {
         s.loaded = true;
         measured.push_back(s);
         print_strip(c.name, s.R, s.slivers_filled);
-        GATE(s.R.pairs > 0, "%s: no XY line within %.0f um of a coupler or bus pad: the gate would be vacuous (island names or geometry changed?)", c.name, kStripSearchUm);
+        GATE(!vacuous(s.R), "%s: %d drive lines, %d coupler / bus islands: the gate would be vacuous (island names or assembly changed?)", c.name, s.R.drive_lines, s.R.pads);
     }
     // A crash or setup failure (self-test, looser library threshold, missing cells, vacuous chip) must not
     // print GATE_VIOLATION, or PASS_REGULAR_EXPRESSION would hide it.
@@ -186,7 +213,7 @@ static int run_strip(const std::string& only) {
     for (const auto& s : measured) {
         if (!s.loaded || s.R.pairs == 0) continue;
         const bool ok = (s.R.below == 0);
-        GATE(ok, "%s: %d XY-to-coupler/bus ground strips narrower than %.1f um (narrowest %.2f um, %s); e.g. %s", s.name, s.R.below, kGateStripUm, s.R.min_um,
+        GATE(ok, "%s: %d drive-line-to-coupler/bus ground strips narrower than %.1f um (narrowest %.2f um, %s); e.g. %s", s.name, s.R.below, kGateStripUm, s.R.min_um,
              s.R.worst.c_str(), s.R.first.empty() ? "-" : s.R.first.front().c_str());
         if (setup_ok && !ok)
             std::printf("GATE_VIOLATION ground_strip %s %.2f\n", s.name, s.R.min_um);
@@ -195,8 +222,8 @@ static int run_strip(const std::string& only) {
 }
 
 // Report-only: print the same widths as the hard gate, and pass unless the measurement itself cannot be made
-// (missing cell file, a broken ruler, or no XY-to-coupler/bus pair to measure). A strip below 4 um is reported,
-// not failed, so the numbers stay visible in CI while gate_ground_strip is an expected failure.
+// (missing cell file, a broken ruler, or no drive line or no coupler / bus island). A strip below 4 um is reported, not
+// failed, so the numbers stay visible in CI whatever the gate's state.
 static int run_measure() {
     std::puts("[gate_strip_measure] fill-proof ground-strip widths on the final mask of AF-17, BF-49, GF-97 (report only)");
     selftest_strip();
@@ -206,7 +233,7 @@ static int run_measure() {
         const auto L = assemble_chip(c.D, C);
         const auto R = measure_strips(L);
         print_strip(c.name, R, L.slivers_filled);
-        GATE(R.pairs > 0, "%s: no XY line within %.0f um of a coupler or bus pad: nothing to measure (island names or geometry changed?)", c.name, kStripSearchUm);
+        GATE(!vacuous(R), "%s: %d drive lines, %d coupler / bus islands: nothing to measure (island names or assembly changed?)", c.name, R.drive_lines, R.pads);
     }
     return g_fail ? 1 : 0;
 }

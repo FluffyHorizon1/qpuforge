@@ -510,6 +510,27 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   are registered with `FAIL_REGULAR_EXPRESSION "FAIL "` and without the `expected_fail` label, and pass on exit 0. As
   expected failures they had printed no `GATE_VIOLATION` line on this branch, so CTest reported them as failed.
   Thresholds unchanged.
+- **Gates re-pointed to the combined flux/drive line (owner's decision, 3 Dec 2026).** The masks have no XY lines
+  (each qubit is driven through its flux line), so three gates that read the XY lines are re-pointed. Thresholds
+  unchanged.
+  - `gate_ground_strip` / `gate_strip_measure` (4 µm, 60 µm search distance) measure the ground strip between each
+    combined flux/drive line (`FQ<n>`) and each coupler or bus pad, or between XY lines and those pads on a chip
+    that has XY lines. No combined line comes within 60 µm of a coupler or bus pad on AF-17, BF-49 or GF-97
+    (nearest metal 87–89 µm), so no strip there can be narrower than 4 µm. The gate is met and prints the nearest
+    distance. It is vacuous, and fails as a setup error, only when a chip has no drive line or no coupler/bus
+    island. Before, a chip with no pair within 60 µm failed as vacuous. `gate_ground_strip` is now a normal gate
+    (`FAIL_REGULAR_EXPRESSION "FAIL "`, no `expected_fail`), also in sanitizer builds (AF-17 only).
+  - `gate_drive_crosstalk` (10 %) reads the crosstalk solve (`line_budget_crosstalk`): the drive the
+    representative measure and data qubits' lines put on every coupled neighbour, through the common-mode mutual
+    of the flux solve, against the neighbour's own. Before, it read the XY lines' capacitive crosstalk, which is 0
+    without XY lines. `line_budget_crosstalk` now solves every coupled neighbour; it solved the two nearest the
+    line's pad before (the owner decided on 3 Dec 2026 that the 10 % gate covers every coupled neighbour). On the
+    committed masks: AF-17 158 % (FQ5 → Q8), BF-49 80 %, GF-97 80 %. Still an expected failure.
+  - `gate_coupler_t1` (10×) reads the T1 limit of the representative coupler through its own flux line (common
+    mode, `LineBudget::ratio_coupler_flux`). Before, it read the T1 limit through the XY lines, which is unbounded
+    without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4×. Still an expected failure (BF-49, GF-97).
+  - `gate_lines_measure` runs the crosstalk solve too: about 700 s for the three chips on 4 threads (TIMEOUT 600 →
+    1800 s).
 - **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
   jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
   check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the

@@ -41,22 +41,27 @@ constant of 30–100 ns costs each CZ of the Alpha-1 v1.1 cycle 1.3e-3 when the 
 
 | Layer | Module | What it does |
 |---|---|---|
-| Union-find decoder | `unionfind.hpp`, `qec.hpp` | Weighted union-find (Delfosse-Nickerson growth, peeling), `DecodeMethod::UnionFind`, `qpuforge qec --decoder uf`: the real-time candidate; exact matching stays the reference. On Gamma-1 (14 rounds, same syndromes) its logical error per round is 0.98-1.10x the exact decoder's at d = 3, 5 and 7 |
-| Streaming union-find | `unionfind.hpp`, `qec.hpp` | Sliding-window decoding over rounds (`StreamingUnionFind`, `qpuforge qec --decoder uf-stream --window W --commit C`): each window is decoded with the later rounds as a boundary, and its first C rounds are committed. At d = 7 (50 rounds) it gives 1.16x batch union-find's failures for 10/5 windows and 1.05x for 20/10. The window must extend about d rounds past the commit region |
-| Heralded leakage | `qec.hpp` | 3-state readout of the measure qubits (`HeraldSpec`: herald fidelity, false-herald rate); the decoder lowers the weights of the edges of the heralded qubit's round, with exact matching on the per-shot re-weighted graph (`decode_scaled`). `qpuforge qec --herald`. With the leakage-removing reset on Gamma-1 d = 7: -10% logical error at the chip's own leakage, -46% at 10x |
+| Union-find decoder | `unionfind.hpp`, `qec.hpp` | Weighted union-find (Delfosse-Nickerson growth, peeling), `DecodeMethod::UnionFind`, `qpuforge qec --decoder uf`: the real-time candidate; exact matching stays the reference. On Gamma-1 (14 rounds, same syndromes) its logical error per round is 1.00-1.13x the exact decoder's at d = 3, 5 and 7 |
+| Streaming union-find | `unionfind.hpp`, `qec.hpp` | Sliding-window decoding over rounds (`StreamingUnionFind`, `qpuforge qec --decoder uf-stream --window W --commit C`): each window is decoded with the later rounds as a boundary, and its first C rounds are committed. At d = 7 (50 rounds) it gives 1.08x batch union-find's failures for 10/5 windows and 1.01x for 20/10. The window must extend about d rounds past the commit region |
+| Heralded leakage | `qec.hpp` | 3-state readout of the measure qubits (`HeraldSpec`: herald fidelity, false-herald rate); the decoder lowers the weights of the edges of the heralded qubit's round, with exact matching on the per-shot re-weighted graph (`decode_scaled`). `qpuforge qec --herald`. With the leakage-removing reset on Gamma-1 d = 7: -10% logical error at the chip's own leakage, -40% at 10x |
 | Impact veto | `qec.hpp` | Per-shot impact injection at a random time and place (`ImpactSpec`, deterministic per (seed, shot)), a sliding space-time window veto calibrated to a false-veto rate (`VetoSpec`, `calibrate_veto`), and the floor over the burst profile with the veto (`burst_floor_veto`). `qpuforge qec --bursts --veto` |
+| Linear-time setup | `qec.hpp` | Single-fault enumeration is linear in the number of rounds (per-qubit tails from each measurement cut): Gamma-1 d = 7 at 50 rounds in 1.3 s against 42 s for the 0.4 routine, identical output |
 | Linear-time setup | `qec.hpp` | Single-fault enumeration is linear in the number of rounds (per-qubit tails from each measurement cut): Gamma-1 d = 7 at 50 rounds in 1.4 s against 44 s for the 0.4 routine, identical output |
+| Derived herald weights | `qec.hpp` | `HeraldSpec::derived`, `qpuforge qec --herald --herald-weights derived` (opt-in; the fixed factors stay the default): the weights of the edges a herald points at come from the frame simulator's leakage model (one excitation followed through the circuit: where it started, what it did to each CZ partner, how long the removal scheme lets it last) instead of fixed factors. Gamma-1, 14 rounds, same syndromes, exact matching, failures without heralds / fixed factors / derived: d = 5 at the chip's leakage 225 / 226 / 207, d = 7 at 10x leakage 375 / 227 / 199 (200,000 shots; derived against fixed, shot by shot, -28 ± 8.2). At d = 3 and the chip's leakage the fixed factors are worse than no heralds (1177 against 1111, +66 ± 13.0 shot by shot); the derived weights are better (1092, -19 ± 6.2) |
+| Data-qubit leakage herald | `qec.hpp` | `LeakageSpec::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived --dqlr-herald`: DQLR leaves a data qubit's leakage on its measure qubit, whose next 3-state readout heralds it. Measured result: negative. The heralds remove 36-59% of that scheme's failures at 10x leakage, but with heralds the transfer is never better than DQLR that dumps the leakage on a resolved difference. Compared shot by shot, the dump is better in all four cases at 10x leakage (d = 7, data qubits leaking: 94 failures against 146, +52 ± 14.2) and in one of the four at the chip's own leakage; the other three are level or not resolved. A measure qubit leaked for a round costs more than the herald recovers. Off by default |
+| Decoder operation model | `unionfind.hpp`, `qec.hpp` | Operation counters in the union-find decoders (`UFOpCounts`; the plain decode pays nothing), `run_stream_profile`, and two stated hardware cost models at 250 MHz (`UFCostModel`). **A model, not hardware.** Gamma-1 d = 7 at its own noise, window 10 / commit 5, cycles per committed round (mean / 99.9th / max) against a round of 183 cycles: serial block-RAM design 142 / 2083 / 22157, largest backlog seen 1205 rounds; parallel cluster growth 10.8 / 58 / 173, largest backlog seen 4.7 rounds (in 50,000 shots, about 1.9 s of chip time; not bounds). An isolated-pair pre-decoder clears 30% of those windows (31% of those with defects), does not shorten the tail of the cost per window and costs logical errors at d = 7 (85 -> 115 failures on the same syndromes, +30 ± 7.1) |
 
-Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decoder_study.cpp`). Design notes:
+Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decoder_study.cpp`); for the last three rows
+[`results/decoder_study2.txt`](results/decoder_study2.txt) (`examples/decoder_study2.cpp`). Design notes:
 [`docs/design/`](docs/design/).
 
 ### Unreleased: lattice surgery
 
 | Layer | Module | What it does |
 |---|---|---|
-| Lattice surgery | `surgery.hpp` | Several surface-code patches on one lattice with merge and split schedules: logical ZZ and XX measurement between two patches and the three-patch logical CNOT, with detectors and observables across the merge and split boundaries, Pauli-frame corrections, a stabiliser-tableau check of the noiseless circuit, one exact matching decoder per observable and the memory experiments' noise model. With Beta-1 physics the ZZ outcome is wrong in 0.74 % of measurements at d = 3 and 0.14 % at d = 5; a CNOT on \|00⟩ gets some output wrong in 2.7 % and 0.71 % of runs (`results/surgery_study.txt`, [design note](docs/design/lattice-surgery.md)) |
-| Joint and correlated decoding | `surgery.hpp` | One decoder pass for all observables of an operation: exact matching or union-find on one graph whose edges carry an observable mask (`SurgeryDecoder::Joint`, `JointUF`; `qpuforge surgery --decoder joint`). On 1,600,000 shots it gives the same prediction as the separate decoders in every shot, in 1.9–3.4× less decode time. A two-pass correlated decoder (`Correlated`) uses the detectors of both Pauli types: at d = 5 with Beta-1 physics it lowers the CNOT's "some output wrong" from 0.71 % to 0.42 %, at 12 times the decode time of joint matching (184 µs per shot against 15 µs), so it is an offline reference, not a real-time candidate |
-| Routing strips | `surgery.hpp` | ZZ, XX and the CNOT between patches that are not adjacent, through a straight routing strip of chosen length that is merged with both patches and read out at the split (`gap`; `qpuforge surgery --gap 3`). The strip adds no rounds and 2d qubits per row. The error of the merge outcome grows about linearly with the strip: at d = 5 with Beta-1 physics the ZZ outcome is wrong in 0.14 % of measurements for adjacent patches and 0.45 % through a strip of 7, and a CNOT on \|00⟩ gets some output wrong in 0.71 % and 1.82 % of runs |
+| Lattice surgery | `surgery.hpp` | Several surface-code patches on one lattice with merge and split schedules: logical ZZ and XX measurement between two patches and the three-patch logical CNOT, with detectors and observables across the merge and split boundaries, Pauli-frame corrections, a stabiliser-tableau check of the noiseless circuit, one exact matching decoder per observable and the memory experiments' noise model. The qubits that join at a merge are prepared just in time. With Beta-1 physics the ZZ outcome is wrong in 0.72 % of measurements at d = 3 and 0.15 % at d = 5; a CNOT on \|00⟩ gets some output wrong in 2.5 % and 0.62 % of runs (`results/surgery_study.txt`, [design note](docs/design/lattice-surgery.md)) |
+| Joint and correlated decoding | `surgery.hpp` | One decoder pass for all observables of an operation: exact matching or union-find on one graph whose edges carry an observable mask (`SurgeryDecoder::Joint`, `JointUF`; `qpuforge surgery --decoder joint`). On 1,600,000 shots it gives the same prediction as the separate decoders in every shot, in 1.9–3.7× less decode time. A two-pass correlated decoder (`Correlated`) uses the detectors of both Pauli types: at d = 5 with Beta-1 physics it lowers the CNOT's "some output wrong" from 0.62 % to 0.40 %, at 11 times the decode time of joint matching (164 µs per shot against 14.5 µs), so it is an offline reference, not a real-time candidate |
+| Routing strips | `surgery.hpp` | ZZ, XX and the CNOT between patches that are not adjacent, through a straight routing strip of chosen length that is merged with both patches and read out at the split (`gap`; `qpuforge surgery --gap 3`). The strip adds no rounds and 2d qubits per row. The error of the merge outcome, and of the logical that crosses the strip, grows about linearly with the strip: at d = 5 with Beta-1 physics the ZZ outcome is wrong in 0.15 % of measurements for adjacent patches and 0.42 % through a strip of 7, and a CNOT on \|00⟩ gets some output wrong in 0.62 % and 1.09 % of runs |
 | Chip account | `surgery_study` | Two d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines when adjacent and 169 qubits with a strip of 7; the three patches of a CNOT need 169 to 289 qubits. The 8-frequency plan and the 16 CZ calibrations of Beta-1 cover every lattice without a frequency collision. No layout or mask |
 
 ### What's new in v0.4
@@ -87,13 +92,14 @@ Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decod
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-./build/test_qpuforge          # 541 validation checks (~15 min on 4 cores); or: ctest --test-dir build -LE smoke
+./build/test_qpuforge          # 717 validation checks (~19 min on 4 cores); or: ctest --test-dir build -LE smoke
 ./build/test_qpuforge matching bursts   # selected groups by name (--list prints the names)
 ./build/alpha1_v11_review      # Alpha-1 v1.1 review  -> designs/alpha1-v11/alpha1_v11_review.json
 ./build/beta1_review           # Beta-1 review        -> designs/beta1/beta1_review.json
 ./build/gamma1_review          # Gamma-1 review       -> designs/gamma1/gamma1_review.json
 ./build/surgery_study          # lattice surgery      -> results/surgery_study.{txt,json}
 ./build/flux_distortion_study  # flux-line requirements -> results/flux_distortion_study.{txt,json}
+./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
 python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data (also: gamma)
 ```
 
@@ -170,7 +176,7 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 | Correlated errors | Logical-error floor from high-energy impacts | Chip-wide excess decay / dephasing with exponential recovery, sampled at a ladder of severities and integrated over the burst |
 | Hardware gate | Roadmap criteria from a measured-data file; model versus measurement | Measured parameters replace predicted ones; gate errors are split into decoherence, leakage and control parts; the memory experiment is re-simulated |
 
-## Validation (`tests/test_qpuforge.cpp`, 541 checks, all passing)
+## Validation (`tests/test_qpuforge.cpp`, 717 checks, all passing)
 
 * 1q native decomposition: 3,016 unitaries, worst error 8e-16.
 * Transmon spectra vs an independent numpy phase-grid solver (≤ 2e-4 GHz). Charge dispersion and ⟨0|n|1⟩ vs Koch et al.
@@ -197,6 +203,11 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   (36.2 vs 34.9 MHz). The designed g12 nulls the parked exchange (< 1e-5 MHz). Calibrated CZ: 40 ns, 1−F = 1.0e-4,
   leakage 6.6e-5, |φ−π| < 2e-3. Halving dt changes F by 6e-7. With 4/4/4 levels, one more coupler level changes the CZ
   phase by 6e-5 rad and one more qubit level by 2e-4 rad. The earlier default of 3 coupler levels was off by 4e-3 rad.
+* CZ with spectators (`spectator.hpp`): with the spectators decoupled, every spectator state reproduces `simulate_cz`
+  (1e-13 in F and leakage, 1e-11 rad, k = 1 and 2), and the deviation falls smoothly as the couplings are scaled to zero.
+  One Landau-Zener passage through a constructed mover-spectator crossing matches π²Δ²/v to 0.03 %, and
+  `calibrate_chip_cz`'s analytic formula is within 1.3 % of two passages. The dense and Chebyshev propagators agree to
+  1e-11; the cap on the summed level number changes F by 6e-9.
 * Flux lines: the partial fractions of a cascade with a low-pass match a step-by-step integration of the sections (8e-7), and
   a section followed by its inverse is the identity. A pulse keeps its area through a line, and two pulses give the sum of
   each. Predistortion at 1 GS/s is exact for one section. The CZ on a drive reproduces `simulate_cz` (3e-16). A slow 1 %
@@ -231,6 +242,16 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * Heralded leakage: matching on a re-weighted graph equals brute force on 300 random cases (to 9e-16); at d = 5 with
   stressed measure-qubit leakage, heralds cut failures from 928 to 694 (exact) and from 984 to 763 (union-find) on
   the same syndromes.
+* Derived herald weights (d = 5 test chip): the leakage model's count of true heralds per shot is within 5% of the
+  sampler's, its 8-round look-back leaves less than 0.05 of a herald unexplained, and on the same syndromes the derived
+  weights give at most 1.02 times the failures of the fixed factors and fewer than 0.8 times those without heralds,
+  with exact matching and with union-find. One streaming window over the whole shot reproduces the batch decoder with
+  heralds exactly, and the per-shot records show the same syndrome on every shot of the three runs.
+* DQLR with heralding: sampler and model agree on the true heralds per shot to within 5%, the heralds lower that
+  scheme's failures by more than 30%, and the flag alone (without DQLR) leaves every shot unchanged.
+* Operation counters: counted and plain decoding agree on 3,000 syndromes, the pre-decoder's corrections clear every
+  syndrome, and the profile runner fails on exactly the shots on which `run_memory_frame` fails. (The counts these
+  three groups print are not in `results/test_output.txt`, which predates them.)
 * Impact veto: impacts without excess noise leave every shot unchanged; a calibrated threshold holds its false-veto
   rate on fresh data; the veto catches 69% of chip-wide impacts at d = 5 and removes most of their excess error.
 * Memory-X: noiseless runs are deterministic, the detector error model is graph-like, and every single fault is
@@ -249,12 +270,14 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   measurement on |00⟩ |01⟩ |10⟩ |11⟩ |++⟩ |+−⟩ |−+⟩ |−−⟩ (d = 3, 5) and for the CNOT on Z-, X-basis and Bell-pair inputs.
   A reference-qubit process check passes for Z- and X-basis patches. A single patch through the surgery engine
   reproduces the memory experiment shot for shot, with and without leakage, and its chip equals Beta-1 at d = 3. The
-  d = 3 detector error models have no undetectable logical faults, and every single fault is corrected except a few
-  coherent-ZZ crosstalk terms that straddle two rounds (total probability at most 2.1e-7).
-  The joint decoder's graph agrees with the per-observable graphs pair by pair, and on the same shots it reproduces
-  the separate decoders. Through routing strips (lengths 3 and 5) the tableau checks pass for ZZ, XX and the CNOT,
+  d = 3 detector error models have no undetectable logical faults, and with the joining qubits prepared just in time
+  every single fault is corrected (prepared as soon as possible, a few coherent-ZZ crosstalk terms that straddled two
+  rounds were not, total probability at most 2.1e-7). The joint decoder's graph agrees with the per-observable graphs
+  pair by pair and fault by fault, on the same shots it reproduces the separate decoders, and every decoder tally equals
+  a shot-by-shot recount. Through routing strips (lengths 3 and 5) the tableau checks pass for ZZ, XX and the CNOT,
   including the reference-qubit process check; removing the strip's closing detectors or a strip qubit from a logical
-  is caught.
+  is caught, and the adjacent-patch circuits are frozen by a digest. Just in time, no joining qubit is prepared before
+  the rest of its region has finished the phase before, and nothing moves earlier than as soon as possible.
 * Materials sidecar (`forge.materials.v0`, `materials.hpp`, [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md)): the
   placeholder file exactly as atomforge writes it leaves Alpha-1 v1.1 unchanged. Sidecar values of Q_dielectric and the
   junction gap reach `analyze()`: T1_diel matches 2πf/Q to 1e-12 and E_J scales with the gap. The loss tangent becomes
@@ -305,8 +328,13 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
   1/f flux noise at the excursion point is added analytically (quasi-static). Spectator crossings use a Landau-Zener
   estimate, not a many-qubit pulse simulation.
 * Leakage is modelled at the frame level (flags, phase scrambling, transport, seepage, removal), not with 3-level
-  dynamics in the QEC circuits. Heralded leakage (3-state readout) covers the measure qubits only, and the decoder
-  uses fixed weight factors for heralded edges, not a posterior from the leakage model.
+  dynamics in the QEC circuits. Heralds come from the measure qubits' 3-state readout only; data-qubit leakage is seen
+  when it reaches a measure qubit (by transport, or by the DQLR transfer, which with heralds is never better than DQLR
+  that dumps the leakage on a resolved difference). The derived
+  herald weights are first order in the leakage, treat each herald on its own, and add no leakage prior to shots
+  without heralds (`docs/design/derived-herald-weights.md`).
+* The FPGA figures for the streaming decoder are operation counts of the software decoder priced by two assumed
+  hardware models (`docs/design/streaming-union-find-fpga.md`). Nothing was synthesised or run on hardware.
 * **No layout in this repository is fabrication-ready.** All three chips are DRC- and connectivity-clean in the model;
   airbridges, EM and inductance are not verified, and no foundry DRC deck has been run. A review of the connectivity
   work found open electrical problems (shared ground bridge, flux lines that cannot tune the SQUIDs, coupler-dominated
@@ -338,8 +366,8 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
 * Pauli-frame QEC model: accurate for incoherent noise. Strong coherent ZZ (tens of kHz and up) is under-counted, so use
   `--statevector` to cross-check such designs.
 * Setting up a memory experiment is linear in the number of rounds for the fault enumeration, but the matching
-  decoder's all-pairs shortest paths cost the cube of the detector count (Gamma-1, d = 7: whole setup 1.4 s at 25
-  rounds, 3.9 s at 50, on four threads).
+  decoder's all-pairs shortest paths cost the cube of the detector count (Gamma-1, d = 7: whole setup 1.5 s at 25
+  rounds, 4.2 s at 50, on four threads).
 * Results from before v0.4 with more than 22 defects in a shot used a greedy decoder fallback and were pessimistic. The
   design reviews in this repository have been re-run with the exact decoder, except the historical Alpha-1 v1.0 review.
 * The statevector backend is practical to about 26–28 qubits; the Pauli-frame backend handles d = 5–7 easily.
@@ -349,12 +377,14 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
 See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on the tooling side:
 
 1. Full-wave/FEM cross-check of the cells; participation ratios → TLS-limited T1 per element.
-2. Multi-qubit pulse simulation of spectator crossings; a net-zero (bipolar) CZ and a flux-line term in the calibration
-   (the line model and its study are in `fluxline.hpp`).
-3. An operation-count model of the streaming union-find decoder for the FPGA; for lattice surgery, routes with bends
-   and a router for more than three patches, a correlated decoder fast enough for real time, and a layout for the
-   patches and their routing region.
-4. Data-qubit leakage heralding, and herald weights derived from the leakage model.
+2. Simultaneous CZs on neighbouring pairs and flux-line tails in the spectator model (the single-CZ spectator model and
+   its opt-in budget term are in `spectator.hpp`, docs/design/cz-spectators.md); a net-zero (bipolar) CZ and a
+   flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
+3. For the streaming union-find decoder: a synthesis of the parallel-growth design to test the timing assumptions of
+   its cost model, and its tail under bursts. For lattice surgery: routes with bends and a router for more than three
+   patches, a correlated decoder fast enough for real time, and a layout for the patches and their routing region.
+4. A herald of data-qubit leakage that does not leave a measure qubit leaked for a round (a second readout after the
+   DQLR pulse), and a leakage prior in the detector error model for shots without heralds.
 5. Materials loop: atomforge → DFT for junction barriers, oxides and TLS defects. Loss tangents → Q → T1.
 6. Dear ImGui/ImPlot front-end; GPU kernels for 30+ qubit statevector emulation.
 

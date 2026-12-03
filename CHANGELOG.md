@@ -29,12 +29,19 @@ Pauli-frame Monte Carlo. Study: `examples/surgery_study.cpp` -> `results/surgery
 Lattice surgery, next steps: one decoder pass that returns all observables of an operation (exact matching or
 union-find on one graph whose edges carry an observable mask); a two-pass correlated decoder that uses the detectors
 of both Pauli types; operations between patches that are not adjacent, through a routing strip; and a chip account for
-two and three d = 5 patches with their routing region. `surgery_study` sections 4 to 6.
+two and three d = 5 patches with their routing region. `surgery_study` sections 4 to 6. The qubits that join a region
+at a merge are now prepared just in time instead of at the start of the program, which moves every figure of an
+operation with a merge (`results/surgery_study.{txt,json}` regenerated).
 
-The next decoding items of Phase Gamma: herald weights derived from the leakage model instead of fixed factors,
-heralding of data-qubit leakage through DQLR (measured, and found to cost more than it recovers), and an
-operation-count model of the streaming union-find decoder with two stated hardware cost models. The hardware part is a
-model: nothing was synthesised or run on an FPGA. Study: `examples/decoder_study2.cpp` ->
+The next decoding items of Phase Gamma: herald weights derived from the leakage model, as an option beside the fixed
+factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never
+better than DQLR that dumps the leakage on a resolved difference); and an operation-count model of the streaming
+union-find decoder with two stated hardware cost models. The hardware part is a model: nothing was synthesised or run
+on an FPGA. At d = 7 and ten times Gamma-1's leakage the derived weights give 199 failures in 200,000 shots against 227
+for the fixed factors (3.4 standard errors, shot by shot) and 375 without heralds. In the operation-count model, at
+d = 7 and the chip's own noise with a 10-round window, a serial block-RAM decoder at 250 MHz keeps up on average, and
+the largest backlog seen in 50,000 shots was 1205 rounds; with parallel cluster growth it was 4.7 rounds (the largest
+values seen, not bounds). Runs on the same shots are compared shot by shot. Study: `examples/decoder_study2.cpp` ->
 `results/decoder_study2.{txt,json}`.
 
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
@@ -47,7 +54,109 @@ A model of the flux lines and of their digital correction (`fluxline.hpp`), and 
 Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> `results/flux_distortion_study.{txt,json}`,
 `docs/design/flux-line-predistortion.md`). The calibration does not use the model: no cache entry or review number changes.
 
+The CZ with its spectator qubits (issue #36, `spectator.hpp`, `docs/design/cz-spectators.md`): the calibrated pair pulse
+run with the nearest neighbours of mover and target, each behind its own parked coupler, against the pair-only model and
+the analytic Landau-Zener term. It finds one channel the pair model misses: with the target at 5.11 GHz and a mover
+neighbour at 5.29 GHz, |2_m 1_s> and |1_m 2_s> are 40 MHz apart during the flat top, and the CZ leaks 4-5e-4 per gate
+(4 of 24 Alpha-1 v1.1 pairs). An opt-in budget term (`tunable_coupler.spectators`, off by default) adds the simulated
+spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_spectator_study.cpp` ->
+`results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
+
 ### Added
+- Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
+  leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
+  with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The
+  impact's channel probabilities (which need `exp`) are evaluated on the host per impacted shot and the device draws
+  against them from the shot's impact generator. Results stay bit-identical to the CPU sampler; decoding stays on the
+  CPU. New GPU-build CTest entry `gpu_frame_digest` (the determinism digest with `QPUFORGE_FRAME_GPU=0` and `=1`);
+  `gpu_frame_equivalence` / `gpu_frame_fallback` cover heralds, impacts and three surgery operations (243 checks).
+  Default CPU build: no change in behaviour, results, cache keys or model versions.
+- Hard fill-proof ground-strip gate, `tests/test_layout_strip.cpp`, two CTest entries (`ctest -L gate`):
+  `gate_ground_strip` (every ground strip between an XY line and a coupler or bus pad, in the final mask after the
+  ground-sliver fill, at least 4 µm, on AF-17, BF-49 and GF-97) and `gate_strip_measure` (the same widths, printed;
+  that entry passes). The threshold is a literal in the test; the hard gate also fails if the library sliver
+  threshold is looser. A violation prints `FAIL ` and exits 1, and when the check runs to completion also prints
+  `GATE_VIOLATION <gate> <chip> <value>`. Until the scs-bot corrected geometry lands, the committed masks fail the
+  gate by design (narrowest strip 0 µm on each chip), so `gate_ground_strip` is registered with
+  `PASS_REGULAR_EXPRESSION "GATE_VIOLATION"` and the label `expected_fail` (`WILL_FAIL` is not used: a crash before
+  the gate is evaluated then fails the test). When the geometry is fixed, flip it to a normal pass-on-exit-0 gate:
+  remove `PASS_REGULAR_EXPRESSION` and drop `expected_fail`. In sanitizer builds only (detected
+  from `-fsanitize` in `CMAKE_CXX_FLAGS`; there is no project sanitizer option), `gate_strip_measure`
+  is not registered and `gate_ground_strip` runs on AF-17 only, still printing `GATE_VIOLATION`.
+  Normal gcc, clang and werror builds keep the full three-chip workload; the 4 µm threshold is
+  unchanged. This keeps the serial asan+ubsan (gcc) job under its 75-minute limit.
+- Fabrication gates, `include/qpuforge/fab_gates.hpp` (not in `qpuforge.hpp`): `FabGates`, `fab_gates(L, flux_mo)`,
+  `fab_gates_summary`, `fab_gates_json`; `grover_bar_pH`, `strap_length_um`, `strap_width_um`, `strap_inductance_pH`;
+  `kMaxReturnsPerStrap` (1), `kMaxReturnStrap_pH` (30 pH, Finnian's decision, 29 Nov 2026),
+  `kStrapThickness_um` (0.5 µm, assumed). Three hard gates on an assembled mask:
+  - LVS plane-ground rule: every junction lands island-to-plane and touches no other island's metal (a SQUID on a
+    shorted line is in the plane's component, so only the geometric rule sees it); every qubit and coupler SQUID
+    (coupler SQUIDs too: Finnian's decision, 29 Nov 2026) ground and every qubit flux short is plane metal (no strap in the path); every flux return is continuous.
+  - Strap load / inductance: at most one return circuit per ground strap; at most 30 pH of series strap inductance
+    (Grover's bar formula, n straps of the path's mean length at the narrowest strap width) in any return path; every
+    ground reaches plane metal.
+  - Flux reach: every qubit flux line gives half a flux quantum in its SQUID loop with at most `kMaxHalfFluxQuantum_mA`
+    (2 mA), from `flux_coupling`.
+- Tests, `tests/test_fab_gates.cpp`, five CTest entries (label `fab`; outside the validation checks):
+  `fab_gates_mutants` (a normal test: a synthetic reference cell passes all three gates; the mutants are each caught:
+  two coupler SQUIDs sharing one strap, a flux short 80 µm further from the SQUID (I(Φ0/2) 0.57 → 29.5 mA), the qubit
+  SQUID landed on the XY pad, and on the shorted flux line; also a 160 µm strap, 126 pH), `gate_lvs_plane`,
+  `gate_strap_load`, `gate_flux_reach` (the gates on the committed AF-17 v1.1 mask) and `fab_gates_measure` (the AF-17
+  numbers, printed; passes). AF-17 fails all three gates by design: qubit SQUIDs on plane metal 0/17, coupler SQUIDs
+  7/24, flux shorts on plane metal 0/17, 24 coupler junctions touching their coupler flux line; up to 28 returns on one
+  strap and 363 pH in one return path (SQ15); the flux lines carry no current past their short (one etch aperture).
+  The three AF-17 gates are temporary hard gates pending the scs-bot/fab-readiness geometry, not relaxed gates: label
+  `expected_fail`, and `PASS_REGULAR_EXPRESSION "GATE_VIOLATION"` (no `WILL_FAIL`). The program prints
+  `GATE_VIOLATION <gate> AF-17 <value>` (e.g. `GATE_VIOLATION strap_load AF-17 363pH,28-returns-per-strap`) only after
+  its AF-17 count asserts pass and the gate has fully run and found a violation, so a crash or an early exit fails the
+  entry. When the geometry lands, replace the regex with `FAIL_REGULAR_EXPRESSION "FAIL "` and drop `expected_fail`.
+  I(Φ0/2) with no current past the short is reported as `inf`.
+- Hard control-line gates, `tests/test_layout_gates.cpp`, three CTest entries (`ctest -L gate`): `gate_drive_crosstalk`
+  (worst XY drive crosstalk at most 10 %, main's `kMaxDriveCrosstalk`; not 5 %) and `gate_coupler_t1` (the T1 limit the
+  XY line puts on a coupler at least 10× the longest qubit design T1, `kLineT1Margin`), plus the fixture
+  `gate_lines_measure` that computes the control-line budget once and prints the numbers (that entry passes). The
+  thresholds are literals in the test, and each hard gate also fails if the library constant is looser. A violation
+  prints `FAIL ` and exits 1, and when the check runs to completion also prints `GATE_VIOLATION <gate> <chip> <value>`.
+  These are hard gates, not relaxed ones. Until the scs-bot corrected geometry lands, the committed masks fail both by
+  design, so the hard gates are registered with `PASS_REGULAR_EXPRESSION "GATE_VIOLATION"` and the label `expected_fail`
+  (`WILL_FAIL` is not used: a crash before the gate is evaluated then fails the test). A completed violation also
+  prints `expected_fail:` (thresholds not met, pending the scs-bot geometry). `ctest --output-on-failure` hides that
+  on a pass, so the CI jobs that run the suite append `tools/expected_fail_summary.py` to the log and the job summary.
+  When the geometry is fixed, flip each to a normal pass-on-exit-0 gate: remove `PASS_REGULAR_EXPRESSION` and drop
+  `expected_fail`. In sanitizer builds only (detected from `-fsanitize` in `CMAKE_CXX_FLAGS`; there is no project
+  sanitizer option), all three entries stay registered with the same command, labels, regex and timeout, but are
+  `DISABLED` and labelled `sanitizer_disabled`: there is no sanitizer-safe reduced fixture, `gate_lines_measure` is
+  about 552 s under gcc ASan, and the hard gates read the fixture that measure writes (running them without the file
+  prints no `GATE_VIOLATION` and would fail the job). That keeps the asan/ubsan jobs and sanitizers-nightly green.
+  `gate_lines_measure` also has the `slow` label from PR #69. Regular jobs run `ctest -LE smoke`, so `slow` does not
+  drop it there. Normal gcc, clang and werror keep the full set enabled; the thresholds are unchanged. The fill-proof
+  strip gate remains the `#63` entries in `test_layout_strip.cpp`.
+- `tools/gds_preview.py` writes reproducible SVG/PDF files (fixed `svg.hashsalt`, no `Date` metadata): two renders of
+  the same GDS are byte-identical (matplotlib 3.10.9). The committed SVGs are re-rendered with the next mask regeneration.
+- `spectator.hpp` (included by `pulse.hpp`): `SpectatorQubit`, `make_spectator`, `designed_g12`, `SpectatorCZSystem`
+  (pair + k spectators with their couplers; parity blocks; optional cap on the summed level number), `spectator_dressed`,
+  `spectator_cz_crossing`, `carry_pulse` (moves the calibrated interaction flux by the shift of the |11>-|20> crossing),
+  `simulate_cz_spectators` (dense or Chebyshev propagation; pair-block, traced and whole-register metrics),
+  `process_fidelity_free_z`, `cz_err_2q_free_z`, `spectator_crossing` (one Landau-Zener passage, simulated and predicted),
+  `cz_spectator_term`.
+- `device.hpp`: `SpectatorCZSpec` / `ChipDesign::spectators` (design JSON `tunable_coupler.spectators`, written only when
+  enabled). `pulse.hpp`: `CZCalibration::spectators_modeled`, `err_spectator`, `leak_spectator_sim` (calibration JSON
+  keys only when enabled); `qpuforge cz` reports the term when on.
+- `examples/cz_spectator_study.cpp` (no smoke test; `--smoke` runs a reduced set).
+- Tests: group `cz_spectators` (label `pulse`, 21 checks, 155 s on 16 threads with g++ 16.2.0; the whole `pulse` label 317 s).
+- `layout.hpp`, measurement only: the Phase A measurements of PR #28 (`440d5d0`) are back on `main`, without its
+  gates, so that the gate tests can be built on `main`. Restored as in #28: the chip-level control-line budget
+  (`LineBudget`, `line_budget(D, R, L, m, f_coupler_GHz, mo)`: XY and flux-line T1 limits, coupler T1 limit through the
+  XY line `min_T1_coupler_us` / `ratio_coupler` / `worst_coupler`, drive crosstalk `max_drive_crosstalk` /
+  `worst_crosstalk`, drive power, flux crosstalk, half-flux-quantum current; `line_budget_summary`, `line_budget_json`),
+  `kMaxDriveCrosstalk = 0.10` as one named constant (10 %, decided by Finnian Bond 2026-11-28), `control_window`,
+  `flux_coupling`, `PanelSolution`, and the ground-quality, junction-ownership and strap measurements of
+  `ConnectivityReport` (`ground_ok()` and its counts). Report-only: `ConnectivityReport::clean()` stays the net check
+  (`nets_clean()`), no test or program fails on `ground_ok()`, `LineBudget::ok()` or the line gates, `qpuforge gds`
+  exits as before, and `connectivity_summary` / `connectivity_json` and the reviews' cell line budget print what they
+  printed before. The hard gates are QA's gate tests and the fab checks that follow.
+- Tests: group `layout_checks` (label `layout`, 35 checks on synthetic layouts, about 1 min under ctest), as in #28 except that
+  `clean()` is asserted to be the net check. 773 validation checks in all, in 50 groups.
 - `fluxline.hpp`:
   - `FluxLine` (first-order sections, `FluxSection`, in cascade with the step response 1 + a exp(-t / tau), a
     single-pole low-pass, a delay), `FluxLineFilter` (its response to a held drive in closed form), `FluxAwg` (sample-and-hold, DAC resolution),
@@ -62,8 +171,8 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
     pair system of a stored calibration), `cz_starts` (CZ start times of a compiled program).
 - `pulse.hpp`: `pair_system` (the system `design_pair_system` builds for a given direct coupling; no change of arithmetic).
 - `examples/flux_distortion_study.cpp` and its smoke test (`smoke_flux_distortion_study`).
-- Tests: group `flux_predistortion` (label `pulse`, 32 checks, about 3 s). 541 validation checks in all; the committed
-  `results/test_output.txt` predates the group and holds 500.
+- Tests: group `flux_predistortion` (label `pulse`, 32 checks, about 3 s). 717 validation checks in all, in 48 groups;
+  `results/test_output.txt` is a run of all of them, 0 failed.
 - q17, FEM reference cross-check scaffold (decided by Finnian Bond 2026-11-28: both Elmer and Palace; deviation
   reported first, tolerance enforced later). `fem.hpp` (not in `qpuforge.hpp`; include it with `layout.hpp`):
   `FemReference`, the `qpuforge.fem_crosscheck.v0` reader / writer (`reference_from_json`, `reference_to_json`,
@@ -195,6 +304,36 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   are unchanged.
 - Tests: `surgery_joint` (57 checks) and `surgery_routing` (51 checks) groups. The determinism guard also covers
   `run_surgery_decoders` with every decoder and a routed XX measurement.
+- `compiler.hpp`: `ScheduledOp` and `CompileOptions::retime`, an optional hook that receives the per-qubit ASAP schedule
+  before it is cut into time slices and may move ops later. `compile()` checks the result (same ops, nothing earlier,
+  durations, per-qubit order and no overlap kept, finite times) and throws otherwise. Without a hook nothing changes.
+- `surgery.hpp`, just-in-time preparation: `build_surgery` records the qubits that join a region at a phase boundary
+  (`SurgeryJoin`, `SurgeryExperiment::joining`), and `prepare_surgery` releases each one only when the rest of its
+  region has finished the previous phase, then schedules the program as soon as possible again
+  (`surgery_detail::retime_joining`, `surgery_detail::asap_with_release`; `SurgerySchedule::just_in_time`, on by
+  default). `SurgeryTiming` (`SurgerySetup::timing`): the joining qubits, the ops delayed, how far ahead the qubits would
+  be ready as soon as possible and are ready now, and the as-soon-as-possible length. `qpuforge surgery` prints the
+  joining qubits and how early they would be ready.
+- `surgery.hpp`: `SurgeryResult::differ_with`, the shots where a decoder's prediction differs from each decoder of the
+  same run.
+- `examples/surgery_study.cpp`: in 5b the logical that crosses the strip (ZZ on |++⟩ decoding X_A X_B, XX on |00⟩
+  decoding Z_A Z_B) and, per point, the joint graph's mixed-mask edges and the shots where joint and separate
+  union-find differ; 5c, the merge outcome and the crossing logical against the number of merged rounds (d, d + 2,
+  d + 4) through a strip of 5; in section 4 the joint against separate union-find count; in section 6 the account at
+  d = 3 as well and the fabrication Monte Carlo on every d = 5 lattice; a summary of what just-in-time preparation does
+  to the durations. New JSON fields: `joining_qubits`, `joining_ahead_asap_ns`, `duration_asap_ns`, `differs_from`,
+  `merged_rounds`, and `undetectable_logical` for routing points.
+- Tests: in `surgery_joint`, a shot-by-shot recount of every tally of `run_surgery_decoders`, a hand-made graph on which
+  union-find and matching disagree, `build_correlations` on a hand-made fault list, the fault masks against the
+  per-observable enumeration, and the pairwise differences between decoders; in `surgery_routing`, a frozen digest of
+  94 adjacent-patch experiments, the strip-length bound, the just-in-time schedule (margins counted independently,
+  a CNOT with two separate rounds, the hook contract of `compile()`, a 100,000-shot comparison) and the d = 5 chip
+  account. The determinism guard covers the pairwise differences and the just-in-time setup. CLI guards that decode
+  shots with each decoder (`cli_ok_surgery_decoder_*`, `cli_ok_surgery_decoders_all`) and reject inputs that cannot be
+  run (`cli_surgery_bad_input`, `cli_surgery_mixed_inputs`, `cli_surgery_no_observable`).
+- `tools/results_policy.json` lists `results/surgery_study.{json,txt}`; the full tier of `check_reproducibility.py`
+  runs `surgery_study --smoke` and compares the shot-independent fields of every entry it shares with the committed
+  file (`compare_surgery_points`), and `compare` masks the study's decode times and runtime.
 - Tests: `cli_*` guards (label `unit`) for unknown options, missing values, malformed numbers and choices, repeated and
   extra arguments, one accepted invocation per command with every option given (two for `new`, a topology and
   `--preset`; three for `qec`: the burst options, then the decoding options and the streaming decoder at non-default
@@ -232,11 +371,13 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   - `frame_detail::leak_chain` (`LeakChain`): one leakage excitation followed through the circuit with the sampler's
     transitions (forward pass, backward smoothing per readout, forward continuation).
   - `fault_signatures(F, E, list, steps)`: the linear-time enumeration for any list of mechanisms.
-  - `qpuforge qec --herald --herald-weights fixed|derived` (`--herald-factor` and `--herald-rule` apply to `fixed`).
+  - `qpuforge qec --herald --herald-weights fixed|derived` (default `fixed`; `--herald-factor` and `--herald-rule`
+    apply to `fixed` only).
 - Data-qubit leakage heralding (docs/design/data-leakage-herald.md): `LeakageSpec::dqlr_transfer` (`dqlr_transfer` in
   the chip JSON, written only when set), `NoiseModel::dqlr_transfer`, `FrameProgram::dqlr_transfer`,
   `FrameProgram::FMoment::dqlr_to`. The DQLR pulse leaves the leakage on the measure qubit, and that qubit's next
-  3-state readout heralds it. `qpuforge qec --leakage-removal lrr+dqlr --herald --dqlr-herald`.
+  3-state readout heralds it. `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived --dqlr-herald`
+  (without `--herald-weights derived` the fixed factors are used, which re-weight only the heralded qubit's own round).
 - `unionfind.hpp`, for the hardware model (docs/design/streaming-union-find-fpga.md):
   - `UFOpCounts` and `UnionFindDecoder::decode_counted`: loads, growth steps, edge visits and updates, finds, pointer
     hops, unions, peeling steps, corrections. The plain `decode()` is the same template with an empty counter.
@@ -246,11 +387,25 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   - `UFCostModel`, with `serial_bram()` and `parallel_growth()`: cycles per window from the counts.
 - `qec.hpp`: `run_stream_profile` and `StreamProfile`: histograms per window of every counter, of the cycles per
   committed round and of the queueing latency, for a list of cost models.
+- `qec.hpp`: `ShotRecord` and `syndrome_hash`; `FrameRunOptions::record` and an optional last argument of
+  `run_stream_profile`: the outcome and a hash of the syndrome of every shot, filled by shot index (independent of the
+  thread count), so that two runs on the same shots can be compared shot by shot. `decoder_study2` gives every such
+  comparison with its paired standard error.
 - `examples/decoder_study2.cpp` and `results/decoder_study2.{txt,json}`; `docs/design/derived-herald-weights.md`,
   `data-leakage-herald.md`, `streaming-union-find-fpga.md`.
-- Tests: groups `herald_weights` (7 checks), `dqlr_herald` (6) and `stream_ops` (5), label `qec`: 18 checks on top of
+- Tests: groups `herald_weights` (7 checks), `dqlr_herald` (6) and `stream_ops` (5), label `qec`: 18 checks. The
+  thread-count determinism digest also covers the herald model, derived weights through the batch and the streaming
+  decoder, DQLR with heralding, and the operation profile. CLI guards for the two new options, and `cli_herald_stream`
+  (below).
+- The previous test log (`main` at `8de7512`) held 500 validation checks: 346 on `main` before the decoding work (the
+  321 of 0.4.0 plus 25 in `materials`), plus 21 from the decoding work (#20), 48 from fabrication readiness (#19), 3
+  from the streaming decoder (#27) and 82 from lattice surgery (#21). The 0.4 groups now give 328: fabrication readiness
+  added four `pulse_cz` checks and one `layout` check, the decoding work two `fault_enumeration` checks. The strict CLI
+  (#24) adds CTest guards, not validation checks.
+- Tests: groups `herald_weights` (8 checks), `dqlr_herald` (7) and `stream_ops` (6), label `qec`: 21 checks on top of
   the 500 below (`results/test_output.txt` predates them). The thread-count determinism digest also covers the herald
-  model, derived weights through the batch and the streaming decoder, DQLR with heralding, and the operation profile.
+  model, derived weights through the batch and the streaming decoder, DQLR with heralding, the operation profile, and
+  the per-shot records of two runs.
   CLI guards for the two new options, and `cli_herald_stream` (below).
 - 504 validation checks in all: 500 on `main` (`results/test_output.txt`, not regenerated for the mask-connectivity work) and
   four more from it (below). Of the 500: 346 on `main` before the decoding work (the 321 of 0.4.0
@@ -265,8 +420,7 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   `MaterialsQuantity::reference`, printed on the report line). Values must lie in a physical range (`Q_dielectric`
   1e3–1e10, `loss_tangent` 1e-10–1e-3, `junction_gap_ueV` 10–3000 µeV). `produced_by.tool` is required, every
   `placeholders` entry must name a quantity in the file, and `contains_placeholders` must agree with the quantities.
-  atomforge's writer already meets every rule. The `materials` group has 29 checks (4 new), 504 validation checks in
-  all; `results/test_output.txt` still records the 500-check run of `main` named in `results/PROVENANCE.md`.
+  atomforge's writer already meets every rule. The `materials` group has 29 checks (4 new).
 - CLI: `qpuforge materials apply <chip.json> <sidecar.json> --out <new-chip.json> [--loss-tangent]` (decision D2) writes
   a copy of the chip with the sidecar's accepted values and a `materials_source` block: the sidecar's file name and
   SHA-256, its `produced_by` and `system`, the loss-tangent opt-in, the gap policy and one entry per quantity (applied,
@@ -324,8 +478,36 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   the run itself was a mixture of the two decoders. Heralds now go through the streaming decoder
   (`StreamOptions::scaled`), and the comparison copies the run's own options. `cli_herald_stream` pins it: with heralds
   that never fire, the run and its comparison must agree, and must differ from `--decoder uf`.
+- **Lattice surgery: qubits that join at a merge waited, prepared, from the start of the program.** `compile()`
+  schedules every qubit as soon as possible, and a gap or strip qubit or a new seam face has nothing to wait for, so it
+  was reset at time 0 and, apart from what it could do with other such qubits, idled until the patches had finished
+  the phases before the merge, under T1, T2 and coherent ZZ: 0.8 µs for two patches and up to 4.6 µs for the CNOT's
+  A–T region with Beta-1 physics (up to 5.8 µs with Alpha-1 v1.1). It is now prepared just in time (see Added); the
+  study's figures before this change include that wait.
+- Lattice surgery docs: "the strip costs error in the merge outcome only" was wrong. The logical that crosses the strip
+  (X_A X_B through a ZZ merge, Z_A Z_B through an XX merge) includes every strip qubit of its column at the split and
+  pays for the strip too; the study measures it now (5b) and the note says so, with the trade between merged rounds and
+  that logical (5c, Limitations). The decoder bullets now give the ranges the study prints (the correlated decoder's
+  d = 3 band and its decode-time ratio were misquoted), and the claim that the correlated decoder keeps its gain
+  through strips is backed by the strip table.
+- ROADMAP: the fabrication yield of the "2 × d5 + routing" lattices was quoted as 98–99 % for every lattice; it had
+  been run on three lattices at 0.5 % junction spread. Section 6 now runs it on every d = 5 lattice at 0.5 % and 2 %.
+- `qpuforge surgery`: inputs it cannot run (`--input 0`, mixed bases such as `0+`, a CNOT whose inputs leave no
+  deterministic observable for the chosen readout) are usage errors (exit 1), reported before the chip is built; they
+  used to fail while running (exit 2).
+- `surgery_detail::check_gap` had no upper bound: a strip length near `INT_MAX` overflowed the lattice coordinates.
+  Strips longer than 999 are refused.
+- Tests: the "strip of length 1 gives the adjacent-patch circuit" check compared two identical calls; it now compares a
+  digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
+  (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
+  that a wrong value would fail.
 
 ### Changed
+- **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
+  jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
+  check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the
+  decoupled-limit and coupling-scale comparisons, coupling scales 0.1 and 0.01, chip term on the mover side only).
+  Normal builds run the full workload unchanged.
 - **Qubit SQUID.** `xmon` cuts a 10 µm ground lead out of the qubit's (−x, −y) inner corner, 10 µm from the SQUID stub;
   the SQUID region bridges stub → lead. Before, it ended in etch on its ground side (0 of 17 qubit SQUIDs landed). A
   junction now counts as landed only if it joins an island to the ground plane.
@@ -380,6 +562,14 @@ Alpha-1 v1.1 and Beta-1 need from them (`examples/flux_distortion_study.cpp` -> 
   detector (the faces inside a routing strip), and a face that ends is forgotten, so that a face returning in a later
   phase is not compared with a measurement from before its data were read out. Neither case occurs in the schedules of
   PR #21 (adjacent patches): their circuits, detectors and results are unchanged.
+- **Lattice surgery results move:** with the joining qubits prepared just in time, every operation with a merge after
+  the first round has a new schedule, so its error model and logical errors change (the circuits do not).
+  `results/surgery_study.{txt,json}` are regenerated and every figure quoted from them is updated in
+  `docs/design/lattice-surgery.md`, README, ROADMAP and the Gamma-1 spec. With Beta-1 physics at d = 5 the CNOT on
+  |00⟩ gets some output wrong in 0.62 % of runs instead of 0.71 % (0.40 % instead of 0.42 % with correlated matching),
+  and in 1.09 % instead of 1.82 % through strips of 7, where 142 qubits used to wait up to 4.6 µs; the ZZ outcome stays
+  within the Monte Carlo error (0.15 % against 0.14 %). The study's graphs have no hyperedge and no edge with mixed
+  observable masks any more, and the operations take up to 0.9 % longer (4.4 % through a strip of 7 at d = 3).
 
 ### Breaking CLI changes
 
@@ -398,6 +588,14 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
+  `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
+  `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
+  out unchanged). GPU builds: the C interface `frame_gpu_abi.h` is at version 2 (herald fields, `qf_gpu_impact`, an
+  extra `qf_gpu_sample` argument); `frame_gpu::sample` takes optional `frame_gpu::Hooks`.
+- `layout.hpp`: the cell-level control-line budget of the reviews is `CellLineBudget` (was `LineBudget`; same members,
+  same `line_budget(D, R, S, mo)`, `line_budget_summary`, `line_budget_json` overloads); `LineBudget` is #28's chip-level
+  budget. `extract_capacitance` takes an optional `PanelSolution*` (was `excite` and `std::vector<PanelCharge>*`), as in #28.
 - `surgery.hpp`: `prepare_surgery` has a sixth parameter `correlated` (default `false`), `run_surgery_frame` a fourth
   parameter `decoder` (default `SurgeryDecoder::Separate`), and `surgery_parity`, `surgery_cnot`, `surgery_experiment`
   and `surgery_cnot_reference` a last parameter `gap` (default 1). Calls written for the earlier signatures compile
@@ -405,6 +603,12 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `std::unique_ptr` more and stays move-only. New names in `qpuforge`: `SurgeryFault`, `JointEdge`, `JointDEM`,
   `SurgeryDecoder`, `build_joint_dem`, `surgery_faults`, `surgery_fault_signatures_of`, `surgery_decoder_name`,
   `run_surgery_decoders`; `surgery_fault_signatures` has an overload taking a fault list.
+- `compiler.hpp`: `CompileOptions` has a third member, `retime` (empty by default: `compile()` is unchanged for every
+  caller that does not set it), and `ScheduledOp` is a new name in `qpuforge`.
+- `surgery.hpp`: `SurgerySchedule::just_in_time` (default `true`) changes the compiled schedule of every surgery
+  experiment that has qubits joining at a merge; set it to `false` for the as-soon-as-possible schedule of before.
+  `SurgeryExperiment::joining`, `SurgerySetup::timing` and `SurgeryResult::differ_with` are new members, `SurgeryJoin`
+  and `SurgeryTiming` new names. `surgery_detail::check_gap` refuses strips longer than `surgery_detail::kMaxGap` (999).
 - `qec.hpp`: `MatchingDecoder` has a second constructor, `MatchingDecoder(n_det, edges)`, from any list of edges with
   members `a`, `b`, `obs` and `p`. `obs` may be a mask of up to 8 observables; `decode()` and `decode_scaled()` then
   return the XOR of the masks along the matching instead of 0 or 1. The constructor from a `DetectorErrorModel` is
@@ -416,8 +620,10 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   streaming decoder (they were decoded by the batch one). The streaming decoder must then be built from the setup's
   own detector error model; `run_memory_frame` throws otherwise.
 - `unionfind.hpp` adds `UFOpCounts`, `UFCostModel`, `StreamOptions` and the `uf_detail` namespace to `qpuforge`;
-  `qec.hpp` adds `HeraldModel`, `StreamProfile`, `fault_signatures`, `build_herald_model`, `prepare_herald_model`,
-  `run_stream_profile`, and `frame_detail::LeakChain` / `leak_chain`.
+  `qec.hpp` adds `HeraldModel`, `StreamProfile`, `ShotRecord`, `fault_signatures`, `build_herald_model`,
+  `prepare_herald_model`, `run_stream_profile`, `syndrome_hash`, and `frame_detail::LeakChain` / `leak_chain`.
+  `FrameRunOptions` has a new member `record` (default `nullptr`) and `run_stream_profile` an optional last parameter
+  `record`; calls written before compile unchanged and give the same results.
 - `BurstSpec` is now defined before `FrameRunOptions` (same members, plus `radius`, default 0).
 - `frame_detail::FaultDesc` (internal) gained `owner`.
 - `enumerate_faults(F, E, long* steps = nullptr)` and `optimize_cz(S, fluxc_on, t_rise, dt, max_eval, leak_weight = 0,

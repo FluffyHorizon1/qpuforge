@@ -48,21 +48,22 @@ Gamma-1, 14 rounds, same syndromes (`results/decoder_study.txt`, section 2; 100,
 
 | d | basis | exact ε per round (failures) | union-find ε (failures) | ratio | decode µs per round, exact / UF |
 |---|---|---|---|---|---|
-| 3 | Z | 8.77e-4 (1214) | 9.32e-4 (1289) | 1.06 | 0.12 / 0.05 |
-| 3 | X | 8.11e-4 (1123) | 8.19e-4 (1135) | 1.01 | 0.02 / 0.06 |
-| 5 | Z | 1.65e-4 (230) | 1.73e-4 (241) | 1.05 | 0.30 / 0.40 |
-| 5 | X | 1.68e-4 (235) | 1.85e-4 (259) | 1.10 | 0.29 / 0.37 |
-| 7 | Z | 3.65e-5 (102) | 3.57e-5 (100) | 0.98 | 0.96 / 0.81 |
-| 7 | X | 3.50e-5 (98) | 3.65e-5 (102) | 1.04 | 1.00 / 0.82 |
+| 3 | Z | 8.43e-4 (1167) | 8.83e-4 (1222) | 1.05 | 0.11 / 0.06 |
+| 3 | X | 8.32e-4 (1152) | 8.34e-4 (1155) | 1.00 | 0.03 / 0.09 |
+| 5 | Z | 1.37e-4 (191) | 1.54e-4 (215) | 1.13 | 0.32 / 0.37 |
+| 5 | X | 1.45e-4 (202) | 1.55e-4 (217) | 1.07 | 0.31 / 0.38 |
+| 7 | Z | 3.18e-5 (89) | 3.36e-5 (94) | 1.06 | 0.96 / 0.79 |
+| 7 | X | 2.64e-5 (74) | 2.97e-5 (83) | 1.12 | 0.97 / 0.85 |
 
-At d = 7 the two are within Monte Carlo error of each other. Decode times are single-core software wall clock
-(11.6 defects per shot at d = 7) and say little about hardware.
+At d = 7 union-find has 5 and 9 more failures than exact matching (89 → 94, 74 → 83); the study gives totals, not
+the shot-by-shot (paired) counts that would say whether that difference is significant. Decode times are single-core
+software wall clock (11.5 defects per shot at d = 7) and say little about hardware.
 
 ## Limits
 
 - The software implementation is not optimised for speed. At a few defects per shot the exact dynamic programme is
   faster in software (test chip, d = 5, `results/test_output.txt`: about 1.0 µs per shot against 1.8 µs); at
-  Gamma-1 d = 7 union-find is already slightly faster (0.81 against 0.96 µs per round). The comparison that matters
+  Gamma-1 d = 7 union-find is already slightly faster (0.79 against 0.96 µs per round). The comparison that matters
   is the number of operations per defect on hardware, which this code does not model.
 - There is no cluster-size bound, and this batch decoder sees a whole shot. Its sliding-window version for
   real-time decoding is `StreamingUnionFind` (`streaming-union-find.md`, PR #27).

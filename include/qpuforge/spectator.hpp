@@ -1,0 +1,641 @@
+// qpuforge — the tunable-coupler CZ with its spectator qubits (issue #36, docs/design/cz-spectators.md)
+//
+// simulate_cz (pulse.hpp) simulates one pair and its coupler. On the chip the mover and the target have further
+// neighbours, each behind its own coupler, which stays parked during the gate. This header adds k such spectators to
+// the pair's Hamiltonian and runs a CALIBRATED pair pulse through the larger model; nothing here calibrates a pulse.
+//
+//   elements:  0 mover (CZSystem::q1), 1 CZ coupler, 2 target (q2), then per spectator j: 3+2j its coupler, 4+2j the
+//              spectator qubit. Mover and CZ coupler follow the pulse; every other element keeps its idle bias.
+//   coupling:  the pair's G1c, G2c, G12, and per spectator the charge couplings of the (anchor, spectator) pair system
+//              exactly as design_pair_system builds it for the chip: anchor-coupler, spectator-coupler and the direct
+//              anchor-spectator coupling g12 that nulls that pair's parked |11>-|20> exchange.
+//   truncation: the pair as in CZSystem (L1/Lc/L2 = 4/4/4), Lsc levels per spectator coupler, Ls per spectator qubit.
+//
+// The Hamiltonian conserves the parity of the total level number (every term is a product of two charge operators, and
+// the charge operator of a symmetric transmon only connects levels of opposite parity), so it is built and
+// diagonalised as two blocks of dim/2. The return ramp is the transpose of the forward ramp (each step exp(-i H tau) is
+// symmetric), so only the forward ramp is propagated: M = (U_up C)^T U_flat (U_up C). Both are exact rewrites of what
+// simulate_cz does; with the spectators decoupled the result is simulate_cz's to rounding.
+#pragma once
+#include "pulse.hpp"
+
+namespace qpuforge {
+
+// A spectator qubit, attached through its own parked coupler to the mover (anchor 0) or to the target (anchor 1).
+struct SpectatorQubit {
+    int id{-1};                          // chip qubit id (informational)
+    int anchor{0};                       // 0: the mover (CZSystem::q1), 1: the target (CZSystem::q2)
+    FluxTransmon q, c;                   // the spectator qubit and its coupler
+    double G_ac{0}, G_sc{0}, G_as{0};    // GHz per (n n): anchor-coupler, spectator-coupler, direct anchor-spectator
+    double flux_q{0}, flux_c{0};         // fixed biases: spectator at its sweet spot, coupler parked at its sweet spot
+};
+
+// The direct coupling design_pair_system chooses for a pair (GHz): the parked |11>-|20> exchange nulled.
+inline double designed_g12(double f_hi, double a_hi, double f_lo, double a_lo, const CouplerElement& ce) {
+    double g12 = 0;
+    (void)design_pair_system(f_hi, a_hi, f_lo, a_lo, ce, &g12);
+    return g12;
+}
+
+// Spectator s next to anchor a, built from the (a, s) pair system with direct coupling g12 (GHz), i.e. the chip's own
+// pair model for that coupler: the higher-frequency qubit is that system's q1, as in calibrate_chip_cz.
+inline SpectatorQubit make_spectator(int id, int anchor, double f_a, double a_a, double f_s, double a_s, const CouplerElement& ce, double g12) {
+    const bool a_hi = f_a >= f_s;
+    const CZSystem P = a_hi ? pair_system(f_a, a_a, f_s, a_s, ce, g12) : pair_system(f_s, a_s, f_a, a_a, ce, g12);
+    SpectatorQubit s;
+    s.id = id; s.anchor = anchor;
+    s.q = a_hi ? P.q2 : P.q1;
+    s.c = P.c;
+    s.G_ac = a_hi ? P.G1c : P.G2c;
+    s.G_sc = a_hi ? P.G2c : P.G1c;
+    s.G_as = P.G12;
+    s.flux_c = P.fluxc_idle;
+    return s;
+}
+
+// Time stepping: exact exponentials from a dense diagonalisation of each parity block (simulate_cz's method), or a
+// Chebyshev expansion on the sparse blocks (for k = 2, where a dense diagonalisation per ramp step is too slow).
+// automatic: dense up to 300 kept states, Chebyshev above (the two agree to ~1e-11 in the gate matrix; see tests).
+enum class SpectatorPropagator { automatic, dense, chebyshev };
+
+struct SpectatorCZSystem {
+    CZSystem pair;                       // the calibrated pair (its truncation is kept)
+    std::vector<SpectatorQubit> spec;
+    int Ls{3}, Lsc{2};                   // levels per spectator qubit / per spectator coupler
+    double spectator_coupling{1};        // lambda: spectator couplings to the coupler x sqrt(lambda), direct coupling x lambda, so the
+                                         // designed cancellation of the exchange is kept while every spectator effect goes to 0 with
+                                         // lambda (0: decoupled, the infinitely detuned limit)
+    int max_excitations{0};              // > 0: keep only states whose levels sum to at most this (0: the full product basis)
+    SpectatorPropagator propagator{SpectatorPropagator::automatic};
+
+    int n_spec() const { return int(spec.size()); }
+    int n_el() const { return 3 + 2 * n_spec(); }
+    std::vector<int> levels() const {
+        std::vector<int> L = {pair.L1, pair.Lc, pair.L2};
+        for (int j = 0; j < n_spec(); ++j) { L.push_back(Lsc); L.push_back(Ls); }
+        return L;
+    }
+    int product_dim() const { int d = 1; for (int l : levels()) d *= l; return d; }
+    int dim() const;                     // states kept (both parity blocks)
+};
+
+namespace spectator_detail {
+
+struct Coupling { int a, b; double G; };
+
+// Mixed-radix basis (element 0 most significant, as CZSystem::index) split into the two parity blocks; with nmax > 0
+// only the states whose levels sum to at most nmax (pos = -1 for the others).
+struct Basis {
+    std::vector<int> L, stride;
+    int D{0};
+    std::array<std::vector<int>, 2> states;   // full indices of each block
+    std::vector<int> pos, par;                // full index -> position in its block, block
+    explicit Basis(const std::vector<int>& levels, int nmax = 0) : L(levels) {
+        const int n = int(L.size());
+        stride.assign(std::size_t(n), 1);
+        for (int e = n - 2; e >= 0; --e) stride[std::size_t(e)] = stride[std::size_t(e) + 1] * L[std::size_t(e) + 1];
+        D = stride[0] * L[0];
+        pos.resize(std::size_t(D)); par.resize(std::size_t(D));
+        for (int x = 0; x < D; ++x) {
+            int p = 0;
+            for (int e = 0; e < n; ++e) p += digit(x, e);
+            par[std::size_t(x)] = p & 1;
+            if (nmax > 0 && p > nmax) { pos[std::size_t(x)] = -1; continue; }
+            pos[std::size_t(x)] = int(states[std::size_t(p & 1)].size());
+            states[std::size_t(p & 1)].push_back(x);
+        }
+    }
+    int digit(int x, int e) const { return (x / stride[std::size_t(e)]) % L[std::size_t(e)]; }
+};
+
+inline std::vector<Coupling> couplings(const SpectatorCZSystem& S) {
+    std::vector<Coupling> c = {{0, 1, S.pair.G1c}, {2, 1, S.pair.G2c}, {0, 2, S.pair.G12}};
+    for (int j = 0; j < S.n_spec(); ++j) {
+        const auto& s = S.spec[std::size_t(j)];
+        const int a = s.anchor == 0 ? 0 : 2, cj = 3 + 2 * j, sj = 4 + 2 * j;
+        const double l = S.spectator_coupling, r = std::sqrt(std::max(0.0, l));
+        c.push_back({a, cj, r * s.G_ac}); c.push_back({sj, cj, r * s.G_sc}); c.push_back({a, sj, l * s.G_as});
+    }
+    std::vector<Coupling> out;
+    for (const auto& x : c) if (x.G != 0) out.push_back(x);
+    return out;
+}
+
+inline std::vector<ElementSpectrum> spectra(const SpectatorCZSystem& S, double f1, double fc) {
+    const auto L = S.levels();
+    std::vector<ElementSpectrum> sp = {element_spectrum(S.pair.q1, f1, L[0]), element_spectrum(S.pair.c, fc, L[1]),
+                                       element_spectrum(S.pair.q2, S.pair.flux2_idle, L[2])};
+    for (const auto& s : S.spec) { sp.push_back(element_spectrum(s.c, s.flux_c, S.Lsc)); sp.push_back(element_spectrum(s.q, s.flux_q, S.Ls)); }
+    return sp;
+}
+
+// One parity block of H. Matrix elements between levels of equal parity vanish by symmetry and are left out.
+inline std::vector<double> block_hamiltonian(const Basis& B, const std::vector<ElementSpectrum>& sp, const std::vector<Coupling>& cpl, int parity) {
+    const auto& st = B.states[std::size_t(parity)];
+    const int n = int(st.size()), ne = int(B.L.size());
+    std::vector<double> H(std::size_t(n) * n, 0.0);
+    for (int r = 0; r < n; ++r) {
+        const int x = st[std::size_t(r)];
+        double e = 0;
+        for (int el = 0; el < ne; ++el) e += sp[std::size_t(el)].E[std::size_t(B.digit(x, el))];
+        H[std::size_t(r) * n + r] += e;
+        for (const auto& c : cpl) {
+            const int xa = B.digit(x, c.a), xb = B.digit(x, c.b);
+            const int base = x - xa * B.stride[std::size_t(c.a)] - xb * B.stride[std::size_t(c.b)];
+            for (int ia = 1 - (xa & 1); ia < B.L[std::size_t(c.a)]; ia += 2) {
+                const double na = c.G * sp[std::size_t(c.a)].n(xa, ia);
+                for (int ib = 1 - (xb & 1); ib < B.L[std::size_t(c.b)]; ib += 2) {
+                    const int y = base + ia * B.stride[std::size_t(c.a)] + ib * B.stride[std::size_t(c.b)], py = B.pos[std::size_t(y)];
+                    if (py >= 0) H[std::size_t(r) * n + std::size_t(py)] += na * sp[std::size_t(c.b)].n(xb, ib);
+                }
+            }
+        }
+    }
+    return H;
+}
+
+struct Eig { std::vector<double> ev, V; int n{0}; };
+inline std::array<Eig, 2> diagonalise(const SpectatorCZSystem& S, const Basis& B, const std::vector<Coupling>& cpl, double f1, double fc) {
+    const auto sp = spectra(S, f1, fc);
+    std::array<Eig, 2> out;
+    for (int p = 0; p < 2; ++p) {
+        auto& e = out[std::size_t(p)];
+        e.n = int(B.states[std::size_t(p)].size());
+        e.ev = sym_eigen_tri(block_hamiltonian(B, sp, cpl, p), e.n, e.V);
+    }
+    return out;
+}
+
+// Sparse block of H (rows of the dense block_hamiltonian, zeros left out) for the Chebyshev propagator.
+struct Sparse { int n{0}; std::vector<int> row, col; std::vector<double> val; double lo{0}, hi{0}; };
+inline Sparse sparse_block(const Basis& B, const std::vector<ElementSpectrum>& sp, const std::vector<Coupling>& cpl, int parity) {
+    const auto& st = B.states[std::size_t(parity)];
+    const int ne = int(B.L.size());
+    Sparse M; M.n = int(st.size());
+    M.row.push_back(0);
+    M.lo = 1e300; M.hi = -1e300;
+    for (int r = 0; r < M.n; ++r) {
+        const int x = st[std::size_t(r)];
+        double e = 0, rad = 0;
+        for (int el = 0; el < ne; ++el) e += sp[std::size_t(el)].E[std::size_t(B.digit(x, el))];
+        M.col.push_back(r); M.val.push_back(e);
+        for (const auto& c : cpl) {
+            const int xa = B.digit(x, c.a), xb = B.digit(x, c.b);
+            const int base = x - xa * B.stride[std::size_t(c.a)] - xb * B.stride[std::size_t(c.b)];
+            for (int ia = 1 - (xa & 1); ia < B.L[std::size_t(c.a)]; ia += 2) {
+                const double na = c.G * sp[std::size_t(c.a)].n(xa, ia);
+                for (int ib = 1 - (xb & 1); ib < B.L[std::size_t(c.b)]; ib += 2) {
+                    const int y = base + ia * B.stride[std::size_t(c.a)] + ib * B.stride[std::size_t(c.b)], py = B.pos[std::size_t(y)];
+                    if (py < 0) continue;
+                    const double v = na * sp[std::size_t(c.b)].n(xb, ib);
+                    M.col.push_back(py); M.val.push_back(v); rad += std::abs(v);
+                }
+            }
+        }
+        M.row.push_back(int(M.col.size()));
+        M.lo = std::min(M.lo, e - rad); M.hi = std::max(M.hi, e + rad);     // Gershgorin bounds of the spectrum
+    }
+    return M;
+}
+
+// J_0..J_K(x) by Miller's backward recurrence, normalised with J_0 + 2 sum J_2m = 1.
+inline std::vector<double> bessel_j_all(int K, double x) {
+    std::vector<double> J(std::size_t(K) + 1, 0.0);
+    if (x == 0) { J[0] = 1; return J; }
+    const int M = 2 * ((std::max(K, int(x)) + 30 + int(std::sqrt(40.0 * std::max(K, int(x))))) / 2);
+    double jp = 0, j = 1e-300, norm = 0;
+    for (int m = M; m > 0; --m) {
+        const double jm = 2.0 * m / x * j - jp;
+        jp = j; j = jm;
+        if (m - 1 <= K) J[std::size_t(m) - 1] = j;
+        if ((m - 1) % 2 == 0) norm += (m - 1 == 0 ? 1.0 : 2.0) * j;
+        if (std::abs(j) > 1e250) {             // rescale everything kept so far
+            jp *= 1e-250; j *= 1e-250; norm *= 1e-250;
+            for (int i = m - 1; i <= K; ++i) J[std::size_t(i)] *= 1e-250;
+        }
+    }
+    for (auto& v : J) v /= norm;
+    return J;
+}
+
+// p <- exp(-i 2 pi H tau) p by a Chebyshev expansion on the Gershgorin interval, in pieces of at most 40 rad of
+// expansion argument; the series is cut where the Bessel coefficients are below 1e-17 of the leading one.
+inline void chebyshev_evolve(const Sparse& H, std::vector<cplx>& p, double tau) {
+    const double c = 0.5 * (H.hi + H.lo), r = 0.5 * (H.hi - H.lo) * 1.001 + 1e-9;
+    const double xtot = 2 * PI * tau * r;
+    const int pieces = std::max(1, int(std::ceil(xtot / 40.0)));
+    const double x = xtot / pieces, phase = 2 * PI * tau * c / pieces;
+    int K = int(std::ceil(x + 10 * std::cbrt(x) + 20));
+    const auto J = bessel_j_all(K, x);
+    while (K > 1 && std::abs(J[std::size_t(K)]) < 1e-17) --K;
+    const int n = H.n;
+    std::vector<cplx> t0(static_cast<std::size_t>(n)), t1(static_cast<std::size_t>(n)), t2(static_cast<std::size_t>(n)), acc(static_cast<std::size_t>(n));
+    auto apply = [&](const std::vector<cplx>& in, std::vector<cplx>& out) {   // out = (H - c) / r in
+        for (int i = 0; i < n; ++i) {
+            cplx s = -c * in[std::size_t(i)];
+            for (int q = H.row[std::size_t(i)]; q < H.row[std::size_t(i) + 1]; ++q) s += H.val[std::size_t(q)] * in[std::size_t(H.col[std::size_t(q)])];
+            out[std::size_t(i)] = s / r;
+        }
+    };
+    const cplx mi(0, -1);
+    for (int piece = 0; piece < pieces; ++piece) {
+        t0 = p;
+        apply(t0, t1);
+        cplx ik = mi;                                       // (-i)^k
+        for (int i = 0; i < n; ++i) acc[std::size_t(i)] = J[0] * t0[std::size_t(i)] + 2.0 * J[1] * ik * t1[std::size_t(i)];
+        for (int kk = 2; kk <= K; ++kk) {
+            apply(t1, t2);
+            ik *= mi;
+            const cplx w = 2.0 * J[std::size_t(kk)] * ik;
+            for (int i = 0; i < n; ++i) { t2[std::size_t(i)] = 2.0 * t2[std::size_t(i)] - t0[std::size_t(i)]; acc[std::size_t(i)] += w * t2[std::size_t(i)]; }
+            t0.swap(t1); t1.swap(t2);
+        }
+        const cplx ph = std::exp(cplx(0, -phase));
+        for (int i = 0; i < n; ++i) p[std::size_t(i)] = acc[std::size_t(i)] * ph;
+    }
+}
+
+// Computational index c of the 2+k qubits: bit k+1 the mover, bit k the target, bit k-1-j spectator j.
+inline int bare_index(const SpectatorCZSystem& S, const Basis& B, int c) {
+    const int k = S.n_spec();
+    int x = ((c >> (k + 1)) & 1) * B.stride[0] + ((c >> k) & 1) * B.stride[2];
+    for (int j = 0; j < k; ++j) x += ((c >> (k - 1 - j)) & 1) * B.stride[std::size_t(4 + 2 * j)];
+    return x;
+}
+
+}   // namespace spectator_detail
+
+inline int SpectatorCZSystem::dim() const {
+    const spectator_detail::Basis B(levels(), max_excitations);
+    return int(B.states[0].size() + B.states[1].size());
+}
+
+// Dressed computational states of the 2+k qubits (couplers in 0) at the given fluxes of mover and CZ coupler.
+struct SpectatorDressed {
+    int nq{0};
+    std::vector<int> block;                   // parity block of each computational state
+    std::vector<double> E, weight;            // energy (GHz), weight of the bare state in the dressed one
+    std::vector<std::vector<double>> vec;     // dressed vector within its block
+};
+inline SpectatorDressed spectator_dressed(const SpectatorCZSystem& S, double f1, double fc) {
+    using namespace spectator_detail;
+    if (S.max_excitations > 0 && S.max_excitations < 4 + S.n_spec())
+        throw std::invalid_argument("spectator_dressed: max_excitations must be 0 or at least 4 + k (computational states + 2)");
+    const Basis B(S.levels(), S.max_excitations);
+    const auto eig = diagonalise(S, B, couplings(S), f1, fc);
+    SpectatorDressed d;
+    d.nq = 2 + S.n_spec();
+    const int nc = 1 << d.nq;
+    for (int c = 0; c < nc; ++c) {
+        const int x = bare_index(S, B, c), p = B.par[std::size_t(x)], r0 = B.pos[std::size_t(x)];
+        const auto& e = eig[std::size_t(p)];
+        int best = 0; double bw = -1;
+        for (int m = 0; m < e.n; ++m) { const double w = e.V[std::size_t(r0) * e.n + m] * e.V[std::size_t(r0) * e.n + m]; if (w > bw) { bw = w; best = m; } }
+        d.block.push_back(p); d.E.push_back(e.ev[std::size_t(best)]); d.weight.push_back(bw);
+        std::vector<double> v(std::size_t(e.n));
+        for (int r = 0; r < e.n; ++r) v[std::size_t(r)] = e.V[std::size_t(r) * e.n + best];
+        d.vec.push_back(std::move(v));
+    }
+    return d;
+}
+
+// The |11> <-> |20> avoided crossing of the pair (spectators in 0) with the CZ coupler at fluxc_on: mover flux at the
+// minimum gap, and the gap (GHz). The search brackets the pair-only crossing (cz_avoided_crossing) by +-0.015 Phi0.
+inline std::pair<double, double> spectator_cz_crossing(const SpectatorCZSystem& S, double fluxc_on) {
+    using namespace spectator_detail;
+    const Basis B(S.levels(), S.max_excitations);
+    const auto cpl = couplings(S);
+    const int b11 = B.pos[std::size_t(B.stride[0] + B.stride[2])], b20 = B.pos[std::size_t(2 * B.stride[0])];   // both in the even block
+    auto gap = [&](double f1) {
+        const auto sp = spectra(S, f1, fluxc_on);
+        const int n = int(B.states[0].size());
+        std::vector<double> V;
+        const auto ev = sym_eigen_tri(block_hamiltonian(B, sp, cpl, 0), n, V);
+        std::vector<std::pair<double, int>> w;
+        for (int m = 0; m < n; ++m) w.push_back({V[std::size_t(b11) * n + m] * V[std::size_t(b11) * n + m] + V[std::size_t(b20) * n + m] * V[std::size_t(b20) * n + m], m});
+        std::partial_sort(w.begin(), w.begin() + 2, w.end(), [](const auto& u, const auto& v) { return u > v; });
+        return std::abs(ev[std::size_t(w[0].second)] - ev[std::size_t(w[1].second)]);
+    };
+    const double x0 = cz_avoided_crossing(S.pair, fluxc_on).first;
+    double a = std::max(0.0, x0 - 0.015), b = std::min(0.49, x0 + 0.015);
+    const double gr = (std::sqrt(5.0) - 1) / 2;
+    double x1 = b - gr * (b - a), x2 = a + gr * (b - a), g1 = gap(x1), g2 = gap(x2);
+    for (int it = 0; it < 45; ++it) {
+        if (g1 < g2) { b = x2; x2 = x1; g2 = g1; x1 = b - gr * (b - a); g1 = gap(x1); }
+        else { a = x1; x1 = x2; g1 = g2; x2 = a + gr * (b - a); g2 = gap(x2); }
+    }
+    const double xm = 0.5 * (a + b);
+    return {xm, gap(xm)};
+}
+
+// The calibrated pair pulse carried over to the spectator model. The extra parked couplers pull the mover's levels down
+// by ~g_qc^2/Delta (~10 MHz each), so a pulse defined in flux would miss the |11>-|20> interaction point by that much: a
+// static offset that any calibration on the chip removes. The mover's interaction flux is therefore moved by the shift
+// of the |11>-|20> crossing (spectators in 0, CZ coupler at its "on" flux): an eigenvalue landmark, no time evolution,
+// no spectator states and no optimiser. Ramps, flat top and coupler flux are left as calibrated.
+// additive: the sum of the shifts with one spectator at a time (second-order dressing shifts add; for k = 2, where the
+// crossing search on the full model would need ~50 dense diagonalisations of the largest block).
+inline CZPulse carry_pulse(const SpectatorCZSystem& S, const CZPulse& P, double* shift = nullptr, bool additive = false) {
+    const double x_pair = cz_avoided_crossing(S.pair, P.fluxc_on).first;
+    double d = 0;
+    if (!additive) d = spectator_cz_crossing(S, P.fluxc_on).first - x_pair;
+    else for (const auto& s : S.spec) { SpectatorCZSystem one = S; one.spec = {s}; d += spectator_cz_crossing(one, P.fluxc_on).first - x_pair; }
+    if (shift) *shift = d;
+    CZPulse q = P;
+    q.flux1_int += d;
+    return q;
+}
+
+struct SpectatorCZResult {
+    int k{0};
+    double duration_ns{0};
+    std::vector<cplx> M;                       // 2^(2+k) square computational block, rows = output, single-qubit rotating frame
+    std::vector<double> E;                     // idle dressed energies of the computational states (GHz)
+    double min_weight{1};                      // smallest bare weight of an idle dressed computational state
+    // pair block for each spectator computational state sigma (index 0..2^k-1, bit k-1-j = spectator j), with
+    // simulate_cz's convention (free Z on mover and target nulling the |00>, |01>, |10> phases):
+    std::vector<double> fid_sigma, leak_sigma, cphase_sigma;   // Z corrections fitted for that sigma
+    std::vector<double> fid_sigma_common;      // Z corrections fitted with the spectators in 0 (what a calibration sets)
+    std::vector<double> err_2q_sigma;          // that block alone, free Z chosen to maximise the overlap: (4 (1 - F_pro) + leakage) / 5
+    double fid_pair{0};                        // mean of fid_sigma_common: spectators traced out over their computational states
+    // the whole register (2+k qubits) against CZ x identity, free Z on every qubit (chosen to maximise the overlap):
+    double fid_full{0}, fpro_full{0}, leak_full{0};
+    double err_2q_equiv{0};                    // (4 (1 - F_pro) + leakage) / 5: the same error expressed as a 2q average infidelity
+    std::vector<double> zz_phase, zz_idle_GHz; // per spectator: mover-spectator conditional phase of the gate (target, others in 0), idle ZZ
+    std::vector<double> zz_phase_excess;       // zz_phase + 2 pi ZZ_idle T: what the gate adds to the idle ZZ phase
+};
+
+// Pair-block metrics with simulate_cz's convention, given the free-Z phases (th0 global, th1 mover, th2 target).
+struct CZBlockMetrics { double fidelity{0}, leakage{0}, cphase{0}; };
+inline std::array<double, 3> cz_block_z_phases(const std::array<std::array<cplx, 4>, 4>& M) {
+    const double th0 = std::arg(M[0][0]);
+    return {th0, std::arg(M[2][2]) - th0, std::arg(M[1][1]) - th0};
+}
+inline CZBlockMetrics cz_block_metrics(const std::array<std::array<cplx, 4>, 4>& M, const std::array<double, 3>& th) {
+    const int x1[4] = {0, 0, 1, 1}, x2[4] = {0, 1, 0, 1};
+    std::array<std::array<cplx, 4>, 4> Mc = M;
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) Mc[std::size_t(i)][std::size_t(j)] *= std::exp(cplx(0, -(th[0] + x1[i] * th[1] + x2[i] * th[2])));
+    double tr_mm = 0;
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) tr_mm += std::norm(Mc[std::size_t(i)][std::size_t(j)]);
+    const cplx tr = Mc[0][0] + Mc[1][1] + Mc[2][2] - Mc[3][3];
+    CZBlockMetrics r;
+    r.fidelity = (std::norm(tr) + tr_mm) / 20.0;
+    r.leakage = 1 - tr_mm / 4;
+    double ph = std::arg(Mc[3][3]);
+    if (ph < 0) ph += 2 * PI;
+    r.cphase = ph;
+    return r;
+}
+
+// |Tr(T^dag Z(theta) M)| maximised over free single-qubit Z rotations on all nq qubits, for a diagonal target with
+// phases target_phase (coordinate ascent: each theta_q in closed form given the others, until nothing moves).
+// Returns the process fidelity |Tr|^2 / d^2; leakage = 1 - Tr(M M^dag) / d.
+inline double process_fidelity_free_z(const std::vector<cplx>& M, int nq, const std::vector<double>& target_phase, double* leakage = nullptr) {
+    const int d = 1 << nq;
+    std::vector<cplx> a(static_cast<std::size_t>(d));
+    double tr_mm = 0;
+    for (int c = 0; c < d; ++c) a[std::size_t(c)] = M[std::size_t(c) * d + c] * std::exp(cplx(0, -target_phase[std::size_t(c)]));
+    for (const auto& z : M) tr_mm += std::norm(z);
+    std::vector<double> th(static_cast<std::size_t>(nq), 0.0);
+    for (int q = 0; q < nq; ++q) th[std::size_t(q)] = std::arg(a[std::size_t(1) << q]) - std::arg(a[0]);   // null the single excitations
+    auto rot = [&](int c, int skip) { double s = 0; for (int q = 0; q < nq; ++q) if (q != skip && ((c >> q) & 1)) s += th[std::size_t(q)]; return std::exp(cplx(0, -s)); };
+    for (int sweep = 0; sweep < 200; ++sweep) {
+        double moved = 0;
+        for (int q = 0; q < nq; ++q) {
+            cplx A0 = 0, A1 = 0;
+            for (int c = 0; c < d; ++c) ((c >> q) & 1 ? A1 : A0) += a[std::size_t(c)] * rot(c, q);
+            if (std::abs(A1) == 0 || std::abs(A0) == 0) continue;
+            const double t = std::arg(A1) - std::arg(A0);
+            moved = std::max(moved, std::abs(std::remainder(t - th[std::size_t(q)], 2 * PI)));
+            th[std::size_t(q)] = t;
+        }
+        if (moved < 1e-14) break;
+    }
+    cplx tr = 0;
+    for (int c = 0; c < d; ++c) tr += a[std::size_t(c)] * rot(c, -1);
+    if (leakage) *leakage = 1 - tr_mm / d;
+    return std::norm(tr) / (double(d) * d);
+}
+
+// Run a pulse (already carried over, see carry_pulse) through the spectator model. dt: ramp step, as simulate_cz.
+inline SpectatorCZResult simulate_cz_spectators(const SpectatorCZSystem& S, const CZPulse& P, double dt = 0.1) {
+    using namespace spectator_detail;
+    const Basis B(S.levels(), S.max_excitations);
+    const auto cpl = couplings(S);
+    const int k = S.n_spec(), nq = 2 + k, nc = 1 << nq;
+    const auto d0 = spectator_dressed(S, S.pair.flux1_idle, S.pair.fluxc_idle);
+    std::vector<std::vector<cplx>> phi(static_cast<std::size_t>(nc));
+    for (int c = 0; c < nc; ++c) phi[std::size_t(c)].assign(d0.vec[std::size_t(c)].begin(), d0.vec[std::size_t(c)].end());
+    std::vector<cplx> tmp, work;
+    auto evolve = [&](const Eig& e, std::vector<cplx>& p, double tau) {
+        const int n = e.n;
+        tmp.assign(std::size_t(n), 0.0); work.assign(std::size_t(n), 0.0);
+        for (int m = 0; m < n; ++m) {                // tmp = V^T p
+            cplx acc = 0;
+            for (int r = 0; r < n; ++r) acc += e.V[std::size_t(r) * n + m] * p[std::size_t(r)];
+            tmp[std::size_t(m)] = acc * std::exp(cplx(0, -2 * PI * e.ev[std::size_t(m)] * tau));
+        }
+        for (int r = 0; r < n; ++r) {                // p = V tmp
+            cplx acc = 0;
+            for (int m = 0; m < n; ++m) acc += e.V[std::size_t(r) * n + m] * tmp[std::size_t(m)];
+            work[std::size_t(r)] = acc;
+        }
+        p.swap(work);
+    };
+    auto f1_at = [&](double s) { return S.pair.flux1_idle + s * (P.flux1_int - S.pair.flux1_idle); };
+    auto fc_at = [&](double s) { return S.pair.fluxc_idle + s * (P.fluxc_on - S.pair.fluxc_idle); };
+    const bool cheb = S.propagator == SpectatorPropagator::chebyshev || (S.propagator == SpectatorPropagator::automatic && int(B.states[0].size() + B.states[1].size()) > 300);
+    auto step = [&](double s, double tau, std::vector<std::vector<cplx>>& vs) {
+        if (cheb) {
+            const auto sp = spectra(S, f1_at(s), fc_at(s));
+            const std::array<Sparse, 2> H = {sparse_block(B, sp, cpl, 0), sparse_block(B, sp, cpl, 1)};
+            for (int c = 0; c < nc; ++c) chebyshev_evolve(H[std::size_t(d0.block[std::size_t(c)])], vs[std::size_t(c)], tau);
+        } else {
+            const auto eig = diagonalise(S, B, cpl, f1_at(s), fc_at(s));
+            for (int c = 0; c < nc; ++c) evolve(eig[std::size_t(d0.block[std::size_t(c)])], vs[std::size_t(c)], tau);
+        }
+    };
+    const int nr = std::max(1, int(std::ceil(P.t_rise / dt)));
+    const double h = P.t_rise / nr;
+    for (int kk = 0; kk < nr; ++kk) {
+        const double x = (kk + 0.5) * h / P.t_rise;
+        step(std::pow(std::sin(PI * x / 2), 2), h, phi);
+    }
+    std::vector<std::vector<cplx>> w = phi;          // U_flat (U_up C)
+    if (P.t_flat > 0) step(1.0, P.t_flat, w);
+    SpectatorCZResult R;
+    R.k = k; R.duration_ns = P.duration(); R.E = d0.E;
+    R.min_weight = *std::min_element(d0.weight.begin(), d0.weight.end());
+    // single-qubit rotating frame of the dressed idle frequencies (no ZZ absorbed, as simulate_cz)
+    std::vector<double> Ef(static_cast<std::size_t>(nc));
+    for (int c = 0; c < nc; ++c) {
+        double e = d0.E[0];
+        for (int q = 0; q < nq; ++q) if ((c >> q) & 1) e += d0.E[std::size_t(1) << q] - d0.E[0];
+        Ef[std::size_t(c)] = e;
+    }
+    R.M.assign(std::size_t(nc) * nc, 0.0);
+    for (int i = 0; i < nc; ++i) for (int j = 0; j < nc; ++j) {
+        if (d0.block[std::size_t(i)] != d0.block[std::size_t(j)]) continue;
+        cplx acc = 0;                                // (U_up c_i)^T U_flat (U_up c_j): no conjugation
+        for (std::size_t r = 0; r < phi[std::size_t(i)].size(); ++r) acc += phi[std::size_t(i)][r] * w[std::size_t(j)][r];
+        R.M[std::size_t(i) * nc + j] = acc * std::exp(cplx(0, 2 * PI * Ef[std::size_t(i)] * R.duration_ns));
+    }
+    // pair blocks per spectator state
+    const int ns = 1 << k;
+    auto block = [&](int sigma) {
+        std::array<std::array<cplx, 4>, 4> m{};
+        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) m[std::size_t(i)][std::size_t(j)] = R.M[std::size_t((i << k) | sigma) * nc + std::size_t((j << k) | sigma)];
+        return m;
+    };
+    const auto th0 = cz_block_z_phases(block(0));
+    for (int sg = 0; sg < ns; ++sg) {
+        const auto m = block(sg);
+        const auto own = cz_block_metrics(m, cz_block_z_phases(m));
+        R.fid_sigma.push_back(own.fidelity); R.leak_sigma.push_back(own.leakage); R.cphase_sigma.push_back(own.cphase);
+        R.fid_sigma_common.push_back(cz_block_metrics(m, th0).fidelity);
+        std::vector<cplx> m4(16);
+        for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) m4[std::size_t(i) * 4 + j] = m[std::size_t(i)][std::size_t(j)];
+        double l4 = 0;
+        const double fp4 = process_fidelity_free_z(m4, 2, {0, 0, 0, PI}, &l4);
+        R.err_2q_sigma.push_back((4 * (1 - fp4) + l4) / 5);
+        R.fid_pair += R.fid_sigma_common.back() / ns;
+    }
+    // whole register
+    std::vector<double> tph(static_cast<std::size_t>(nc), 0.0);
+    for (int c = 0; c < nc; ++c) if (((c >> (k + 1)) & 1) && ((c >> k) & 1)) tph[std::size_t(c)] = PI;
+    R.fpro_full = process_fidelity_free_z(R.M, nq, tph, &R.leak_full);
+    const double dd = double(nc);
+    R.fid_full = (dd * R.fpro_full + (1 - R.leak_full)) / (dd + 1);
+    R.err_2q_equiv = (4 * (1 - R.fpro_full) + R.leak_full) / 5;
+    // mover-spectator conditional phase (target and the other spectators in 0)
+    for (int j = 0; j < k; ++j) {
+        const int bm = 1 << (k + 1), bs = 1 << (k - 1 - j);
+        auto ph = [&](int c) { return std::arg(R.M[std::size_t(c) * nc + c]); };
+        const double z = std::remainder(ph(bm | bs) - ph(bm) - ph(bs) + ph(0), 2 * PI);
+        const double zeta = d0.E[std::size_t(bm | bs)] - d0.E[std::size_t(bm)] - d0.E[std::size_t(bs)] + d0.E[0];
+        R.zz_phase.push_back(z); R.zz_idle_GHz.push_back(zeta);
+        R.zz_phase_excess.push_back(std::remainder(z + 2 * PI * zeta * R.duration_ns, 2 * PI));
+    }
+    return R;
+}
+
+// The pair-only gate in the same whole-register metric: simulate_cz's computational block with free Z chosen to
+// maximise the overlap (simulate_cz's own fidelity nulls three phases instead, which can only be lower).
+inline double cz_err_2q_free_z(const CZResult& r) {
+    std::vector<cplx> M(16);
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) M[std::size_t(i) * 4 + j] = r.M[std::size_t(i)][std::size_t(j)];
+    double leak = 0;
+    const double fpro = process_fidelity_free_z(M, 2, {0, 0, 0, PI}, &leak);
+    return (4 * (1 - fpro) + leak) / 5;
+}
+
+// Single passage through a mover-spectator |1_m 1_s> <-> |2_m 0_s> crossing on the forward ramp (target and the other
+// spectators in 0): the simulated transfer, and the Landau-Zener prediction from the minimum gap along the ramp and the
+// sweep rate of the diabatic detuning there (mover f12 slope times the flux speed of the sin^2 ramp).
+struct SpectatorCrossing {
+    bool found{false};
+    double s{0}, flux{0}, gap_GHz{0}, rate_GHz_per_ns{0};
+    double p_lz{0};          // 1 - exp(-pi^2 gap^2 / v): transfer of one passage (pi^2 gap^2 / v for a small gap)
+    double p_sim{0};         // simulated population that reached |2_m 0_t 0_s> by the end of the forward ramp, where the
+                             // mover sits on the CZ resonance: the two dressed states spanning {|2_m 0_t>, |1_m 1_t>} (spectators in 0)
+};
+inline SpectatorCrossing spectator_crossing(const SpectatorCZSystem& S, const CZPulse& P, int j, double dt = 0.1) {
+    using namespace spectator_detail;
+    SpectatorCrossing X;
+    const Basis B(S.levels(), S.max_excitations);
+    const auto cpl = couplings(S);
+    const int k = S.n_spec();
+    const int xa = B.stride[0] + B.stride[std::size_t(4 + 2 * j)];     // |1_m 0_t 1_s>   (even block)
+    const int xb = 2 * B.stride[0];                                     // |2_m 0_t 0_s>
+    const int ra = B.pos[std::size_t(xa)], rb = B.pos[std::size_t(xb)], n = int(B.states[0].size());
+    auto fl = [&](double s) { return std::make_pair(S.pair.flux1_idle + s * (P.flux1_int - S.pair.flux1_idle), S.pair.fluxc_idle + s * (P.fluxc_on - S.pair.fluxc_idle)); };
+    auto gap = [&](double s, std::vector<double>* Vout = nullptr, std::vector<double>* evout = nullptr) {
+        const auto f = fl(s);
+        std::vector<double> V;
+        const auto ev = sym_eigen_tri(block_hamiltonian(B, spectra(S, f.first, f.second), cpl, 0), n, V);
+        std::vector<std::pair<double, int>> w;
+        for (int m = 0; m < n; ++m) w.push_back({V[std::size_t(ra) * n + m] * V[std::size_t(ra) * n + m] + V[std::size_t(rb) * n + m] * V[std::size_t(rb) * n + m], m});
+        std::partial_sort(w.begin(), w.begin() + 2, w.end(), [](const auto& u, const auto& v) { return u > v; });
+        if (Vout) *Vout = V;
+        if (evout) *evout = ev;
+        return std::abs(ev[std::size_t(w[0].second)] - ev[std::size_t(w[1].second)]);
+    };
+    // bare resonance on the ramp: mover f12(flux) = spectator f01, then the minimum gap around it
+    const auto& sq = S.spec[std::size_t(j)];
+    const double fs = sq.q.f01(sq.flux_q);
+    auto f12 = [&](double s) { const auto e = element_spectrum(S.pair.q1, fl(s).first, 3); return e.E[2] - e.E[1]; };
+    if ((f12(0) - fs) * (f12(1) - fs) > 0) return X;
+    double lo = 0, hi = 1;
+    for (int it = 0; it < 60; ++it) { const double mid = 0.5 * (lo + hi); ((f12(mid) - fs) * (f12(0) - fs) > 0 ? lo : hi) = mid; }
+    double a = std::max(0.0, 0.5 * (lo + hi) - 0.05), b = std::min(1.0, 0.5 * (lo + hi) + 0.05);
+    const double gr = (std::sqrt(5.0) - 1) / 2;
+    double x1 = b - gr * (b - a), x2 = a + gr * (b - a), g1 = gap(x1), g2 = gap(x2);
+    for (int it = 0; it < 50; ++it) {
+        if (g1 < g2) { b = x2; x2 = x1; g2 = g1; x1 = b - gr * (b - a); g1 = gap(x1); }
+        else { a = x1; x1 = x2; g1 = g2; x2 = a + gr * (b - a); g2 = gap(x2); }
+    }
+    X.found = true;
+    X.s = 0.5 * (a + b); X.flux = fl(X.s).first; X.gap_GHz = gap(X.s);
+    const double hs = 1e-5, dsdt = PI / P.t_rise * std::sqrt(X.s * (1 - X.s));
+    X.rate_GHz_per_ns = std::abs(f12(X.s + hs) - f12(X.s - hs)) / (2 * hs) * dsdt;
+    X.p_lz = 1 - std::exp(-PI * PI * X.gap_GHz * X.gap_GHz / X.rate_GHz_per_ns);
+    // simulated forward ramp from the dressed |1_m 0_t 1_s>
+    const auto d0 = spectator_dressed(S, S.pair.flux1_idle, S.pair.fluxc_idle);
+    const int c0 = (1 << (k + 1)) | (1 << (k - 1 - j));
+    std::vector<cplx> p(d0.vec[std::size_t(c0)].begin(), d0.vec[std::size_t(c0)].end()), tmp(static_cast<std::size_t>(n)), work(static_cast<std::size_t>(n));
+    const int nr = std::max(1, int(std::ceil(P.t_rise / dt)));
+    const double h = P.t_rise / nr;
+    for (int kk = 0; kk < nr; ++kk) {
+        const double x = (kk + 0.5) * h / P.t_rise;
+        const auto f = fl(std::pow(std::sin(PI * x / 2), 2));
+        std::vector<double> V;
+        const auto ev = sym_eigen_tri(block_hamiltonian(B, spectra(S, f.first, f.second), cpl, 0), n, V);
+        for (int m = 0; m < n; ++m) {
+            cplx acc = 0;
+            for (int r = 0; r < n; ++r) acc += V[std::size_t(r) * n + m] * p[std::size_t(r)];
+            tmp[std::size_t(m)] = acc * std::exp(cplx(0, -2 * PI * ev[std::size_t(m)] * h));
+        }
+        for (int r = 0; r < n; ++r) { cplx acc = 0; for (int m = 0; m < n; ++m) acc += V[std::size_t(r) * n + m] * tmp[std::size_t(m)]; work[std::size_t(r)] = acc; }
+        p.swap(work);
+    }
+    std::vector<double> V, ev;
+    (void)gap(1.0, &V, &ev);
+    const int rc = B.pos[std::size_t(B.stride[0] + B.stride[2])];       // |1_m 1_t 0_s>
+    std::vector<std::pair<double, int>> w;
+    for (int m = 0; m < n; ++m) w.push_back({V[std::size_t(rb) * n + m] * V[std::size_t(rb) * n + m] + V[std::size_t(rc) * n + m] * V[std::size_t(rc) * n + m], m});
+    std::partial_sort(w.begin(), w.begin() + 2, w.end(), [](const auto& u, const auto& v) { return u > v; });
+    for (int t = 0; t < 2; ++t) {
+        cplx acc = 0;
+        for (int r = 0; r < n; ++r) acc += V[std::size_t(r) * n + w[std::size_t(t)].second] * p[std::size_t(r)];
+        X.p_sim += std::norm(acc);
+    }
+    return X;
+}
+
+}   // namespace qpuforge
+
+namespace qpuforge {
+
+// q36 budget term (declared in pulse.hpp; calibrate_chip_cz uses it when ChipDesign::spectators is on). The calibrated
+// pair pulse with ONE spectator (k = 1; Ls = 3, Lsc = 4, levels summing to at most 7), carried over by the crossing
+// shift (carry_pulse). Everything is relative to the same model with the spectator in |0>, which is what a calibration
+// on the chip sees, so the static dressing the carry-over leaves is not counted:
+//   leak     = leakage averaged over the 8 register states - leakage of the pair block with the spectator in 0
+//   err_2q   = register error (4 (1 - F_pro) + leakage) / 5, free Z on all three qubits - the same for that pair block
+//   err_ctrl = err_2q - leak, the non-leakage part (as err_coherent - leakage in calibrate_chip_cz)
+// each floored at 0.
+inline CZSpectatorTerm cz_spectator_term(const CZSystem& pair, const CZPulse& P, int anchor, double f_anchor, double a_anchor, double f_s,
+                                         double a_s, const CouplerElement& ce, double g12) {
+    SpectatorCZSystem S;
+    S.pair = pair; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7;
+    S.spec.push_back(make_spectator(-1, anchor, f_anchor, a_anchor, f_s, a_s, ce, g12));
+    CZSpectatorTerm t;
+    const CZPulse Pc = carry_pulse(S, P, &t.flux_shift);
+    const auto r = simulate_cz_spectators(S, Pc, CZModel::dt_ns);
+    t.leak = std::max(0.0, r.leak_full - r.leak_sigma[0]);
+    t.err_2q = std::max(0.0, r.err_2q_equiv - r.err_2q_sigma[0]);
+    t.err_ctrl = std::max(0.0, t.err_2q - t.leak);
+    return t;
+}
+
+}   // namespace qpuforge

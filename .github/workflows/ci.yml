@@ -233,7 +233,7 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: coverage (gcc)
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -259,6 +259,8 @@ jobs:
         run: |
           wrap="$RUNNER_TEMP/gxx-cov"
           mkdir -p "$wrap"
+          # -fprofile-update=atomic: tests/libqpuforge can run under OpenMP in one
+          # process. Separate ctest processes already merge .gcda via gcc file locking.
           cat > "$wrap/g++" << 'WRAP'
           #!/bin/bash
           exec /usr/bin/g++ "$@" --coverage -O0 -fprofile-update=atomic
@@ -296,9 +298,11 @@ jobs:
           # slow, but CTest still runs it as FIXTURES_SETUP for gate_drive_crosstalk and
           # gate_coupler_t1. Exclude the fill-proof strip gates too; their 180 s TIMEOUT
           # is sized for -O3 (~83-85 s) and they time out under -O0 --coverage.
+          # ubuntu-latest / ubuntu-24.04 runners have 4 vCPUs. Parallel ctest
+          # processes write distinct .gcda updates; gcc merges them with locking.
           ctest -LE 'smoke|slow' \
             -E 'gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure' \
-            -j2 --output-on-failure --timeout 1800
+            -j"$(nproc)" --output-on-failure --timeout 1800
 
       - name: Collect coverage
         if: always()

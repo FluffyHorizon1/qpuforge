@@ -233,7 +233,7 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: coverage (gcc)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -273,28 +273,32 @@ jobs:
       - name: Test
         working-directory: build
         run: |
-          # -O0 coverage binaries are slower than the project's -O3 TIMEOUT values.
+          # Per-test TIMEOUT properties are sized for -O3 and beat `ctest --timeout`.
+          # Appending set_tests_properties via get_property(DIRECTORY TESTS) does not
+          # actually change them (run 47029061934 still died at the original 180 s / 600 s).
+          # Rewrite TIMEOUT in every CTestTestfile to a 1800 s cap so one hung test cannot
+          # eat the job; the heaviest passing tests were streaming_uf (1349 s) and
+          # herald_weights (1187 s) under -O0 --coverage.
           python3 << 'PY'
           from pathlib import Path
-          p = Path("CTestTestfile.cmake")
-          marker = "# coverage-o0-timeouts"
-          text = p.read_text()
-          if marker not in text:
-              p.write_text(
-                  text
-                  + "\n"
-                  + marker
-                  + "\n"
-                  + "get_property(_cov_tests DIRECTORY PROPERTY TESTS)\n"
-                  + "foreach(_t ${_cov_tests})\n"
-                  + "  set_tests_properties(${_t} PROPERTIES TIMEOUT 2400)\n"
-                  + "endforeach()\n"
-              )
-          print("relaxed per-test TIMEOUT to 2400s")
+          import re
+          n = 0
+          for p in Path(".").rglob("CTestTestfile.cmake"):
+              text = p.read_text()
+              new, k = re.subn(r"\bTIMEOUT\s+\"?\d+\"?", "TIMEOUT 1800", text)
+              if k:
+                  p.write_text(new)
+                  n += k
+          print(f"rewrote {n} TIMEOUT entries to 1800s")
           PY
           # Exclude smoke and slow, same as the PR sanitizer jobs (slow label from #69).
-          # Slow tests at -O0 --coverage overran the 90-minute job timeout (PR #79).
-          ctest -LE 'smoke|slow' -j2 --output-on-failure --timeout 2400
+          # Also exclude the gate_lines fixture cluster: gate_lines_measure is labelled
+          # slow, but CTest still runs it as FIXTURES_SETUP for gate_drive_crosstalk and
+          # gate_coupler_t1. Exclude the fill-proof strip gates too; their 180 s TIMEOUT
+          # is sized for -O3 (~83-85 s) and they time out under -O0 --coverage.
+          ctest -LE 'smoke|slow' \
+            -E 'gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure' \
+            -j2 --output-on-failure --timeout 1800
 
       - name: Collect coverage
         if: always()
@@ -323,6 +327,7 @@ jobs:
             echo '```'
             echo
             echo "Slow tests (ctest label \`slow\`, from #69) are excluded, same as the PR sanitizer jobs (\`ctest -LE 'smoke|slow'\`)."
+            echo "Coverage also excludes the gate_lines fixture cluster (gate_lines_measure is pulled back in as FIXTURES_SETUP otherwise) and the fill-proof strip gates (gate_ground_strip, gate_strip_measure), which time out at their -O3-sized 180 s TIMEOUT under -O0 --coverage."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report

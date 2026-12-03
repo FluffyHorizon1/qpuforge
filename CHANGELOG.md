@@ -65,16 +65,21 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 ### Added
 - CI: a report-only `coverage (gcc)` job in `.github/workflows/ci.yml`. It is a separate gcc Debug
   build with `--coverage` at `-O0` (no sanitizers), runs `ctest -LE 'smoke|slow' -j2` (the same
-  exclusion as the PR sanitizer jobs; the `slow` label is from #69), captures lcov (excluding
-  `/usr`, `tests` and third-party paths), writes `lcov --summary` to the job step summary with a
-  note that slow tests are excluded, and uploads `coverage.info` plus the genhtml report as an
-  artifact. The job has `continue-on-error: true` and no coverage threshold, so it never gates a
-  merge. It runs on `push` and `pull_request` and is skipped on the nightly schedule, like the
-  other PR jobs. Per-test CTest `TIMEOUT` values (sized for the project's usual `-O3` binaries)
-  are raised to the job's 2400 s ctest cap, and the job itself has a 90-minute timeout (enough
-  once slow tests are excluded: cancelled #79 jobs spent ~88 minutes in Test, of which the
-  non-slow prefix was ~8 minutes and `coupler_and_flux` 131 s on CI). Workflow permissions stay
-  `contents: read`; artifact upload uses the Actions runtime token. Existing jobs are unchanged.
+  exclusion as the PR sanitizer jobs; the `slow` label is from #69) and also `-E` for the
+  `gate_lines` fixture cluster (`gate_lines_measure` is labelled slow but is still pulled in as
+  `FIXTURES_SETUP` for `gate_drive_crosstalk` and `gate_coupler_t1`) and for the fill-proof
+  strip gates (`gate_ground_strip`, `gate_strip_measure`), which time out at their 180 s
+  `-O3`-sized TIMEOUT under `-O0 --coverage`. It captures lcov (excluding `/usr`, `tests` and
+  third-party paths), writes `lcov --summary` to the job step summary with a note that those
+  tests are excluded, and uploads `coverage.info` plus the genhtml report as an artifact. The
+  job has `continue-on-error: true` and no coverage threshold, so it never gates a merge. It
+  runs on `push` and `pull_request` and is skipped on the nightly schedule, like the other PR
+  jobs. Per-test CTest `TIMEOUT` properties are rewritten to 1800 s (so `ctest --timeout 1800`
+  is not ignored; a hung test cannot exceed that). The job itself has a 120-minute timeout:
+  after excluding slow, Test on d7967aa still ran ~85 minutes because unlabelled decoder tests
+  are heavy at `-O0 --coverage` (`streaming_uf` 1349 s, `herald_weights` 1187 s). Workflow
+  permissions stay `contents: read`; artifact upload uses the Actions runtime token. Existing
+  jobs are unchanged.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
   leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
   with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The

@@ -156,7 +156,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   exits as before, and `connectivity_summary` / `connectivity_json` and the reviews' cell line budget print what they
   printed before. The hard gates are QA's gate tests and the fab checks that follow.
 - Tests: group `layout_checks` (label `layout`, 35 checks on synthetic layouts, about 1 min under ctest), as in #28 except that
-  `clean()` is asserted to be the net check. 773 validation checks in all, in 50 groups.
+  `clean()` is asserted to be the net check.
 - `fluxline.hpp`:
   - `FluxLine` (first-order sections, `FluxSection`, in cascade with the step response 1 + a exp(-t / tau), a
     single-pole low-pass, a delay), `FluxLineFilter` (its response to a held drive in closed form), `FluxAwg` (sample-and-hold, DAC resolution),
@@ -171,7 +171,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     pair system of a stored calibration), `cz_starts` (CZ start times of a compiled program).
 - `pulse.hpp`: `pair_system` (the system `design_pair_system` builds for a given direct coupling; no change of arithmetic).
 - `examples/flux_distortion_study.cpp` and its smoke test (`smoke_flux_distortion_study`).
-- Tests: group `flux_predistortion` (label `pulse`, 32 checks, about 3 s). 717 validation checks in all, in 48 groups;
+- Tests: group `flux_predistortion` (label `pulse`, 32 checks, about 3 s). 807 validation checks in all, in 50 groups;
   `results/test_output.txt` is a run of all of them, 0 failed.
 - q17, FEM reference cross-check scaffold (decided by Finnian Bond 2026-11-28: both Elmer and Palace; deviation
   reported first, tolerance enforced later). `fem.hpp` (not in `qpuforge.hpp`; include it with `layout.hpp`):

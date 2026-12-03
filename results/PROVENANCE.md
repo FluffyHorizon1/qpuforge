@@ -10,7 +10,7 @@ the commands below to reproduce them.
 | `designs/gamma1/gamma1_review.{json,txt}`, `gamma1.json`, `GF97.gds` | `gamma1_review 100000` (`.txt` = stdout and stderr) | same | g++ 13.3.0 | 4 (informational) | 2026-11-28T07:08:45Z | 2205 s (in parallel) |
 | `designs/beta1/BETA-1.md`, `designs/gamma1/GAMMA-1.md` | `python3 tools/fill_spec.py beta`, `python3 tools/fill_spec.py gamma` (review JSON + template) | `fill_spec.py` and templates as committed with them | — | — | — | — |
 | `results/design_study.{csv,txt}` | `design_study > results/design_study.txt` from the repository root (default: 300 trajectories; the program writes the CSV itself) | `802ceb7d5cb230879c79d054633b23bc422938f5` | g++ 13.3.0 | 4 (informational) | 2026-11-27 (time not recorded) | 31 s |
-| `results/test_output.txt` | `test_qpuforge` (no arguments: every group in turn, in one process; 717 checks in 48 groups, 0 failed) | `fdc946928530c37b115b14c2ed1c272a9a43ff29` (clean tree: `main` after #51 and #52) | g++ 13.3.0 | 4 (informational) | 2026-11-28T21:43:56Z | 1111 s |
+| `results/test_output.txt` | `test_qpuforge` (no arguments: every group in turn, in one process; 807 checks in 50 groups, 0 failed) | `b25b78c0d144541521420a9ed7ac645910c0ce60` (clean tree: `main` after #77) | g++ 13.3.0 | 4 (informational) | 2026-12-03T10:59:19Z | 1659 s |
 | `designs/alpha1-v11/layout_cells.json` | `qpuforge gds designs/alpha1-v11/alpha1_v11.json <out.gds> --cells <cells.json> --synthesize --from designs/alpha1-v11/layout_cells.json` (warm start from the previous committed cell file, `git show 0629252:designs/alpha1-v11/layout_cells.json`), output copied to the committed path | `xmon` with the SQUID ground lead (`layout.hpp` as in `b889856` minus the XY-line move, which does not enter the cells) | g++ 13.3.0 | 2 | 2026-11-28T05:00Z | 1318 s (two syntheses in parallel) |
 | `designs/beta1/layout_cells.json` (also used by GF-97) | same, with `designs/beta1/beta1.json` and the previous committed Beta-1 cell file | same | g++ 13.3.0 | 2 | 2026-11-28T05:00Z | 1301 s |
 | `designs/alpha1-v11/AF17_v11.gds` | `qpuforge gds designs/alpha1-v11/alpha1_v11.json designs/alpha1-v11/AF17_v11.gds --cells designs/alpha1-v11/layout_cells.json --cell AF17_V11` (exit status 0: DRC and connectivity clean) | `da83b64` (clean tree; `layout.hpp` unchanged since) | g++ 13.3.0 | — | 2026-11-28T05:05:02Z | 208 s |
@@ -32,8 +32,7 @@ the commands below to reproduce them.
   commit: each review JSON says `source_commit: ae46662…`, `source_tree_dirty: false`. Its review and layout code is the
   code of `56ba3e4`, where an earlier run of the same three reviews gave the same output except for the machine-dependent
   fields. `results/design_study.*` does not use the pulse-level CZ or the layout and is kept from `802ceb7`.
-  `results/test_output.txt` was not regenerated for PR #28; it has since been regenerated from `fdc9469` (the table
-  above).
+  `results/test_output.txt` was not regenerated for PR #28; it has since been regenerated (the table above).
 - **Source stamp.** The review and study programs write the commit they were built from into their JSON
   (`provenance.source_commit`), and `provenance.source_tree_dirty`: `true` if tracked files differed from that commit
   when the program was built (untracked files do not count). The stamp is taken by every build that brings a
@@ -116,5 +115,5 @@ the commands below to reproduce them.
   `leak_weight` 10; `docs/design/cz-leakage.md`). The cache keys encode all of these, and a cache from another model
   version is rejected. 15 of the 16 entries are bit-identical to version 2.
 - **GDS dates:** the GDS files carry the real write date; the previews are rendered from them by `tools/gds_preview.py`.
-- **Test log:** `results/test_output.txt` is the output of `test_qpuforge` (all groups, serial) built from `fdc9469`
-  (clean tree, `main` after #51 and #52): 717 checks in 48 groups passed, 0 failed.
+- **Test log:** `results/test_output.txt` is the output of `test_qpuforge` (all groups, serial) built from `b25b78c`
+  (clean tree, `main` after #77): 807 checks in 50 groups passed, 0 failed.

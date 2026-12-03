@@ -346,6 +346,60 @@ struct UFCostModel {
     }
 };
 
+// Decode windows on several identical decoder units: a non-preemptive list schedule
+// (docs/design/parallel-window-union-find.md). Job j is released when it has arrived (arrive[j]) and every job it
+// depends on (dep[j].first and dep[j].second; -1 for none; always an earlier job) has finished. Released jobs start in
+// order of release (ties: the earlier job), each on the unit that is free first (ties: the lower unit), and take
+// cost[j]. After run(), finish[j] is the time job j ends. With one unit and every job depending on the one before,
+// this is the single-queue recurrence finish[j] = max(finish[j - 1], arrive[j]) + cost[j], with the same
+// floating-point operations.
+struct ListSchedule {
+    std::vector<double> finish;
+    void run(const std::vector<double>& arrive, const std::vector<long>& cost, const std::vector<std::pair<int, int>>& dep, int units) {
+        const int n = int(arrive.size());
+        if (units < 1) throw std::runtime_error("ListSchedule: needs at least one unit");
+        if (int(cost.size()) != n || int(dep.size()) != n) throw std::runtime_error("ListSchedule: arrive, cost and dep sizes differ");
+        finish.assign(std::size_t(n), 0.0);
+        release_.assign(arrive.begin(), arrive.end());
+        pending_.assign(std::size_t(n), 0);
+        child_off_.assign(std::size_t(n) + 1, 0);
+        for (int j = 0; j < n; ++j)
+            for (int d : {dep[std::size_t(j)].first, dep[std::size_t(j)].second}) {
+                if (d >= j) throw std::runtime_error("ListSchedule: a job may only depend on an earlier job");
+                if (d >= 0) { ++pending_[std::size_t(j)]; ++child_off_[std::size_t(d) + 1]; }
+            }
+        for (int j = 0; j < n; ++j) child_off_[std::size_t(j) + 1] += child_off_[std::size_t(j)];
+        child_.assign(std::size_t(child_off_[std::size_t(n)]), 0);
+        fill_.assign(child_off_.begin(), child_off_.end() - 1);
+        for (int j = 0; j < n; ++j)
+            for (int d : {dep[std::size_t(j)].first, dep[std::size_t(j)].second})
+                if (d >= 0) child_[std::size_t(fill_[std::size_t(d)]++)] = j;
+        unit_free_.assign(std::size_t(units), 0.0);
+        heap_.clear();
+        const auto later = [](const std::pair<double, int>& a, const std::pair<double, int>& b) { return a > b; };
+        for (int j = 0; j < n; ++j) if (pending_[std::size_t(j)] == 0) { heap_.push_back({release_[std::size_t(j)], j}); std::push_heap(heap_.begin(), heap_.end(), later); }
+        while (!heap_.empty()) {
+            std::pop_heap(heap_.begin(), heap_.end(), later);
+            const auto [r, j] = heap_.back();
+            heap_.pop_back();
+            std::size_t u = 0;
+            for (std::size_t k = 1; k < unit_free_.size(); ++k) if (unit_free_[k] < unit_free_[u]) u = k;
+            const double start = std::max(r, unit_free_[u]);
+            finish[std::size_t(j)] = start + double(cost[std::size_t(j)]);
+            unit_free_[u] = finish[std::size_t(j)];
+            for (int i = child_off_[std::size_t(j)]; i < child_off_[std::size_t(j) + 1]; ++i) {
+                const int c = child_[std::size_t(i)];
+                release_[std::size_t(c)] = std::max(release_[std::size_t(c)], finish[std::size_t(j)]);
+                if (--pending_[std::size_t(c)] == 0) { heap_.push_back({release_[std::size_t(c)], c}); std::push_heap(heap_.begin(), heap_.end(), later); }
+            }
+        }
+    }
+private:
+    std::vector<double> release_, unit_free_;
+    std::vector<int> pending_, child_off_, child_, fill_;
+    std::vector<std::pair<double, int>> heap_;
+};
+
 // ================================================================== streaming (sliding-window) union-find
 // The syndrome arrives round by round. A window of `window` rounds is decoded with the union-find decoder above, with
 // the rounds after the window treated as a boundary (edges into them go to the boundary vertex; edges into rounds

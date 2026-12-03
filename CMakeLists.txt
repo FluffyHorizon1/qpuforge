@@ -139,7 +139,7 @@ qpuforge_cli_test(window_not_parallel "qpuforge qec: --window needs --decoder uf
 qpuforge_cli_test(surgery_readout_needs_cnot "qpuforge surgery: --readout applies to --op cnot only" surgery --readout Z --shots 0)
 qpuforge_cli_test(surgery_even_distance "qpuforge surgery: --d expects odd distances from 3 to 15, got 4" surgery --d 3,4 --shots 0)
 qpuforge_cli_test(surgery_even_gap "qpuforge surgery: --gap expects an odd strip length from 1 to 15, got 2" surgery --gap 2 --shots 0)
-qpuforge_cli_test(surgery_bad_decoder "qpuforge surgery: --decoder expects separate, joint, uf, joint-uf, correlated or all, got 'jiont' \\(did you mean 'joint'\\?\\)"
+qpuforge_cli_test(surgery_bad_decoder "qpuforge surgery: --decoder expects separate, joint, uf, joint-uf, correlated, correlated-uf or all, got 'jiont' \\(did you mean 'joint'\\?\\)"
   surgery --decoder jiont --shots 0)
 qpuforge_cli_test(unknown_option_surgery "qpuforge surgery: unknown option '--shot' \\(did you mean '--shots'\\?\\)" surgery --shot 100)
 qpuforge_cli_test(bad_number_surgery_shots "qpuforge surgery: --shots expects an integer >= 0, got '1e5'" surgery --shots 1e5)
@@ -201,13 +201,26 @@ set_tests_properties(cli_ok_surgery cli_ok_surgery_zz cli_ok_surgery_xx PROPERTI
 qpuforge_cli_test(ok_surgery_routing "CNOT d=3 \\|\\+\\+> strips 3: 89 qubits, .*noiseless tableau check, 2 random branches: 0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
   surgery --op cnot --d 3 --input ++ --gap 3 --decoder joint --shots 0 --samples 2)
 set_tests_properties(cli_ok_surgery_routing PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+# routes with bends: an S (B shifted sideways, the band 3 deep) and a bus below two side-by-side patches
+qpuforge_cli_test(ok_surgery_shift "ZZ measurement d=3 \\|00> strip 3 shift 4: 77 qubits, .*0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
+  surgery --op zz --d 3 --gap 3 --shift 4 --shots 0 --samples 2)
+qpuforge_cli_test(ok_surgery_bus "XX measurement d=3 \\|00> bus 3 \\(patches 1 apart\\): 75 qubits, .*0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
+  surgery --op xx --d 3 --input 00 --bus 3 --shots 0 --samples 2)
+set_tests_properties(cli_ok_surgery_shift cli_ok_surgery_bus PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+qpuforge_cli_test(surgery_odd_shift "qpuforge surgery: --shift expects an even shift from 0 to 30, got 3" surgery --gap 3 --shift 3 --shots 0)
+qpuforge_cli_test(surgery_shallow_bus "qpuforge surgery: --bus expects a depth from 3 to 15 \\(0: none\\), got 2" surgery --bus 2 --shots 0)
+qpuforge_cli_test(surgery_shift_and_bus "qpuforge surgery: --shift and --bus exclude each other" surgery --gap 3 --shift 2 --bus 3 --shots 0)
+qpuforge_cli_test(surgery_cnot_bus "qpuforge surgery: --shift and --bus apply to --op zz and xx only" surgery --op cnot --bus 3 --shots 0)
+qpuforge_cli_test(surgery_shallow_band "qpuforge surgery: a route with bends needs a band at least 3 deep \\(gap >= 3\\) \\(--op zz --input 00\\)"
+  surgery --shift 4 --shots 0)
 # runs that decode shots: every decoder choice once, and all of them on the same shots (in this order). They read a
 # copy of results/cz_cache.json (a full cache: nothing is calibrated and the copy is not rewritten).
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/results/cz_cache.json ${CLI_OUT}_surgery_cz_cache.json COPYONLY)
 qpuforge_cli_test(ok_surgery_decoders_all
-  "ZZ measurement d=3 \\|00>.*prepared just in time.*decoder: separate matching.*any observable wrong.*decoder: joint matching.*decoder: separate union-find.*decoder: joint union-find.*decoder: correlated joint matching.*against separate matching on the same shots"
+  "ZZ measurement d=3 \\|00>.*prepared just in time.*decoder: separate matching.*any observable wrong.*decoder: joint matching.*decoder: separate union-find.*decoder: joint union-find.*decoder: correlated joint matching.*decoder: correlated joint union-find.*against separate matching on the same shots"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder all --cache ${CLI_OUT}_surgery_cz_cache.json)
-foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching")
+foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching"
+             "correlated-uf:correlated joint union-find")
   string(REPLACE ":" ";" parts ${pair})
   list(GET parts 0 choice)
   list(GET parts 1 name)

@@ -2152,26 +2152,44 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
 
 // Operation profile of the streaming union-find decoder on the syndromes of run_memory_frame(M, shots, seed) (no
 // heralds, no impacts: the same shots, the same draws). Every window of every shot is decoded with the operation
-// counters on. The result holds, per counter, the histogram of its value per window; per cost model, the histograms of
-// the cycles per window, of the cycles per committed round (in thousandths) and of the latency of each window: the
-// time from the arrival of its last round to the end of its decode, in cycles, when the windows of a shot are decoded
-// one after another and each starts when its syndrome is complete and the previous decode has finished. Everything is
-// an integer count, so the result does not depend on the thread count. See docs/design/streaming-union-find-fpga.md.
-// Backlog over a long run: the shots of one block (kFrameBlock = 1024) are also laid end to end as one continuous
-// stream of rounds, the decoder's queue carried from shot to shot. stream_latency_hist holds the latency of every
-// window of that stream, and stream_late_hist of the windows in the last quarter of each full block: if the two
-// differ, the queue is still growing after three quarters of the block. A block is a load model, not one long memory:
-// each shot still ends with its data readout and a window that commits everything. If `record` is given, it is filled
-// with every shot's outcome and syndrome hash (ShotRecord), so that runs with and without the pre-decoder can be
+// counters on. The result holds, per counter, the histogram of its value per window, and per cost model the histograms
+// of the cycles per window and of the cycles per committed round (in thousandths).
+// Time. Window i arrives with its last round, S.window_end(i) rounds after the start of the shot (round r is complete at
+// the end of round r; the final data readout counts as one round). The windows are decoded on K identical decoder
+// units (ListSchedule): a window is released when it has arrived and the windows it depends on (S.depends_on) have
+// finished, and released windows start in order of release on the unit that is free first. With K = 1 in the
+// sequential layout this is the single queue of the operation-count note: each window starts when its syndrome is
+// complete and the previous decode has finished. Every K in `units` gives its own histograms, at index at(model, k):
+//   latency    per window, cycles from its arrival to the end of its decode;
+//   decision   per round r, cycles from the arrival of round r to the time when every window that commits a round up to
+//              r has finished: the corrections, and the logical frame, of rounds 0..r are then final;
+//   reaction   per shot, the decision time of its final round: the wait for the logical outcome.
+// Each shot is first timed alone, with idle units at its start (latency_hist, decision_hist, reaction_hist). Backlog
+// over a long run: the shots of one block (kFrameBlock = 1024) are also laid end to end as one continuous stream of
+// rounds, with the units' queue carried from shot to shot (stream_latency_hist, stream_decision_hist). The _late
+// histograms hold the windows (rounds) in the last quarter of each full block: if they differ from the whole block's,
+// the queue is still growing after three quarters of the block. A block is a load model, not one long memory: each shot
+// still ends with its data readout and windows that commit everything. In the sequential layout the stream is one chain,
+// as a long memory would be: the first window of a shot also waits for the last window of the shot before, so that
+// extra units cannot decode two shots at once. In the parallel layout the shots of a stream are independent. A
+// decision in the stream waits for every window of the shots before it in the block. Everything stored is an integer
+// count (latencies are rounded to the cycle), so the result does not depend on the thread count. See
+// docs/design/streaming-union-find-fpga.md and docs/design/parallel-window-union-find.md. If `record` is given, it is
+// filled with every shot's outcome and syndrome hash (ShotRecord), so that runs with and without the pre-decoder can be
 // compared shot by shot.
 struct StreamProfile {
-    using Hist = std::map<long, long>;                         // value -> number of windows
+    using Hist = std::map<long, long>;                         // value -> number of windows (rounds, shots)
     int window{0}, commit{0}, n_windows{0};
     long shots{0}, logical_errors{0};
     long windows{0}, windows_empty{0}, windows_cleared{0}, windows_uf{0};   // all; no defects; pre-decoder alone; union-find ran
+    std::vector<int> units;                                    // decoder units of each schedule
     std::vector<Hist> count_hist;                              // per UFOpCounts field
-    std::vector<Hist> cycles_hist, round_hist, latency_hist;   // per cost model
-    std::vector<Hist> stream_latency_hist, stream_late_hist;   // per cost model: continuous stream (see above)
+    std::vector<Hist> cycles_hist, round_hist;                 // per cost model
+    // per cost model and number of units, at(model, k)
+    std::vector<Hist> latency_hist, decision_hist, reaction_hist;                         // one shot, idle units at its start
+    std::vector<Hist> stream_latency_hist, stream_late_hist;                              // continuous stream, per window
+    std::vector<Hist> stream_decision_hist, stream_decision_late_hist;                    // continuous stream, per round
+    std::size_t at(std::size_t model, std::size_t k) const { return model * units.size() + k; }
     static double mean(const Hist& h) {
         double s = 0; long n = 0;
         for (const auto& [v, k] : h) { s += double(v) * double(k); n += k; }
@@ -2194,18 +2212,34 @@ struct StreamProfile {
     }
 };
 inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUnionFind& S, long shots, std::uint64_t seed, bool predecode,
-                                        const std::vector<UFCostModel>& models, ShotRecord* record = nullptr) {
+                                        const std::vector<UFCostModel>& models, ShotRecord* record = nullptr,
+                                        const std::vector<int>& units = {1}) {
     const auto& F = M.frame;
+    if (units.empty()) throw std::runtime_error("run_stream_profile: needs at least one number of units");
+    for (int k : units) if (k < 1) throw std::runtime_error("run_stream_profile: a schedule needs at least one unit");
+    const int n = S.n_windows(), R1 = M.exp.rounds + 1;
+    int last_round = 0; for (int i = 0; i < n; ++i) last_round = std::max(last_round, S.window_end(i));
+    if (last_round != R1) throw std::runtime_error("run_stream_profile: the decoder's rounds do not match the experiment");
     StreamProfile P;
     if (record) { record->failed.assign(std::size_t(std::max(shots, 0L)), 0); record->syndrome.assign(std::size_t(std::max(shots, 0L)), 0); }
-    P.window = S.window(); P.commit = S.commit(); P.n_windows = S.n_windows(); P.shots = shots;
-    P.count_hist.assign(UFOpCounts::kFields, {});
-    P.cycles_hist.assign(models.size(), {}); P.round_hist.assign(models.size(), {}); P.latency_hist.assign(models.size(), {});
-    P.stream_latency_hist.assign(models.size(), {}); P.stream_late_hist.assign(models.size(), {});
+    P.window = S.window(); P.commit = S.commit(); P.n_windows = n; P.shots = shots;
+    const std::size_t NM = models.size(), NU = units.size();
+    auto alloc = [&](StreamProfile& T) {
+        T.units = units;
+        T.count_hist.assign(UFOpCounts::kFields, {});
+        T.cycles_hist.assign(NM, {}); T.round_hist.assign(NM, {});
+        for (auto* h : {&T.latency_hist, &T.decision_hist, &T.reaction_hist, &T.stream_latency_hist, &T.stream_late_hist,
+                        &T.stream_decision_hist, &T.stream_decision_late_hist}) h->assign(NM * NU, {});
+    };
+    alloc(P);
     const double round_ns = M.prog.duration_ns / double(M.exp.rounds);
-    // arrival of each window's last round, in rounds from the start of the shot (the final data readout counts as one)
-    std::vector<int> arrive(std::size_t(S.n_windows()));
-    for (int i = 0; i < S.n_windows(); ++i) arrive[std::size_t(i)] = std::min(i * S.commit() + S.window(), M.exp.rounds + 1);
+    // arrival of each window's last round, in rounds from the start of the shot (the final data readout counts as one);
+    // the windows in the order of their commit regions, which partition the rounds
+    std::vector<int> arrive(static_cast<std::size_t>(n)), by_commit(static_cast<std::size_t>(n));
+    std::vector<std::pair<int, int>> dep(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) { arrive[std::size_t(i)] = S.window_end(i); dep[std::size_t(i)] = S.depends_on(i); by_commit[std::size_t(i)] = i; }
+    std::sort(by_commit.begin(), by_commit.end(), [&](int a, int b) { return S.commit_first(a) < S.commit_first(b); });
+    const bool chain = !S.parallel();
     const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
 #pragma omp parallel
     {
@@ -2213,23 +2247,38 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
         std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
         std::vector<int> fired; StreamScratch ws;
         StreamProfile T;
-        T.count_hist.assign(UFOpCounts::kFields, {});
-        T.cycles_hist.assign(models.size(), {}); T.round_hist.assign(models.size(), {}); T.latency_hist.assign(models.size(), {});
-        T.stream_latency_hist.assign(models.size(), {}); T.stream_late_hist.assign(models.size(), {});
-        std::vector<double> busy(models.size()), sbusy(models.size());
+        alloc(T);
         StreamOptions so; so.predecode = predecode; so.count = true;
         long leak_ev = 0; double leak_d = 0, leak_m = 0;
+        std::vector<long> cyc;                                   // [model][shot in block][window]
+        std::vector<double> s_arrive; std::vector<long> s_cost; std::vector<std::pair<int, int>> s_dep;
+        std::vector<double> b_arrive; std::vector<long> b_cost; std::vector<std::pair<int, int>> b_dep;
+        ListSchedule LS;
+        // decision times: the rounds of window w are final when it and every window committing earlier rounds are done
+        auto decisions = [&](const std::vector<double>& fin, std::size_t off, double carry, double t0, double per_round,
+                             StreamProfile::Hist& hist, StreamProfile::Hist* late_hist, double& last) {
+            double done = carry;
+            for (int w : by_commit) {
+                done = std::max(done, fin[off + std::size_t(w)]);
+                for (int r = S.commit_first(w); r < S.commit_end(w); ++r) {
+                    const long lat = std::lround(done - (t0 + double(r + 1)) * per_round);
+                    hist[lat] += 1;
+                    if (late_hist) (*late_hist)[lat] += 1;
+                }
+            }
+            last = done;
+        };
 #pragma omp for schedule(dynamic, 1)
         for (long b = 0; b < nblocks; ++b) {
-            const long s_end = std::min(shots, (b + 1) * kFrameBlock);
-            std::fill(sbusy.begin(), sbusy.end(), 0.0);            // the continuous stream starts with an idle decoder
-            const bool full_block = s_end - b * kFrameBlock == kFrameBlock;
-            for (long s = b * kFrameBlock; s < s_end; ++s) {
+            const long s_begin = b * kFrameBlock, s_end = std::min(shots, (b + 1) * kFrameBlock), ns = s_end - s_begin;
+            const bool full_block = ns == kFrameBlock;
+            cyc.assign(NM * std::size_t(ns) * std::size_t(n), 0);
+            for (long s = s_begin; s < s_end; ++s) {
                 rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
                 std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
                 std::fill(L.begin(), L.end(), 0);
                 frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, leak_ev, leak_d, leak_m);
-                const long in_block = s - b * kFrameBlock;
+                const long in_block = s - s_begin;
                 fired.clear();
                 for (std::size_t d = 0; d < M.exp.detectors.size(); ++d) {
                     std::uint8_t v = 0; for (int c : M.exp.detectors[d]) v ^= flips[std::size_t(c)];
@@ -2239,25 +2288,72 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
                 const bool failed = S.decode(fired, ws, so) != obs;
                 if (failed) ++T.logical_errors;
                 if (record) { record->failed[std::size_t(s)] = failed ? 1 : 0; record->syndrome[std::size_t(s)] = syndrome_hash(fired, obs); }
-                std::fill(busy.begin(), busy.end(), 0.0);
-                for (int i = 0; i < S.n_windows(); ++i) {
+                for (int i = 0; i < n; ++i) {
                     const UFOpCounts& c = ws.counts[std::size_t(i)];
                     const int st = ws.cleared[std::size_t(i)];
                     ++T.windows; if (st == 0) ++T.windows_empty; else if (st == 1) ++T.windows_cleared; else ++T.windows_uf;
                     for (int k = 0; k < UFOpCounts::kFields; ++k) T.count_hist[std::size_t(k)][c.get(k)] += 1;
-                    for (std::size_t mi = 0; mi < models.size(); ++mi) {
-                        const long cyc = models[mi].cycles(c, st);
-                        T.cycles_hist[mi][cyc] += 1;
-                        T.round_hist[mi][(1000 * cyc) / S.committed_rounds(i)] += 1;
-                        const double per_round = round_ns * models[mi].clock_mhz * 1e-3;   // cycles in one QEC round
-                        const double t_arr = arrive[std::size_t(i)] * per_round;
-                        busy[mi] = std::max(busy[mi], t_arr) + double(cyc);
-                        T.latency_hist[mi][std::lround(busy[mi] - t_arr)] += 1;
-                        const double s_arr = (double(in_block) * double(M.exp.rounds + 1) + arrive[std::size_t(i)]) * per_round;
-                        sbusy[mi] = std::max(sbusy[mi], s_arr) + double(cyc);
-                        const long lat = std::lround(sbusy[mi] - s_arr);
-                        T.stream_latency_hist[mi][lat] += 1;
-                        if (full_block && 4 * in_block >= 3 * kFrameBlock) T.stream_late_hist[mi][lat] += 1;
+                    for (std::size_t mi = 0; mi < NM; ++mi) {
+                        const long cy = models[mi].cycles(c, st);
+                        T.cycles_hist[mi][cy] += 1;
+                        T.round_hist[mi][(1000 * cy) / S.committed_rounds(i)] += 1;
+                        cyc[(mi * std::size_t(ns) + std::size_t(in_block)) * std::size_t(n) + std::size_t(i)] = cy;
+                    }
+                }
+                // the shot alone, idle units at its start
+                for (std::size_t mi = 0; mi < NM; ++mi) {
+                    const double per_round = round_ns * models[mi].clock_mhz * 1e-3;   // cycles in one QEC round
+                    s_arrive.resize(std::size_t(n)); s_cost.resize(std::size_t(n));
+                    for (int i = 0; i < n; ++i) {
+                        s_arrive[std::size_t(i)] = arrive[std::size_t(i)] * per_round;
+                        s_cost[std::size_t(i)] = cyc[(mi * std::size_t(ns) + std::size_t(in_block)) * std::size_t(n) + std::size_t(i)];
+                    }
+                    for (std::size_t ui = 0; ui < NU; ++ui) {
+                        const std::size_t j = T.at(mi, ui);
+                        LS.run(s_arrive, s_cost, dep, units[ui]);
+                        for (int i = 0; i < n; ++i) T.latency_hist[j][std::lround(LS.finish[std::size_t(i)] - s_arrive[std::size_t(i)])] += 1;
+                        double last = 0;
+                        decisions(LS.finish, 0, 0.0, 0.0, per_round, T.decision_hist[j], nullptr, last);
+                        T.reaction_hist[j][std::lround(last - double(R1) * per_round)] += 1;
+                    }
+                }
+            }
+            // the block as one continuous stream of rounds
+            const std::size_t nj = std::size_t(ns) * std::size_t(n);
+            b_dep.resize(nj);
+            for (long s = 0; s < ns; ++s)
+                for (int i = 0; i < n; ++i) {
+                    const auto [d0, d1] = dep[std::size_t(i)];
+                    const int off = int(s) * n;
+                    auto& d = b_dep[std::size_t(off + i)];
+                    d = {d0 >= 0 ? off + d0 : -1, d1 >= 0 ? off + d1 : -1};
+                    if (chain && i == 0 && s > 0) d.first = off - 1;   // one long chain: wait for the shot before
+                }
+            for (std::size_t mi = 0; mi < NM; ++mi) {
+                const double per_round = round_ns * models[mi].clock_mhz * 1e-3;
+                b_arrive.resize(nj); b_cost.resize(nj);
+                for (long s = 0; s < ns; ++s)
+                    for (int i = 0; i < n; ++i) {
+                        const std::size_t k = std::size_t(s) * std::size_t(n) + std::size_t(i);
+                        b_arrive[k] = (double(s) * double(R1) + arrive[std::size_t(i)]) * per_round;
+                        b_cost[k] = cyc[(mi * std::size_t(ns) + std::size_t(s)) * std::size_t(n) + std::size_t(i)];
+                    }
+                for (std::size_t ui = 0; ui < NU; ++ui) {
+                    const std::size_t j = T.at(mi, ui);
+                    LS.run(b_arrive, b_cost, b_dep, units[ui]);
+                    double carry = 0;
+                    for (long s = 0; s < ns; ++s) {
+                        const bool late = full_block && 4 * s >= 3 * kFrameBlock;
+                        for (int i = 0; i < n; ++i) {
+                            const std::size_t k = std::size_t(s) * std::size_t(n) + std::size_t(i);
+                            const long lat = std::lround(LS.finish[k] - b_arrive[k]);
+                            T.stream_latency_hist[j][lat] += 1;
+                            if (late) T.stream_late_hist[j][lat] += 1;
+                        }
+                        double last = 0;
+                        decisions(LS.finish, std::size_t(s) * std::size_t(n), carry, double(s) * double(R1), per_round, T.stream_decision_hist[j],
+                                  late ? &T.stream_decision_late_hist[j] : nullptr, last);
+                        carry = last;
                     }
                 }
             }
@@ -2269,8 +2365,10 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
             auto merge = [](std::vector<StreamProfile::Hist>& into, const std::vector<StreamProfile::Hist>& from) {
                 for (std::size_t i = 0; i < into.size(); ++i) for (const auto& [v, k] : from[i]) into[i][v] += k;
             };
-            merge(P.count_hist, T.count_hist); merge(P.cycles_hist, T.cycles_hist); merge(P.round_hist, T.round_hist); merge(P.latency_hist, T.latency_hist);
+            merge(P.count_hist, T.count_hist); merge(P.cycles_hist, T.cycles_hist); merge(P.round_hist, T.round_hist);
+            merge(P.latency_hist, T.latency_hist); merge(P.decision_hist, T.decision_hist); merge(P.reaction_hist, T.reaction_hist);
             merge(P.stream_latency_hist, T.stream_latency_hist); merge(P.stream_late_hist, T.stream_late_hist);
+            merge(P.stream_decision_hist, T.stream_decision_hist); merge(P.stream_decision_late_hist, T.stream_decision_late_hist);
         }
     }
     return P;

@@ -10,7 +10,8 @@
 // count that is not a multiple of the block size, in both memory bases and with two decode methods, including the setup
 // (parallel fault enumeration -> DEM) and the 0.4 syndrome statistics; the same memory decoded with union-find (batch and
 // streaming), with heralded leakage (fixed factors, weights derived from the leakage model, DQLR with heralding), with
-// the streaming decoder's operation profile (two of these runs also with their per-shot records), and with per-shot
+// the streaming decoder's operation profile (two of these runs also with their per-shot records), with parallel windows
+// (decoded, and profiled on one and two decoder units), and with per-shot
 // impact injection and a calibrated veto; run_surgery_frame on a d = 3 lattice-surgery ZZ measurement and a d = 3
 // three-patch CNOT with leakage on (each observable has its own decoder), with their setups (parallel fault enumeration,
 // just-in-time schedule, joint model) rebuilt at every thread count; the ZZ shots again through run_surgery_decoders with
@@ -97,6 +98,17 @@ static std::string frame_digest() {
                 out += "prof=" + std::to_string(P.logical_errors) + "/" + std::to_string(P.windows_cleared) + "/" + hex(StreamProfile::mean(P.cycles_hist[0])) + "/" +
                        std::to_string(StreamProfile::quantile(P.round_hist[0], 0.999)) + "/" + std::to_string(StreamProfile::max(P.latency_hist[0])) + "/" +
                        hex(StreamProfile::mean(P.stream_latency_hist[0])) + "/" + std::to_string(StreamProfile::max(P.stream_late_hist[0])) + "/" + record_hex(prec) + " ";
+            }
+            // parallel windows (sandwich layout): decoded, and profiled with two cost models on one and two decoder units
+            {
+                const StreamingUnionFind PW(int(M.exp.detectors.size()), M.dem.edges, M.exp.detector_round, ParallelWindows{1, 1, 1});
+                FrameRunOptions po; po.stream = &PW;
+                UFCostModel cm; cm.fixed = 3; for (long& v : cm.per) v = 1;
+                const auto P = run_stream_profile(M, PW, 3000, 43 + unsigned(rounds), false, {cm, UFCostModel::serial_bram()}, nullptr, {1, 2});
+                out += "pw=" + std::to_string(run_memory_frame(M, 3000, 43 + unsigned(rounds), po).logical_errors) + "/" + std::to_string(P.logical_errors) + "/" +
+                       hex(StreamProfile::mean(P.stream_decision_hist[P.at(1, 1)])) + "/" + std::to_string(StreamProfile::max(P.stream_decision_late_hist[P.at(0, 1)])) + "/" +
+                       hex(StreamProfile::mean(P.reaction_hist[P.at(1, 0)])) + "/" + std::to_string(StreamProfile::quantile(P.latency_hist[P.at(0, 1)], 0.999)) + "/" +
+                       hex(StreamProfile::mean(P.stream_latency_hist[P.at(1, 0)])) + " ";
             }
             VetoSpec V; V.threshold = calibrate_veto(M, 3000, 31 + unsigned(rounds), 5e-3, V).threshold; V.on = true;   // impacts + veto
             FrameRunOptions iv; iv.impact.p_shot = 0.1; iv.impact.burst.radius = 1.5; iv.veto = V;

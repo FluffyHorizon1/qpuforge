@@ -356,7 +356,7 @@ struct UFCostModel {
 // See docs/design/streaming-union-find.md.
 struct StreamScratch {
     std::vector<UFScratch> uf;                     // one per window: a scratch caches its graph's edge lengths
-    std::vector<std::uint8_t> syn, lsyn;
+    std::vector<std::uint8_t> syn, lsyn, orig;    // carried syndrome; scratch; the syndrome as measured (parallel layout)
     std::vector<int> def, ndef, partner;
     std::vector<std::pair<int, int>> committed;   // global (a, b) of every committed edge; b = -1: the boundary
     std::vector<UnionFindDecoder::Scaled> wscaled; // per window: re-weighted local edges of this call (heralds)
@@ -365,6 +365,18 @@ struct StreamScratch {
     std::vector<std::uint8_t> cleared;             // per window: 0 no defects, 1 cleared by the pre-decoder alone, 2 union-find ran
     double window_s_max{0}, window_s_sum{0};       // wall-clock time per window decode, this call
     int windows{0};
+};
+
+// Layout of a parallel-window ("sandwich") streaming decoder (Skoric et al., Nature Communications 14, 7040 (2023);
+// Tan et al., PRX Quantum 4, 040344 (2023); docs/design/parallel-window-union-find.md). First-layer windows A_k commit
+// the rounds [k (C + G), k (C + G) + C) and hold `buffer` (B) more rounds on each side; both of their time boundaries
+// are open (edges out of the window go to the boundary vertex), and they decode the syndrome as measured, so they do not
+// depend on each other and can be decoded at the same time. Seam windows hold the G rounds between two consecutive
+// commit regions (and the rounds after the last one); both of their time boundaries are closed (edges into the
+// committed regions are dropped), they decode the syndrome left by the first layer's commits, and they commit
+// everything. A seam depends only on the two first-layer windows beside it.
+struct ParallelWindows {
+    int commit{0}, buffer{0}, gap{0};
 };
 
 // Optional behaviour of StreamingUnionFind::decode.
@@ -386,55 +398,57 @@ struct StreamOptions {
 
 class StreamingUnionFind {
 public:
-    // det_round: round of each detector (0 .. max_round; the final data readout has the largest round)
+    // Sequential layout. det_round: round of each detector (0 .. max_round; the final data readout has the largest
+    // round). Windows [t, t + window) at t = 0, commit, 2 commit, ...; each depends on the one before it.
     template <class EdgeList>
     StreamingUnionFind(int n_det, const EdgeList& edges, const std::vector<int>& det_round, int window, int commit)
         : N_(n_det), W_(window), C_(commit), round_(det_round), glob_(n_det, edges) {
         if (commit < 1 || window <= commit) throw std::runtime_error("StreamingUnionFind: needs 1 <= commit < window");
         if (int(det_round.size()) != n_det) throw std::runtime_error("StreamingUnionFind: det_round size");
         R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
-        struct E { int a, b; bool obs; double p; };
-        std::vector<std::vector<std::pair<int, int>>> in_window(glob_.edge.size());   // global edge -> (window, local edge)
+        std::vector<Spec> specs;
         for (int t = 0;; t += C_) {
-            Win w; w.t = t; w.last = t + W_ > R_;
-            const int end = w.last ? R_ + 1 : t + W_;
-            std::vector<int> local(std::size_t(n_det), -1);
-            for (int d = 0; d < n_det; ++d) if (det_round[std::size_t(d)] >= t && det_round[std::size_t(d)] < end) { local[std::size_t(d)] = int(w.glob.size()); w.glob.push_back(d); }
-            std::vector<E> le;
-            for (const auto& e : edges) {
-                const int la = local[std::size_t(e.a)];
-                const bool b_bnd = e.b < 0;
-                const int lb = b_bnd ? -1 : local[std::size_t(e.b)];
-                const bool a_fut = la < 0 && det_round[std::size_t(e.a)] >= end, b_fut = !b_bnd && lb < 0 && det_round[std::size_t(e.b)] >= end;
-                if (la >= 0 && (b_bnd || b_fut)) le.push_back({la, -1, e.obs, e.p});
-                else if (lb >= 0 && a_fut) le.push_back({lb, -1, e.obs, e.p});
-                else if (la >= 0 && lb >= 0) le.push_back({la, lb, e.obs, e.p});
-            }
-            w.uf = UnionFindDecoder(int(w.glob.size()), le);
-            // the window's edge of each global edge (heralds), and each vertex's boundary edge (pre-decoder)
-            const int nl = int(w.glob.size());
-            for (std::size_t g = 0; g < glob_.edge.size(); ++g) {
-                const auto& ge = glob_.edge[g];
-                const int la = local[std::size_t(ge.u)];
-                const bool b_bnd = ge.v == N_;
-                const int lb = b_bnd ? -1 : local[std::size_t(ge.v)];
-                const bool a_fut = la < 0 && det_round[std::size_t(ge.u)] >= end, b_fut = !b_bnd && lb < 0 && det_round[std::size_t(ge.v)] >= end;
-                int k = -1;
-                if (la >= 0 && (b_bnd || b_fut)) k = w.uf.edge_index(la, -1);
-                else if (lb >= 0 && a_fut) k = w.uf.edge_index(lb, -1);
-                else if (la >= 0 && lb >= 0) k = w.uf.edge_index(la, lb);
-                if (k >= 0) in_window[g].push_back({int(win_.size()), k});
-            }
-            w.bnd_len.assign(std::size_t(nl), std::numeric_limits<long long>::max() / 4);
-            for (const auto& e : w.uf.edge) if (e.v == nl) w.bnd_len[std::size_t(e.u)] = e.len;
-            win_.push_back(std::move(w));
-            if (win_.back().last) break;
+            const bool last = t + W_ > R_;
+            const int end = last ? R_ + 1 : t + W_;
+            // the rounds before t are committed (closed), the rounds after the window are open; the carried syndrome
+            specs.push_back({t, end, t, last ? end : t + C_, false, true, false, int(specs.size()) - 1, -1});
+            if (last) break;
         }
-        g_off_.assign(glob_.edge.size() + 1, 0);
-        for (std::size_t g = 0; g < in_window.size(); ++g) { g_off_[g + 1] = g_off_[g] + int(in_window[g].size()); for (const auto& x : in_window[g]) g_ent_.push_back(x); }
+        build(edges, specs);
     }
-    int window() const { return W_; }
+    // Parallel-window ("sandwich") layout (ParallelWindows above): first-layer windows first, in time order, then the
+    // seams, in time order.
+    template <class EdgeList>
+    StreamingUnionFind(int n_det, const EdgeList& edges, const std::vector<int>& det_round, const ParallelWindows& p)
+        : N_(n_det), W_(p.commit + 2 * p.buffer), C_(p.commit), B_(p.buffer), G_(p.gap), parallel_(true), round_(det_round), glob_(n_det, edges) {
+        // buffer >= 1: an edge committed by a first-layer window (it touches the commit region, and edges span at most
+        // one round) stays inside that window; gap >= 1: it never touches another commit region, and seams are not empty
+        if (p.commit < 1 || p.buffer < 1 || p.gap < 1) throw std::runtime_error("StreamingUnionFind: parallel windows need commit, buffer and gap >= 1");
+        if (int(det_round.size()) != n_det) throw std::runtime_error("StreamingUnionFind: det_round size");
+        R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
+        std::vector<Spec> a, specs;
+        for (int k = 0;; ++k) {
+            const int c0 = k * (p.commit + p.gap);
+            if (c0 > R_) break;
+            const int c1 = std::min(c0 + p.commit, R_ + 1);
+            // both time boundaries open; the syndrome as measured; no dependency
+            a.push_back({std::max(0, c0 - p.buffer), std::min(R_ + 1, c1 + p.buffer), c0, c1, true, true, true, -1, -1});
+            if (c1 > R_) break;
+        }
+        specs = a;
+        for (std::size_t k = 0; k < a.size(); ++k) {
+            const int s = a[k].c1, e = k + 1 < a.size() ? a[k + 1].c0 : R_ + 1;
+            if (s >= e) continue;
+            // both time boundaries closed (the neighbouring commit regions are final); the carried syndrome; commits all
+            specs.push_back({s, e, s, e, false, false, false, int(k), k + 1 < a.size() ? int(k + 1) : -1});
+        }
+        build(edges, specs);
+    }
+    int window() const { return W_; }   // sequential: the window; parallel: a first-layer window (commit + 2 buffer)
     int commit() const { return C_; }
+    bool parallel() const { return parallel_; }
+    int buffer() const { return B_; }   // parallel layout only (0 otherwise)
+    int gap() const { return G_; }      // parallel layout only (0 otherwise)
     int n_windows() const { return int(win_.size()); }
     // the whole detector graph, indexed as MatchingDecoder::union_find() is when both are built from the same edge list
     const UnionFindDecoder& global() const { return glob_; }
@@ -442,7 +456,17 @@ public:
     int window_vertices(int i) const { return int(win_[std::size_t(i)].glob.size()); }
     int window_edges(int i) const { return int(win_[std::size_t(i)].uf.edge.size()); }
     // rounds whose correction window i makes final (the last window commits everything it holds)
-    int committed_rounds(int i) const { const auto& w = win_[std::size_t(i)]; return w.last ? R_ + 1 - w.t : C_; }
+    int committed_rounds(int i) const { const auto& w = win_[std::size_t(i)]; return w.c1 - w.c0; }
+    // the rounds window i holds, [first, end), and the rounds it commits, [commit_first, commit_end)
+    int window_first(int i) const { return win_[std::size_t(i)].t; }
+    int window_end(int i) const { return win_[std::size_t(i)].e; }
+    int commit_first(int i) const { return win_[std::size_t(i)].c0; }
+    int commit_end(int i) const { return win_[std::size_t(i)].c1; }
+    // the windows that must be decoded before window i (-1: none): the previous window in the sequential layout, the
+    // two neighbouring first-layer windows for a seam
+    std::pair<int, int> depends_on(int i) const { const auto& w = win_[std::size_t(i)]; return {w.dep0, w.dep1}; }
+    // first-layer window of the parallel layout (decodes the syndrome as measured)
+    bool first_layer(int i) const { return win_[std::size_t(i)].original; }
 
     // predicted logical flip; the committed correction is left in ws.committed
     int decode(const std::vector<int>& defects, StreamScratch& ws) const { return decode(defects, ws, StreamOptions{}); }
@@ -470,18 +494,21 @@ public:
                     if (it == v.end()) v.push_back({k, fl}); else it->second = std::min(it->second, fl);
                 }
             }
+        // first-layer windows of the parallel layout decode the syndrome as measured, whatever was committed before them
+        if (has_original_) ws.orig = ws.syn;
         for (std::size_t wi = 0; wi < win_.size(); ++wi) {
             const Win& w = win_[wi];
             UFScratch& us = ws.uf[wi];
             const auto t0 = std::chrono::steady_clock::now();
             const int nl = int(w.glob.size());
+            const std::vector<std::uint8_t>& src = w.original ? ws.orig : ws.syn;
             ws.def.clear();
-            for (std::size_t i = 0; i < w.glob.size(); ++i) if (ws.syn[std::size_t(w.glob[i])]) ws.def.push_back(int(i));
+            for (std::size_t i = 0; i < w.glob.size(); ++i) if (src[std::size_t(w.glob[i])]) ws.def.push_back(int(i));
             auto apply = [&](int k) {   // a correction edge of this window: commit it if it touches the commit region
                 const auto& e = w.uf.edge[std::size_t(k)];
                 const int ga = e.u < nl ? w.glob[std::size_t(e.u)] : -1, gb = e.v < nl ? w.glob[std::size_t(e.v)] : -1;
-                bool commit = w.last;
-                for (int g : {ga, gb}) if (g >= 0 && round_[std::size_t(g)] < w.t + C_) commit = true;
+                bool commit = false;
+                for (int g : {ga, gb}) if (g >= 0 && round_[std::size_t(g)] >= w.c0 && round_[std::size_t(g)] < w.c1) commit = true;
                 if (!commit) return false;
                 parity ^= e.obs;
                 for (int g : {ga, gb}) if (g >= 0) ws.syn[std::size_t(g)] ^= 1;
@@ -534,13 +561,73 @@ public:
     }
 
 private:
-    struct Win { int t{0}; bool last{false}; std::vector<int> glob; UnionFindDecoder uf; std::vector<long long> bnd_len; };
-    int N_, W_, C_, R_{0};
+    // a window: rounds [t, e), commit [c0, c1); edges into rounds before t (after e) go to the boundary vertex if
+    // past_open (future_open) and are dropped otherwise; `original`: decodes the syndrome as measured
+    struct Spec { int t, e, c0, c1; bool past_open, future_open, original; int dep0, dep1; };
+    struct Win {
+        int t{0}, e{0}, c0{0}, c1{0}, dep0{-1}, dep1{-1};
+        bool original{false};
+        std::vector<int> glob; UnionFindDecoder uf; std::vector<long long> bnd_len;
+    };
+    int N_, W_, C_, B_{0}, G_{0}, R_{0};
+    bool parallel_{false}, has_original_{false};
     std::vector<int> round_;
     UnionFindDecoder glob_;
     std::vector<Win> win_;
     std::vector<int> g_off_;                       // global edge -> its (window, local edge) entries in g_ent_
     std::vector<std::pair<int, int>> g_ent_;
+
+    // where an edge end lies for a window: 0 inside, 1 the boundary vertex (kept as a boundary edge), 2 dropped
+    static int place(int round, const Spec& s, bool& inside) {
+        inside = round >= s.t && round < s.e;
+        if (inside) return 0;
+        if (round < s.t) return s.past_open ? 1 : 2;
+        return s.future_open ? 1 : 2;
+    }
+    template <class EdgeList>
+    void build(const EdgeList& edges, const std::vector<Spec>& specs) {
+        const int n_det = N_;
+        struct E { int a, b; bool obs; double p; };
+        std::vector<std::vector<std::pair<int, int>>> in_window(glob_.edge.size());   // global edge -> (window, local edge)
+        // local end of an edge (a, b; b < 0 the boundary) in window s: (la, lb) with -1 the boundary vertex, or dropped
+        auto map_edge = [&](const Spec& s, const std::vector<int>& local, int a, int b, int& la, int& lb) {
+            bool ina = false, inb = false;
+            const int pa = place(round_[std::size_t(a)], s, ina);
+            const int pb = b < 0 ? 1 : place(round_[std::size_t(b)], s, inb);
+            if (pa == 2 || pb == 2) return false;     // an end in a closed region
+            if (pa != 0 && pb != 0) return false;     // neither end in the window
+            la = pa == 0 ? local[std::size_t(a)] : -1;
+            lb = pb == 0 ? local[std::size_t(b)] : -1;
+            if (la < 0) std::swap(la, lb);
+            return true;
+        };
+        for (const Spec& s : specs) {
+            Win w; w.t = s.t; w.e = s.e; w.c0 = s.c0; w.c1 = s.c1; w.dep0 = s.dep0; w.dep1 = s.dep1; w.original = s.original;
+            has_original_ = has_original_ || s.original;
+            std::vector<int> local(std::size_t(n_det), -1);
+            for (int d = 0; d < n_det; ++d) if (round_[std::size_t(d)] >= s.t && round_[std::size_t(d)] < s.e) { local[std::size_t(d)] = int(w.glob.size()); w.glob.push_back(d); }
+            std::vector<E> le;
+            for (const auto& e : edges) {
+                int la = -1, lb = -1;
+                if (map_edge(s, local, e.a, e.b, la, lb)) le.push_back({la, lb, e.obs, e.p});
+            }
+            w.uf = UnionFindDecoder(int(w.glob.size()), le);
+            // the window's edge of each global edge (heralds), and each vertex's boundary edge (pre-decoder)
+            const int nl = int(w.glob.size());
+            for (std::size_t g = 0; g < glob_.edge.size(); ++g) {
+                const auto& ge = glob_.edge[g];
+                int la = -1, lb = -1;
+                if (!map_edge(s, local, ge.u, ge.v == N_ ? -1 : ge.v, la, lb)) continue;
+                const int k = w.uf.edge_index(la, lb);
+                if (k >= 0) in_window[g].push_back({int(win_.size()), k});
+            }
+            w.bnd_len.assign(std::size_t(nl), std::numeric_limits<long long>::max() / 4);
+            for (const auto& e : w.uf.edge) if (e.v == nl) w.bnd_len[std::size_t(e.u)] = e.len;
+            win_.push_back(std::move(w));
+        }
+        g_off_.assign(glob_.edge.size() + 1, 0);
+        for (std::size_t g = 0; g < in_window.size(); ++g) { g_off_[g + 1] = g_off_[g] + int(in_window[g].size()); for (const auto& x : in_window[g]) g_ent_.push_back(x); }
+    }
 };
 
 } // namespace qpuforge

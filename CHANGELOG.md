@@ -531,6 +531,13 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4×. Still an expected failure (BF-49, GF-97).
   - `gate_lines_measure` runs the crosstalk solve too: about 700 s for the three chips on 4 threads (TIMEOUT 600 →
     1800 s).
+- **AF-17 qubit pitch 1050 µm; the lattice follows the cell file's pitch (owner's decision, 3 Dec 2026).**
+  `alpha1_v11(3)` lays AF-17 out at 1050 µm (900 µm before; the extended variants keep 900 µm). `assemble_chip`
+  places the qubits on the design's lattice scaled to the cell file's pitch (`CellSet::pitch`), so a cell file
+  decides the mask's pitch. A cell file at 900 µm (the committed AF-17 cells until they are re-synthesised, the
+  development cells in `tests/data/layout`) lays AF-17 out at 900 µm exactly as before: masks, gate values and
+  `flux_reference` are unchanged. The committed `designs/alpha1-v11/alpha1_v11.json` still has the 900 µm positions
+  until AF-17 is regenerated.
 - **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
   jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
   check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the
@@ -616,6 +623,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `layout.hpp`: `design_pitch_um(D)`, `at_pitch(D, pitch)` and `ChipLayout::pitch_um` (the pitch the qubits were
+  placed at); `assemble_chip` places the qubits at `CellSet::pitch`; `line_budget_crosstalk` solves every coupled
+  neighbour and orders them by the laid-out positions. `presets.hpp`: `alpha1_with_coupling(d, g, pitch_um = 900)`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

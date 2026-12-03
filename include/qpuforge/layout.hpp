@@ -1398,6 +1398,7 @@ using detail::DrcMarker;
 struct ChipLayout {
     std::string name;
     Rect outline;
+    double pitch_um{0};                                // the qubit pitch the qubits were placed at (CellSet::pitch; see at_pitch)
     std::vector<std::pair<std::string, std::vector<Rect>>> islands;   // named metal islands (qubits, couplers, buses, lines)
     std::vector<Rect> holes, jj, bumps, etch;
     std::vector<int> jj_owner;                         // per junction region: index of its qubit or coupler island (-1: none)
@@ -1671,9 +1672,35 @@ inline void analyze_connectivity(ChipLayout& L) {
     L.conn = C;
 }
 
-inline ChipLayout assemble_chip(const ChipDesign& D, const CellSet& cs, double eps_r = 11.45, double min_space_um = 10, const DrcRules& rules = {}) {
+// The qubit pitch of a design: the length of its first coupling (0: no coupling).
+inline double design_pitch_um(const ChipDesign& D) {
+    std::map<int, std::size_t> idx;
+    for (std::size_t i = 0; i < D.qubits.size(); ++i) idx[D.qubits[i].id] = i;
+    for (const auto& c : D.couplings) {
+        if (!idx.count(c.a) || !idx.count(c.b)) continue;
+        const auto& A = D.qubits[idx[c.a]]; const auto& B = D.qubits[idx[c.b]];
+        const double d = std::hypot(A.x_um - B.x_um, A.y_um - B.y_um);
+        if (d > 0) return d;
+    }
+    return 0;
+}
+// The design with its qubit lattice scaled to `pitch`. assemble_chip places the qubits this way at the cell file's pitch
+// (CellSet::pitch): the cells are drawn for that pitch (each coupler spans it), and the design's positions only fix the
+// lattice. A cell file at 900 um (the development cells in tests/data/layout) lays AF-17's design out at 900 um.
+// x / d * pitch rather than x * (pitch / d): on a lattice of half pitches the result is exact, so a layout at the design's
+// own pitch or at 900 um is the same to the last bit as before.
+inline ChipDesign at_pitch(const ChipDesign& D, double pitch) {
+    const double d = design_pitch_um(D);
+    if (d <= 0 || pitch <= 0 || d == pitch) return D;
+    ChipDesign S = D;
+    for (auto& q : S.qubits) { q.x_um = q.x_um / d * pitch; q.y_um = q.y_um / d * pitch; }
+    return S;
+}
+
+inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, double eps_r = 11.45, double min_space_um = 10, const DrcRules& rules = {}) {
     using detail::cpw_path; using detail::stair;
-    ChipLayout L; L.name = D.name;
+    const ChipDesign D = at_pitch(D_in, cs.pitch);
+    ChipLayout L; L.name = D.name; L.pitch_um = cs.pitch;
     const double p = cs.pitch, eps_eff = 0.5 * (eps_r + 1);
     std::map<int, int> idx;
     for (std::size_t i = 0; i < D.qubits.size(); ++i) idx[D.qubits[i].id] = int(i);
@@ -3259,6 +3286,7 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
 inline void line_budget_crosstalk(LineBudget& B, const ChipDesign& D, const ChipReport& R, const ChipLayout& L, const LayoutMetrics& m,
                                   const FluxGrid& cross = kFluxCrossGrid) {
     if (!B.solved) return;
+    const ChipDesign DL = at_pitch(D, L.pitch_um);      // the positions as laid out
     std::map<int, int> index;
     for (std::size_t i = 0; i < D.qubits.size(); ++i) index[D.qubits[i].id] = int(i);
     B.cross.clear(); B.cross_neighbours.clear();
@@ -3266,13 +3294,13 @@ inline void line_budget_crosstalk(LineBudget& B, const ChipDesign& D, const Chip
         if (c->qubit < 0) continue;
         const std::string line = "FQ" + std::to_string(c->qubit);
         const int il = L.island(line);
-        std::pair<double, double> pad{D.qubits[std::size_t(index[c->qubit])].x_um, D.qubits[std::size_t(index[c->qubit])].y_um};
+        std::pair<double, double> pad{DL.qubits[std::size_t(index[c->qubit])].x_um, DL.qubits[std::size_t(index[c->qubit])].y_um};
         for (std::size_t b = 0; b < L.bumps.size() && b < L.bump_island.size(); ++b) if (L.bump_island[b] == il) pad = {L.bumps[b].cx(), L.bumps[b].cy()};
         std::vector<std::pair<double, int>> nb;            // coupled neighbours, nearest to the pad first
         for (const auto& cp : D.couplings) {
             const int j = cp.a == c->qubit ? cp.b : cp.b == c->qubit ? cp.a : -1;
             if (j < 0 || !index.count(j)) continue;
-            nb.push_back({std::hypot(D.qubits[std::size_t(index[j])].x_um - pad.first, D.qubits[std::size_t(index[j])].y_um - pad.second), j});
+            nb.push_back({std::hypot(DL.qubits[std::size_t(index[j])].x_um - pad.first, DL.qubits[std::size_t(index[j])].y_um - pad.second), j});
         }
         std::sort(nb.begin(), nb.end());
         auto& order = B.cross_neighbours[c->qubit];

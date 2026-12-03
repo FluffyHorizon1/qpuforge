@@ -2213,6 +2213,21 @@ static void test_layout_geometry() {
         std::printf("  strap feet beside a shorted line: %zu straps, any foot on the line: %s, feet enclosed: %s, %.0f um apart\n", S.size(), on_line ? "yes" : "no", enclosed ? "yes" : "no", sep);
         CHECK(S.size() == 2 && !on_line && enclosed && sep >= detail::kStrapSeparation, "strap feet: %zu straps, on the line %d, enclosed %d, %.0f um apart", S.size(), int(on_line), int(enclosed), sep);
     }
+    {   // the lattice at the cell file's pitch: AF-17's design is at 1050 um; at_pitch to 900 um gives the 900 um lattice to the
+        // last bit, and assemble_chip places the qubits at the cells' pitch
+        const ChipDesign A = alpha1_v11(3), A900 = alpha1_with_coupling(3, 0.004);
+        const ChipDesign S = at_pitch(A, 900);
+        bool exact = S.qubits.size() == A900.qubits.size();
+        for (std::size_t i = 0; exact && i < S.qubits.size(); ++i) exact = S.qubits[i].x_um == A900.qubits[i].x_um && S.qubits[i].y_um == A900.qubits[i].y_um;
+        CellSet cs; cs.pitch = 900;
+        const ChipLayout L1 = assemble_chip(A, cs), L0 = assemble_chip(A900, cs);
+        bool same = L1.etch.size() == L0.etch.size() && L1.pitch_um == 900 && L1.problems.size() == L0.problems.size();
+        for (std::size_t i = 0; same && i < L1.etch.size(); ++i) same = L1.etch[i].x0 == L0.etch[i].x0 && L1.etch[i].y0 == L0.etch[i].y0 && L1.etch[i].x1 == L0.etch[i].x1 && L1.etch[i].y1 == L0.etch[i].y1;
+        std::printf("  lattice at the cells' pitch: AF-17 design pitch %.0f um (extended d = 5: %.0f um); at 900 um exact %s, mask the same as the 900 um design %s\n",
+                    design_pitch_um(A), design_pitch_um(alpha1_v11(5)), exact ? "yes" : "no", same ? "yes" : "no");
+        CHECK(design_pitch_um(A) == 1050 && design_pitch_um(alpha1_v11(5)) == 900 && exact && same, "lattice at the cells' pitch: design %.0f um, exact %d, same mask %d",
+              design_pitch_um(A), int(exact), int(same));
+    }
 }
 
 // ---------------------------------------------------------------- layout_checks: the connectivity, ground, flux and control-line checks on synthetic layouts

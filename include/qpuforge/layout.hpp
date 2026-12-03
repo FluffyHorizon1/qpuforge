@@ -3170,7 +3170,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
                 const double there = c->C_xy_eff(qj, fj, C_nt), self = own.C_xy_eff("Q" + std::to_string(own.qubit), fj, C_nt);
                 x = self != 0 ? std::abs(there / self) : 1e300;
             }
-            if (k < 2) {                                           // the two nearest: flux and (through the flux lines) drive
+            {                                                      // flux and (through the flux lines) drive
                 const FluxCoupling none;
                 const FluxCoupling* Xp = solve_of(qj);
                 const FluxCoupling& X = Xp ? *Xp : none;
@@ -3251,7 +3251,8 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
 // Crosstalk of the representative qubits' flux lines, kept apart from line_budget because of its cost: one
 // flux-coupling solve per victim, on the grid `cross`, in a window that holds the line, the victim and the victim's whole
 // etch (margin kFluxMargin_um).
-// The victims are the two coupled qubits nearest the line's pad and the qubit's couplers towards them.
+// The victims are every coupled qubit (the owner decided on 3 Dec 2026 that the 10 % drive-crosstalk gate covers every
+// coupled neighbour; before, the two nearest the line's pad) and the qubit's couplers towards them.
 //   Flux: the flux in the victim's SQUID loop as a fraction of the own loop's.
 //   Drive (through the flux lines): the common-mode mutual between the line and a neighbouring qubit, relative to that
 //     of the neighbour's own line. With XY lines: C_eff to each coupled neighbour at its f01 relative to its own.
@@ -3276,7 +3277,7 @@ inline void line_budget_crosstalk(LineBudget& B, const ChipDesign& D, const Chip
         std::sort(nb.begin(), nb.end());
         auto& order = B.cross_neighbours[c->qubit];
         for (const auto& p : nb) order.push_back(p.second);
-        for (std::size_t k = 0; k < nb.size() && k < 2; ++k) {         // the two nearest: flux and (through the flux lines) drive
+        for (std::size_t k = 0; k < nb.size(); ++k) {                  // every coupled neighbour: flux and (through the flux lines) drive
             const std::string qj = "Q" + std::to_string(nb[k].second);
             B.cross.push_back({c->qubit, qj, flux_coupling(L, qj, line, cross, kFluxMargin_um)});
             for (const std::string& tag : {std::to_string(c->qubit) + "-" + std::to_string(nb[k].second), std::to_string(nb[k].second) + "-" + std::to_string(c->qubit)})

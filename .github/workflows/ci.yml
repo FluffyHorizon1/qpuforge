@@ -233,10 +233,10 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: coverage (gcc)
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 60
     continue-on-error: true
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install toolchain
         run: |
@@ -259,11 +259,13 @@ jobs:
         run: |
           wrap="$RUNNER_TEMP/gxx-cov"
           mkdir -p "$wrap"
-          # -fprofile-update=atomic: tests/libqpuforge can run under OpenMP in one
-          # process. Separate ctest processes already merge .gcda via gcc file locking.
+          # -O0, not -Og: -Og inlines and drops lines, which skews gcov line and
+          # branch attribution. No -fprofile-update=atomic: Test runs every process
+          # with OMP_NUM_THREADS=1, so counters are single-threaded, and separate
+          # ctest processes merge .gcda files under gcc's file locking.
           cat > "$wrap/g++" << 'WRAP'
           #!/bin/bash
-          exec /usr/bin/g++ "$@" --coverage -O0 -fprofile-update=atomic
+          exec /usr/bin/g++ "$@" --coverage -O0
           WRAP
           chmod +x "$wrap/g++"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
@@ -274,35 +276,44 @@ jobs:
 
       - name: Test
         working-directory: build
+        env:
+          # libgomp starts nproc threads per process by default, so ctest -j4 ran
+          # 16 threads on 4 vCPUs, with atomic gcov counters shared across them:
+          # a13bc53 tests ran ~5-9x slower than at -j2 and 7 timed out at 1800 s.
+          # One thread per process plus -j$(nproc) uses the 4 vCPUs without
+          # oversubscription. Results are thread-count independent by design
+          # (docs/design/deterministic-mc.md); the determinism tests are slow-labelled.
+          OMP_NUM_THREADS: "1"
+          # Coverage-only exclusions (none of these change other jobs):
+          #   gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1: the gate_lines
+          #     fixture cluster; gate_lines_measure is slow but is pulled back in as
+          #     FIXTURES_SETUP for the two hard line gates.
+          #   gate_ground_strip, gate_strip_measure: fill-proof strip gates, ~85 s at -O3.
+          #   coverage_heavy: tests over ~300 s at -O0 --coverage on CI (d7967aa / 55574ed):
+          #     characterisation 1028 s, streaming_uf 1349 s, herald_weights 1187 s,
+          #     heralds 573-737 s, union_find 707 s, matching 686 s, impact_veto 661 s,
+          #     memory_bases 428 s, fault_enumeration 421 s, dqlr_herald 392 s,
+          #     qec_circuits 380 s, and surgery (230-ish, kept with the decoder set).
+          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery)$"
         run: |
-          # Per-test TIMEOUT properties are sized for -O3 and beat `ctest --timeout`.
-          # Appending set_tests_properties via get_property(DIRECTORY TESTS) does not
-          # actually change them (run 47029061934 still died at the original 180 s / 600 s).
-          # Rewrite TIMEOUT in every CTestTestfile to a 1800 s cap so one hung test cannot
-          # eat the job; the heaviest passing tests were streaming_uf (1349 s) and
-          # herald_weights (1187 s) under -O0 --coverage.
+          # Per-test TIMEOUT properties beat `ctest --timeout`, so rewrite them to the
+          # 600 s cap; no remaining test needs more than ~250 s at -O0.
           python3 << 'PY'
           from pathlib import Path
           import re
           n = 0
           for p in Path(".").rglob("CTestTestfile.cmake"):
               text = p.read_text()
-              new, k = re.subn(r"\bTIMEOUT\s+\"?\d+\"?", "TIMEOUT 1800", text)
+              new, k = re.subn(r"\bTIMEOUT\s+\"?\d+\"?", "TIMEOUT 600", text)
               if k:
                   p.write_text(new)
                   n += k
-          print(f"rewrote {n} TIMEOUT entries to 1800s")
+          print(f"rewrote {n} TIMEOUT entries to 600s")
           PY
-          # Exclude smoke and slow, same as the PR sanitizer jobs (slow label from #69).
-          # Also exclude the gate_lines fixture cluster: gate_lines_measure is labelled
-          # slow, but CTest still runs it as FIXTURES_SETUP for gate_drive_crosstalk and
-          # gate_coupler_t1. Exclude the fill-proof strip gates too; their 180 s TIMEOUT
-          # is sized for -O3 (~83-85 s) and they time out under -O0 --coverage.
-          # ubuntu-latest / ubuntu-24.04 runners have 4 vCPUs. Parallel ctest
-          # processes write distinct .gcda updates; gcc merges them with locking.
-          ctest -LE 'smoke|slow' \
-            -E 'gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure' \
-            -j"$(nproc)" --output-on-failure --timeout 1800
+          echo "excluded: label smoke|slow; -E $COVERAGE_EXCLUDE"
+          ctest -N -LE 'smoke|slow' -E "$COVERAGE_EXCLUDE" | tail -1
+          ctest -LE 'smoke|slow' -E "$COVERAGE_EXCLUDE" \
+            -j"$(nproc)" --output-on-failure --timeout 600
 
       - name: Collect coverage
         if: always()
@@ -330,13 +341,18 @@ jobs:
             lcov --summary build/coverage.info --rc branch_coverage=1 --ignore-errors "$IGNORE"
             echo '```'
             echo
-            echo "Slow tests (ctest label \`slow\`, from #69) are excluded, same as the PR sanitizer jobs (\`ctest -LE 'smoke|slow'\`)."
-            echo "Coverage also excludes the gate_lines fixture cluster (gate_lines_measure is pulled back in as FIXTURES_SETUP otherwise) and the fill-proof strip gates (gate_ground_strip, gate_strip_measure), which time out at their -O3-sized 180 s TIMEOUT under -O0 --coverage."
+            echo "Report only: gcc --coverage -O0, OMP_NUM_THREADS=1, ctest -j$(nproc), 600 s per-test cap."
+            echo
+            echo "Excluded from coverage:"
+            echo "- ctest labels \`smoke\` and \`slow\` (same as the PR sanitizer jobs; \`slow\` from #69)"
+            echo "- gate_lines fixture cluster: gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1"
+            echo "- fill-proof strip gates: gate_ground_strip, gate_strip_measure"
+            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
         if: always() && hashFiles('build/coverage.info') != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qpuforge-coverage
           path: |

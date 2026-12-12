@@ -535,6 +535,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4×. Still an expected failure (BF-49, GF-97).
   - `gate_lines_measure` runs the crosstalk solve too: about 700 s for the three chips on 4 threads (TIMEOUT 600 →
     1800 s).
+  - A skipped solve cannot read as a met gate. A budget without its crosstalk solve holds drive crosstalk 0, and
+    one without a coupler solve a coupler T1 of 1e300: written to the fixture, both read as met gates (before this
+    re-pointing, `gate_lines_measure` did not run the crosstalk solve). `gate_lines_measure` now fails, and writes
+    nothing, if a chip's budget is not evaluated, its crosstalk solve did not run, its crosstalk is still 0 or its
+    coupler T1 is still at the default; `gate_drive_crosstalk` and `gate_coupler_t1` fail as a setup failure,
+    printing no `GATE_VIOLATION`, on a row with those values. New entries, seconds each and no solve:
+    `gate_lines_selftest` (the checks themselves) and `gate_lines_unevaluated_crosstalk` / `_coupler_t1` (both
+    gates on `tests/data/gate_lines_unevaluated.txt`, the values such a budget wrote, must fail on its three rows;
+    without the check both pass, 9 checks passed and 0 failed).
 - **`gate_flux_reach` TIMEOUT 300 → 900 s.** It solves the flux coupling of all 17 lines: 78–102 s in the normal CI
   builds, but over 300 s under ASan + UBSan, where it timed out (gcc and clang).
 - **AF-17 qubit pitch 1050 µm; the lattice follows the cell file's pitch (owner's decision, 3 Dec 2026).**

@@ -439,6 +439,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- **`beta1(3)` is at 900 µm again.** Moving AF-17 to 1050 µm (`alpha1_v11(3)`, under Changed) had also moved
+  `beta1(3)`, which is built on it, so `surgery_chip` of one d = 3 patch (900 µm) no longer matched it and the `surgery`
+  test failed in every CI job. `beta1` is built on `alpha1_v11_at_pitch(d, 900)` at every distance: the 1050 µm pitch
+  is AF-17's alone.
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -531,6 +535,8 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4×. Still an expected failure (BF-49, GF-97).
   - `gate_lines_measure` runs the crosstalk solve too: about 700 s for the three chips on 4 threads (TIMEOUT 600 →
     1800 s).
+- **`gate_flux_reach` TIMEOUT 300 → 900 s.** It solves the flux coupling of all 17 lines: 78–102 s in the normal CI
+  builds, but over 300 s under ASan + UBSan, where it timed out (gcc and clang).
 - **AF-17 qubit pitch 1050 µm; the lattice follows the cell file's pitch (owner's decision, 3 Dec 2026).**
   `alpha1_v11(3)` lays AF-17 out at 1050 µm (900 µm before; the extended variants keep 900 µm). `assemble_chip`
   places the qubits on the design's lattice scaled to the cell file's pitch (`CellSet::pitch`), so a cell file
@@ -625,7 +631,8 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
 ### API changes
 - `layout.hpp`: `design_pitch_um(D)`, `at_pitch(D, pitch)` and `ChipLayout::pitch_um` (the pitch the qubits were
   placed at); `assemble_chip` places the qubits at `CellSet::pitch`; `line_budget_crosstalk` solves every coupled
-  neighbour and orders them by the laid-out positions. `presets.hpp`: `alpha1_with_coupling(d, g, pitch_um = 900)`.
+  neighbour and orders them by the laid-out positions. `presets.hpp`: `alpha1_with_coupling(d, g, pitch_um = 900)`,
+  `alpha1_v11_at_pitch(d, pitch_um)` (`alpha1_v11(d)` is it at 1050 µm for d = 3 and 900 µm otherwise).
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

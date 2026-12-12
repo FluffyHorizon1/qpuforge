@@ -468,8 +468,11 @@ add_test(NAME gate_flux_reach COMMAND test_fab_gates flux)
 add_test(NAME fab_gates_measure COMMAND test_fab_gates measure)
 set_tests_properties(fab_gates_mutants PROPERTIES LABELS "fab;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
 set_tests_properties(fab_gates_measure PROPERTIES LABELS "fab;gate;layout;measure" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
-set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout"
+set_tests_properties(gate_lvs_plane gate_strap_load PROPERTIES LABELS "fab;gate;hard;layout"
                      FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
+# gate_flux_reach solves the flux coupling of every qubit's line (17 grid solves): 78-102 s in the normal CI builds, and
+# over 300 s under ASan + UBSan, where it timed out at the old 300 s limit (the gcc and clang sanitizer jobs).
+set_tests_properties(gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 900)
 
 
 

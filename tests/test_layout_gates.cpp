@@ -34,7 +34,11 @@
 // fixed, flip each to a normal pass-on-exit-0 gate: remove PASS_REGULAR_EXPRESSION and drop expected_fail
 // from the labels. The thresholds are not loosened.
 //
-// Run:  test_layout_gates measure <file> | crosstalk <file> | coupler_t1 <file>
+// Run:  test_layout_gates selftest | measure <file> | crosstalk <file> | coupler_t1 <file>
+// `selftest` (CTest gate_lines_selftest, seconds): a budget whose crosstalk or coupler solve did not run, and a fixture
+// row with the default values such a budget leaves (crosstalk 0, coupler T1 1e300), are refused; `measure` writes
+// nothing for such a budget, and `crosstalk` / `coupler_t1` fail on such a row without printing GATE_VIOLATION
+// (CTest gate_lines_unevaluated_crosstalk and _coupler_t1 run them on tests/data/gate_lines_unevaluated.txt).
 // `measure` runs the (slow) control-line budget of the three chips once, with its crosstalk solve, and writes the numbers
 // to <file>; it only fails if the budget or its crosstalk solve cannot be evaluated. `crosstalk` and `coupler_t1` read
 // that file (CTest fixture gate_lines).
@@ -80,6 +84,18 @@ static bool load_cells(const Chip& c, CellSet& out) {
     return true;
 }
 
+// Why a budget cannot feed the gates (empty: it can). The gates must not read values a solve never set: a budget whose
+// crosstalk solve did not run has max_drive_crosstalk 0, and one without its coupler solve has T1_coupler_flux_us at its
+// default (1e300, or 0 when the solve failed); either would read as a met gate.
+static std::string not_evaluated(const LineBudget& LB) {
+    if (!LB.evaluated) return "budget not evaluated: " + LB.note;
+    if (!LB.crosstalk_evaluated || LB.cross.empty()) return "crosstalk solve not run";
+    if (!(LB.max_drive_crosstalk > 0) || !std::isfinite(LB.max_drive_crosstalk)) return "drive crosstalk at its default (0)";
+    if (LB.coupler.empty()) return "no representative coupler";
+    if (!(LB.T1_coupler_flux_us > 0) || !(LB.T1_coupler_flux_us < 1e299)) return "coupler T1 at its default (no coupler solve)";
+    return "";
+}
+
 // Report-only: print the control-line budget and write it for the hard gates. Passes unless the budget cannot be
 // evaluated. A value outside a gate is reported, not failed, so the numbers stay visible while the hard gates are
 // expected failures.
@@ -98,8 +114,9 @@ static int run_measure(const char* file) {
         const auto P = post_layout(c.D, R, m);
         auto LB = line_budget(c.D, R, L, m, P.park_fc_GHz, MeshOptions{3.0, 50.0, 2.0});
         line_budget_crosstalk(LB, c.D, R, L, m);
-        const bool done = LB.evaluated && LB.crosstalk_evaluated && !LB.coupler.empty();
-        std::printf("  %s: %s\n", c.name, done ? "evaluated" : ("NOT evaluated: " + LB.note).c_str());
+        const std::string why = not_evaluated(LB);
+        const bool done = why.empty();
+        std::printf("  %s: %s\n", c.name, done ? "evaluated" : ("NOT evaluated: " + why).c_str());
         if (!done) { ok = false; continue; }
         std::printf("    drive crosstalk %.4f (%s; every coupled neighbour of Q%d and Q%d), coupler C%s T1 limit through its own flux line %.4g us = %.4gx "
                     "the longest qubit design T1\n", LB.max_drive_crosstalk, LB.worst_crosstalk.c_str(), LB.meas.qubit, LB.data.qubit, LB.coupler.c_str(),
@@ -118,6 +135,11 @@ static int run_measure(const char* file) {
 }
 
 struct Measured { std::string chip, worst_xt, worst_coupler; double xt{0}, ratio{0}, t1_us{0}; };
+// A fixture row the gate must not read (empty: it may): a value at the default an unevaluated budget leaves.
+static std::string row_problem(const Measured& m, bool crosstalk) {
+    if (crosstalk) return m.xt > 0 && std::isfinite(m.xt) ? "" : "drive crosstalk at its default: the crosstalk solve did not run";
+    return m.ratio > 0 && m.ratio < 1e299 && m.t1_us > 0 && m.t1_us < 1e299 ? "" : "coupler T1 at its default: the coupler solve did not run";
+}
 static std::vector<Measured> read_measured(const char* file) {
     std::vector<Measured> v;
     std::ifstream f(file);
@@ -142,6 +164,11 @@ static int run_gate(const char* file, bool crosstalk) {
     for (const char* n : kChipNames) {
         bool found = false; for (const auto& m : M) found = found || m.chip == n;
         GATE(found, "no measurement for %s in %s", n, file);
+    }
+    // A value an unevaluated budget leaves is a setup failure, not a reading: it would pass as a met gate.
+    for (const auto& m : M) {
+        const std::string why = row_problem(m, crosstalk);
+        GATE(why.empty(), "%s: %s (run gate_lines_measure; it must evaluate the crosstalk and coupler solves)", m.chip.c_str(), why.c_str());
     }
     // A crash or setup failure must not print GATE_VIOLATION, or PASS_REGULAR_EXPRESSION would hide it.
     const bool setup_ok = (g_fail == 0);
@@ -174,13 +201,35 @@ static int run_gate(const char* file, bool crosstalk) {
     return g_fail ? 1 : 0;
 }
 
+// The guards above, without a solve: a budget whose crosstalk or coupler solve did not run, and a fixture row with the
+// values such a budget leaves, must each be refused, so that a skipped solve can never read as a met gate.
+static int run_selftest() {
+    std::puts("[gate_lines_selftest] the control-line gates refuse a budget, or a fixture row, whose crosstalk or coupler solve did not run");
+    LineBudget none;                                                          // no solve at all
+    GATE(!not_evaluated(none).empty(), "a budget that was never solved is accepted");
+    LineBudget nox; nox.evaluated = true; nox.coupler = "5-1"; nox.T1_coupler_flux_us = 1000;   // evaluated, crosstalk solve skipped
+    GATE(!not_evaluated(nox).empty(), "a budget without its crosstalk solve is accepted (%s)", not_evaluated(nox).c_str());
+    LineBudget zero = nox; zero.crosstalk_evaluated = true; zero.cross.push_back({5, "Q1", FluxCoupling{}});   // solved, crosstalk still 0
+    GATE(!not_evaluated(zero).empty(), "a budget with drive crosstalk 0 is accepted");
+    LineBudget nocp = zero; nocp.max_drive_crosstalk = 0.05; nocp.T1_coupler_flux_us = 1e300;          // no coupler solve
+    GATE(!not_evaluated(nocp).empty(), "a budget with the coupler T1 at its default is accepted");
+    LineBudget ok = nocp; ok.T1_coupler_flux_us = 1000;
+    GATE(not_evaluated(ok).empty(), "a fully evaluated budget is refused (%s)", not_evaluated(ok).c_str());
+    Measured d0; d0.chip = "AF-17"; d0.xt = 0; d0.ratio = 1e300; d0.t1_us = 1e300;                    // what an unevaluated budget writes
+    GATE(!row_problem(d0, true).empty() && !row_problem(d0, false).empty(), "a fixture row with default values is read as a measurement");
+    Measured d1 = d0; d1.xt = 0.08; d1.ratio = 12; d1.t1_us = 900;
+    GATE(row_problem(d1, true).empty() && row_problem(d1, false).empty(), "a valid fixture row is refused");
+    return g_fail ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
     int rc;
-    if (mode == "measure" && argc == 3) rc = run_measure(argv[2]);
+    if (mode == "selftest" && argc == 2) rc = run_selftest();
+    else if (mode == "measure" && argc == 3) rc = run_measure(argv[2]);
     else if (mode == "crosstalk" && argc == 3) rc = run_gate(argv[2], true);
     else if (mode == "coupler_t1" && argc == 3) rc = run_gate(argv[2], false);
-    else { std::fputs("usage: test_layout_gates measure <file> | crosstalk <file> | coupler_t1 <file>\n", stderr); return 2; }
+    else { std::fputs("usage: test_layout_gates selftest | measure <file> | crosstalk <file> | coupler_t1 <file>\n", stderr); return 2; }
     std::printf("%s: %d checks passed, %d failed\n", mode.c_str(), g_pass, g_fail);
     return rc;
 }

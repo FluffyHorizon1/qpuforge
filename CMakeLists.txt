@@ -520,6 +520,18 @@ set(_qpuforge_gate_lines_sanitizer FALSE)
 if(NOT _qpuforge_fsanitize_lines_pos EQUAL -1)
   set(_qpuforge_gate_lines_sanitizer TRUE)
 endif()
+# A skipped solve must never read as a met gate. gate_lines_selftest: a budget whose crosstalk or coupler solve did not
+# run, and a fixture row with the values it leaves, are refused. gate_lines_unevaluated_*: the two hard gates, run on
+# tests/data/gate_lines_unevaluated.txt (what such a budget wrote before this check: crosstalk 0, coupler T1 1e300 on
+# each chip), fail on the three rows as a setup failure and print no GATE_VIOLATION. Seconds; no solve.
+add_test(NAME gate_lines_selftest COMMAND test_layout_gates selftest)
+set_tests_properties(gate_lines_selftest PROPERTIES LABELS "gate;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 60)
+add_test(NAME gate_lines_unevaluated_crosstalk
+         COMMAND test_layout_gates crosstalk ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/gate_lines_unevaluated.txt)
+add_test(NAME gate_lines_unevaluated_coupler_t1
+         COMMAND test_layout_gates coupler_t1 ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/gate_lines_unevaluated.txt)
+set_tests_properties(gate_lines_unevaluated_crosstalk gate_lines_unevaluated_coupler_t1 PROPERTIES LABELS "gate;layout"
+                     PASS_REGULAR_EXPRESSION "checks passed, 3 failed" FAIL_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
 add_test(NAME gate_lines_measure COMMAND test_layout_gates measure ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_drive_crosstalk COMMAND test_layout_gates crosstalk ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_coupler_t1 COMMAND test_layout_gates coupler_t1 ${QPUFORGE_GATE_LINES})

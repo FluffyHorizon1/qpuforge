@@ -460,6 +460,7 @@ public:
         if (commit < 1 || window <= commit) throw std::runtime_error("StreamingUnionFind: needs 1 <= commit < window");
         if (int(det_round.size()) != n_det) throw std::runtime_error("StreamingUnionFind: det_round size");
         R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
+        span_ = longest_span(edges, det_round);
         std::vector<Spec> specs;
         for (int t = 0;; t += C_) {
             const bool last = t + W_ > R_;
@@ -475,10 +476,16 @@ public:
     template <class EdgeList>
     StreamingUnionFind(int n_det, const EdgeList& edges, const std::vector<int>& det_round, const ParallelWindows& p)
         : N_(n_det), W_(p.commit + 2 * p.buffer), C_(p.commit), B_(p.buffer), G_(p.gap), parallel_(true), round_(det_round), glob_(n_det, edges) {
-        // buffer >= 1: an edge committed by a first-layer window (it touches the commit region, and edges span at most
-        // one round) stays inside that window; gap >= 1: it never touches another commit region, and seams are not empty
+        // buffer >= 1: an edge committed by a first-layer window (it touches the commit region) stays inside that window;
+        // gap >= 1: seams are not empty. Both must also be at least the longest edge span S (edge-span check below): an
+        // edge that touches a commit region reaches at most S rounds out of it, so it stays inside the window's buffer
+        // (buffer >= S) and never touches another commit region (gap >= S), and no edge is committed twice.
         if (p.commit < 1 || p.buffer < 1 || p.gap < 1) throw std::runtime_error("StreamingUnionFind: parallel windows need commit, buffer and gap >= 1");
         if (int(det_round.size()) != n_det) throw std::runtime_error("StreamingUnionFind: det_round size");
+        span_ = longest_span(edges, det_round);
+        if (p.buffer < span_ || p.gap < span_)
+            throw std::runtime_error("StreamingUnionFind: an edge spans " + std::to_string(span_) + " rounds, so parallel windows need buffer and gap >= " + std::to_string(span_) +
+                                     " (got buffer " + std::to_string(p.buffer) + ", gap " + std::to_string(p.gap) + ")");
         R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
         std::vector<Spec> a, specs;
         for (int k = 0;; ++k) {
@@ -521,6 +528,11 @@ public:
     std::pair<int, int> depends_on(int i) const { const auto& w = win_[std::size_t(i)]; return {w.dep0, w.dep1}; }
     // first-layer window of the parallel layout (decodes the syndrome as measured)
     bool first_layer(int i) const { return win_[std::size_t(i)].original; }
+    // the most rounds one edge of the detector graph spans (0 if every edge stays within a round)
+    int edge_span() const { return span_; }
+    // the most windows that commit one edge of the detector graph (a window commits the edges that touch its commit
+    // region). The parallel layout refuses a layout where it is more than 1.
+    int max_edge_commits() const { return max_commits_; }
 
     // predicted logical flip; the committed correction is left in ws.committed
     int decode(const std::vector<int>& defects, StreamScratch& ws) const { return decode(defects, ws, StreamOptions{}); }
@@ -561,9 +573,7 @@ public:
             auto apply = [&](int k) {   // a correction edge of this window: commit it if it touches the commit region
                 const auto& e = w.uf.edge[std::size_t(k)];
                 const int ga = e.u < nl ? w.glob[std::size_t(e.u)] : -1, gb = e.v < nl ? w.glob[std::size_t(e.v)] : -1;
-                bool commit = false;
-                for (int g : {ga, gb}) if (g >= 0 && round_[std::size_t(g)] >= w.c0 && round_[std::size_t(g)] < w.c1) commit = true;
-                if (!commit) return false;
+                if (!touches_commit(w, ga, gb)) return false;
                 parity ^= e.obs;
                 for (int g : {ga, gb}) if (g >= 0) ws.syn[std::size_t(g)] ^= 1;
                 ws.committed.push_back({ga >= 0 ? ga : gb, ga >= 0 ? gb : -1});
@@ -623,7 +633,7 @@ private:
         bool original{false};
         std::vector<int> glob; UnionFindDecoder uf; std::vector<long long> bnd_len;
     };
-    int N_, W_, C_, B_{0}, G_{0}, R_{0};
+    int N_, W_, C_, B_{0}, G_{0}, R_{0}, span_{0}, max_commits_{0};
     bool parallel_{false}, has_original_{false};
     std::vector<int> round_;
     UnionFindDecoder glob_;
@@ -631,6 +641,22 @@ private:
     std::vector<int> g_off_;                       // global edge -> its (window, local edge) entries in g_ent_
     std::vector<std::pair<int, int>> g_ent_;
 
+    // does an edge with the global ends ga and gb (-1: none) touch the commit region of window w: then w commits it
+    bool touches_commit(const Win& w, int ga, int gb) const {
+        for (int g : {ga, gb}) if (g >= 0 && round_[std::size_t(g)] >= w.c0 && round_[std::size_t(g)] < w.c1) return true;
+        return false;
+    }
+    // the most rounds an edge (a, b) of the list spans; a boundary edge spans none
+    template <class EdgeList>
+    static int longest_span(const EdgeList& edges, const std::vector<int>& det_round) {
+        int s = 0;
+        for (const auto& e : edges) {
+            if (e.b < 0) continue;
+            const int d = det_round[std::size_t(e.a)] - det_round[std::size_t(e.b)];
+            s = std::max(s, d < 0 ? -d : d);
+        }
+        return s;
+    }
     // where an edge end lies for a window: 0 inside, 1 the boundary vertex (kept as a boundary edge), 2 dropped
     static int place(int round, const Spec& s, bool& inside) {
         inside = round >= s.t && round < s.e;
@@ -666,8 +692,20 @@ private:
                 if (map_edge(s, local, e.a, e.b, la, lb)) le.push_back({la, lb, e.obs, e.p});
             }
             w.uf = UnionFindDecoder(int(w.glob.size()), le);
-            // the window's edge of each global edge (heralds), and each vertex's boundary edge (pre-decoder)
             const int nl = int(w.glob.size());
+            // seam-connectivity check: a window whose time boundaries are both closed must be able to clear any syndrome
+            // left in it, and a part of its graph with no edge to the boundary can clear only an even number of defects
+            if (!s.past_open && !s.future_open) {
+                std::vector<int> up(std::size_t(nl) + 1);
+                for (int v = 0; v <= nl; ++v) up[std::size_t(v)] = v;
+                auto root = [&](int v) { while (up[std::size_t(v)] != v) { up[std::size_t(v)] = up[std::size_t(up[std::size_t(v)])]; v = up[std::size_t(v)]; } return v; };
+                for (const auto& e : w.uf.edge) up[std::size_t(root(e.u))] = root(e.v);
+                for (int v = 0; v < nl; ++v)
+                    if (root(v) != root(nl))
+                        throw std::runtime_error("StreamingUnionFind: the seam window of rounds " + std::to_string(s.t) + " to " + std::to_string(s.e - 1) +
+                                                 " has a part of its graph with no edge to the boundary (detector " + std::to_string(w.glob[std::size_t(v)]) + "), so a syndrome left there could not be cleared");
+            }
+            // the window's edge of each global edge (heralds), and each vertex's boundary edge (pre-decoder)
             for (std::size_t g = 0; g < glob_.edge.size(); ++g) {
                 const auto& ge = glob_.edge[g];
                 int la = -1, lb = -1;
@@ -681,6 +719,21 @@ private:
         }
         g_off_.assign(glob_.edge.size() + 1, 0);
         for (std::size_t g = 0; g < in_window.size(); ++g) { g_off_[g + 1] = g_off_[g] + int(in_window[g].size()); for (const auto& x : in_window[g]) g_ent_.push_back(x); }
+        // commit-once check: count the windows that commit each edge of the detector graph (a correction that two windows
+        // both applied would cancel itself in the carried syndrome)
+        max_commits_ = 0;
+        for (std::size_t g = 0; g < in_window.size(); ++g) {
+            int n = 0;
+            for (int i = g_off_[g]; i < g_off_[g + 1]; ++i) {
+                const auto [wi, k] = g_ent_[std::size_t(i)];
+                const Win& w = win_[std::size_t(wi)];
+                const auto& e = w.uf.edge[std::size_t(k)];
+                const int nl = int(w.glob.size());
+                n += touches_commit(w, e.u < nl ? w.glob[std::size_t(e.u)] : -1, e.v < nl ? w.glob[std::size_t(e.v)] : -1);
+            }
+            max_commits_ = std::max(max_commits_, n);
+        }
+        if (parallel_ && max_commits_ > 1) throw std::runtime_error("StreamingUnionFind: this layout commits an edge in " + std::to_string(max_commits_) + " windows");
     }
 };
 

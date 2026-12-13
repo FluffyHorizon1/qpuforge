@@ -63,6 +63,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- CI: a report-only `coverage (gcc)` job in `.github/workflows/ci.yml`. It is a separate gcc Debug
+  build with `--coverage` at `-O0` (no sanitizers), runs `ctest -LE 'smoke|slow' -j$(nproc)` (the
+  same exclusion as the PR sanitizer jobs; the `slow` label is from #69; ubuntu-24.04 runners
+  have 4 vCPUs) and also `-E` for the `gate_lines` fixture cluster (`gate_lines_measure` is
+  labelled slow but is still pulled in as `FIXTURES_SETUP` for `gate_drive_crosstalk` and
+  `gate_coupler_t1`) and for the fill-proof strip gates (`gate_ground_strip`,
+  `gate_strip_measure`), which time out at their 180 s `-O3`-sized TIMEOUT under `-O0
+  --coverage`. It captures lcov (excluding `/usr`, `tests` and third-party paths), writes
+  `lcov --summary` to the job step summary with a note that those tests are excluded, and
+  uploads `coverage.info` plus the genhtml report as an artifact. The job has
+  `continue-on-error: true` and no coverage threshold, so it never gates a merge. It runs on
+  `push` and `pull_request` and is skipped on the nightly schedule, like the other PR jobs.
+  Per-test CTest `TIMEOUT` properties are rewritten to 1800 s (so `ctest --timeout 1800` is
+  not ignored; a hung test cannot exceed that). The job itself has a 150-minute timeout, to
+  cover runner variance (on 55574ed, Test finished in 97 minutes on the push runner and was
+  still going at 118 minutes on the PR runner when the old 120-minute cap cancelled it). The
+  compile wrapper keeps `-fprofile-update=atomic` because libqpuforge/tests can run under
+  OpenMP in one process; separate ctest processes already merge `.gcda` via gcc file locking.
+  Workflow permissions stay `contents: read`; artifact upload uses the Actions runtime token.
+  Existing jobs are unchanged.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
   leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
   with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The

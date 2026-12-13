@@ -1,0 +1,85 @@
+name: gen-outputs
+
+# Temporary: generates results/test_output.txt and results/parallel_window_study.{json,txt} for PR #83 on GitHub
+# runners (no heavy run on a user machine). Not to be merged. It builds the PR's code commit (CODE_SHA below),
+# runs the programs from the repository root and prints each output as gzip + base64 between markers.
+on:
+  push:
+    branches: [scs-bot/gamma-decoding-outputs]
+
+permissions:
+  contents: read
+
+env:
+  CODE_SHA: adac29f52bb4ba363b743bdbda3c6e1f4add5b03
+
+jobs:
+  test-log:
+    name: test log
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CODE_SHA }}
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          for attempt in 1 2 3 4 5; do sudo apt-get -o Acquire::Retries=5 update && break; sleep $((attempt * 4)); done
+          sudo apt-get -o Acquire::Retries=5 install -y cmake ninja-build g++
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+          cmake --build build --parallel --target test_qpuforge
+          git rev-parse HEAD; git status --short | head; g++ --version | head -1; nproc
+      - name: Run test_qpuforge
+        run: |
+          start=$(date +%s)
+          set +e
+          OMP_NUM_THREADS=4 ./build/test_qpuforge > test_output.txt 2>&1
+          status=$?
+          set -e
+          end=$(date +%s)
+          echo "exit status $status; runtime $((end - start)) s; finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          tail -3 test_output.txt
+          echo "=====BEGIN test_output.txt.gz.b64"
+          gzip -9 -n -c test_output.txt | base64 -w 100
+          echo "=====END test_output.txt.gz.b64"
+          md5sum test_output.txt
+          exit $status
+
+  study:
+    name: parallel window study
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CODE_SHA }}
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          for attempt in 1 2 3 4 5; do sudo apt-get -o Acquire::Retries=5 update && break; sleep $((attempt * 4)); done
+          sudo apt-get -o Acquire::Retries=5 install -y cmake ninja-build g++
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+          cmake --build build --parallel --target parallel_window_study
+          git rev-parse HEAD; git status --short | head; g++ --version | head -1; nproc
+      - name: Run parallel_window_study 100000
+        run: |
+          start=$(date +%s)
+          OMP_NUM_THREADS=4 ./build/parallel_window_study 100000 > study_stdout.txt 2>&1
+          end=$(date +%s)
+          echo "runtime $((end - start)) s; finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          tail -3 study_stdout.txt
+          for f in results/parallel_window_study.txt results/parallel_window_study.json; do
+            echo "=====BEGIN $f.gz.b64"
+            gzip -9 -n -c $f | base64 -w 100
+            echo "=====END $f.gz.b64"
+            md5sum $f
+          done

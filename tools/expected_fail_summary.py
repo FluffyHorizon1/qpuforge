@@ -27,11 +27,13 @@ SANITIZER_LABEL = "sanitizer_disabled"
 
 # Kept in step with the CMake comment on the DISABLED block.
 SANITIZER_REASON = (
-    "Disabled under -fsanitize (label sanitizer_disabled). There is no sanitizer-safe "
-    "reduced fixture for the control-line budget. gate_lines_measure is about 552 s under "
-    "gcc ASan and is not run in the asan/ubsan or sanitizers-nightly jobs. The hard gates "
-    "read the fixture that measure writes; without that file they are a setup failure and "
-    "print no GATE_VIOLATION. Thresholds are not checked in sanitizer builds."
+    "Disabled under -fsanitize (label sanitizer_disabled). The full three-chip measure is "
+    "about 552 s under gcc ASan and is not run in the asan/ubsan or sanitizers-nightly jobs. "
+    "The hard gates read the fixture that measure writes; without that file they are a setup "
+    "failure and print no GATE_VIOLATION. A reduced fixture (BF-49 and GF-97, same mesh and "
+    "the same 10 % / 10x literals) is registered as gate_lines_measure_reduced, "
+    "gate_drive_crosstalk_reduced and gate_coupler_t1_reduced, labelled slow, so only "
+    "sanitizers-nightly runs it. Thresholds are unchanged."
 )
 
 

@@ -366,8 +366,9 @@ jobs:
   # unchanged and still skip the schedule. Timeout stays 90 minutes (already enough
   # for the full set on main 9b3b54d, ~54 min wall for asan-gcc with -j2); raise only
   # this job if a later slow test needs more room. gate_lines_measure, gate_drive_crosstalk
-  # and gate_coupler_t1 are registered but DISABLED under -fsanitize (label
-  # sanitizer_disabled: no sanitizer-safe reduced fixture), so they do not run here.
+  # and gate_coupler_t1 stay DISABLED under -fsanitize. The reduced fixture
+  # (gate_lines_measure_reduced and the two hard gates, label slow) runs here
+  # because this job does not exclude slow. The PR asan job does.
   sanitizers-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: asan+ubsan nightly (${{ matrix.compiler }})

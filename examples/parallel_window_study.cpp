@@ -1,7 +1,7 @@
 // Parallel-window union-find study for Phase Gamma (Gamma-1, GF-97), docs/design/parallel-window-union-find.md:
 //   1. logical error of the parallel-window ("sandwich") layout of the streaming union-find decoder at d = 3, 5, 7,
 //      against batch union-find, exact matching and the sequential sliding window, on the same syndromes (shot by shot):
-//      the buffer, the gap, and the layouts of the three papers the scheme comes from
+//      the buffer, the gap, and the layouts named in docs/design/parallel-window-union-find.md
 //   2. decode time on K identical decoder units (a list schedule that respects the windows' dependencies) for the two
 //      hardware models of docs/design/streaming-union-find-fpga.md and an instantaneous decoder: the work per round,
 //      the decision time of every round (until the corrections of all rounds up to it are final) and the reaction
@@ -94,9 +94,13 @@ int main(int argc, char** argv) {
 
     // ------------------------------------------------------------------ 1. logical error on the same syndromes
     say("\n1. Logical error on the same syndromes. Paired against batch union-find (\"d +/- s (z; only here a, only in batch b)\": d = a - b failures,\n"
-        "   s = sqrt(a + b)). Buffer sweep at C = G = d; gap sweep at C = B = d; the published layouts: Skoric et al. 2023 (d/d/3d; their first\n"
-        "   window also commits its lower buffer, not done here), Tan et al. 2023 ((d-1)/2 / (d+1)/2 / 1) and Bombin et al. 2023 (1/d/d-1);\n"
-        "   sliding windows of decoder_study section 5 (10/5, 20/10) and with the same buffer as the default parallel layout (2d/d)\n");
+        "   s = sqrt(a + b)). Buffer sweep at C = G = d; gap sweep at C = B = d. Named layouts, as read in\n"
+        "   docs/design/parallel-window-union-find.md: Skoric et al., Nat. Commun. 14, 7040 (2023), middle windows (commit d, buffer d,\n"
+        "   seam 3d; their first window commits its first 2d rounds, which this code does not). Tan et al., PRX Quantum 4, 040344 (2023),\n"
+        "   benchmark step and buffer (d+1)/2 with seam offset 0, so the cores overlap by one layer; commit regions here partition the\n"
+        "   rounds, and the row marked near-Tan uses a gap of 1 round instead. A commit of 1 round with buffer d is a small-commit layout\n"
+        "   in this code, not a parameter set from Bombin et al., arXiv:2303.04846 (2023). Sliding windows of decoder_study section 5\n"
+        "   (10/5, 20/10) and with the same buffer as commit d (2d/d)\n");
     {
         Json aj = Json::object();
         for (int d : dists) {
@@ -118,8 +122,9 @@ int main(int argc, char** argv) {
             };
             add({false, 10, 5, 0, "decoder_study section 5"}); add({false, 20, 10, 0, "decoder_study section 5"}); add({false, 2 * d, d, 0, "buffer d"});
             for (int B : {1, 2, (d + 1) / 2, d, (3 * d + 1) / 2}) add({true, d, B, d, B == d ? "default" : "buffer sweep"});
-            add({true, d, d, 1, "gap sweep"}); add({true, d, d, 3 * d, "Skoric et al."});
-            add({true, (d - 1) / 2, (d + 1) / 2, 1, "Tan et al."}); add({true, 1, d, d - 1, "Bombin et al."});
+            add({true, d, d, 1, "gap sweep"}); add({true, d, d, 3 * d, "Skoric et al. 2023 middle windows"});
+            add({true, (d + 1) / 2, (d + 1) / 2, 1, "near Tan et al. 2023 (gap 1; their seam offset is 0)"});
+            add({true, 1, d, std::max(1, d - 1), "commit 1, buffer d"});
             Json lj = Json::array();
             for (const auto& L : lays) {
                 const StreamingUnionFind S = build(M, L);
@@ -171,7 +176,8 @@ int main(int argc, char** argv) {
             const auto M = prepare_memory(D, Rd, nm, RS, 'Z');
             const double round_ns = M.prog.duration_ns / double(RS), budget = round_ns * models[0].clock_mhz * 1e-3;
             say("   d=%d: round %.1f ns = %.1f cycles\n", d, round_ns, budget);
-            std::vector<Layout> lays = {{false, 10, 5, 0, ""}, {false, 20, 10, 0, ""}, {true, d, d, d, ""}, {true, d, d, 3 * d, ""}};
+            std::vector<Layout> lays = {{false, 10, 5, 0, "decoder_study section 5"}, {false, 20, 10, 0, "decoder_study section 5"},
+                                         {true, d, d, d, "buffer and gap d"}, {true, d, d, 3 * d, "Skoric et al. 2023 middle windows"}};
             Json dj = Json::array();
             for (const auto& L : lays) {
                 if (!L.parallel && L.a > RS) continue;
@@ -183,6 +189,7 @@ int main(int argc, char** argv) {
                 o.set("layout", L.parallel ? "parallel" : "sliding");
                 if (L.parallel) { o.set("commit", L.a); o.set("buffer", L.b); o.set("gap", L.c); }
                 else { o.set("window", L.a); o.set("commit", L.b); }
+                o.set("note", L.note);
                 o.set("windows", S.n_windows()); o.set("rounds_decoded_per_round", volume(S, RS + 1)); o.set("failures", double(P.logical_errors));
                 Json mj = Json::object();
                 for (std::size_t mi = 0; mi < models.size(); ++mi) {

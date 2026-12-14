@@ -83,7 +83,9 @@ stands.
 - Latency is software wall clock. The maximum per window is dominated by preemption and first-touch allocation
   (milliseconds against microseconds on average), so only the mean is used. A hardware estimate needs an operation
   count per window: `streaming-union-find-fpga.md` gives one, with two stated hardware cost models.
-- Windows are decoded one after another. A pipelined or parallel-window scheme, in which independent windows are
-  decoded concurrently and their seams are fixed afterwards, is not implemented.
+- The sequential layout decodes windows one after another. A parallel-window layout, in which the first-layer
+  windows do not depend on each other and the seams are decoded after their two neighbours, is implemented
+  (`docs/design/parallel-window-union-find.md`, `qpuforge qec --decoder uf-parallel`). It is still a whole-shot
+  decode in software: rounds are not read from a device, and nothing has been synthesised.
 - The decoder works on whole shots from the frame simulator. It does not take rounds incrementally from a stream,
   although the window order is the one a stream would deliver.

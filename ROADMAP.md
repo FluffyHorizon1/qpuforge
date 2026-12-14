@@ -191,8 +191,10 @@ the chip in the same data file.
   Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)
   version (`StreamingUnionFind`): at d = 7 it is within 1.08x of batch union-find once the window extends about d
-  rounds past the commit region. In software it takes 1.7-1.8 us per committed round against a 0.73 us round. Open:
-  the hardware (and a faster, pipelined window scheme).
+  rounds past the commit region. In software it takes 1.7-1.8 us per committed round against a 0.73 us round.
+  A parallel-window layout of the same decoder, with a list schedule on K identical units, is implemented in
+  software (`docs/design/parallel-window-union-find.md`, `qpuforge qec --decoder uf-parallel`). It is a model of
+  the schedule: nothing has been synthesised. Open: the hardware, and a decoder under 1 us per round.
 - Wiring: about 380 coaxial lines at distance 7. High-density flex lines or multiplexed flux control are needed before
   this chip can be operated.
 

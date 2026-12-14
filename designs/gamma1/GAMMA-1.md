@@ -158,8 +158,10 @@ the review does not use; what is still open is named in each item:
 - **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 1.00–1.13× the logical error of
   exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.08× of batch
   union-find with a 10-round window committing 5, and takes 1.7–1.8 µs per committed round at d = 7, against a round of
-  0.73 µs in that 50-round run (`../../results/decoder_study.txt` §2, §5). §3 gives the exact-matching reference. Open:
-  a decoder under 1 µs per round on an FPGA, and a faster, pipelined window scheme.
+  0.73 µs in that 50-round run (`../../results/decoder_study.txt` §2, §5). §3 gives the exact-matching reference.
+  A parallel-window layout of the same union-find decoder, scheduled on K identical units, is implemented in software
+  (`../../docs/design/parallel-window-union-find.md`, `qpuforge qec --decoder uf-parallel`). The schedule is a model;
+  nothing has been synthesised. Open: a decoder under 1 µs per round on an FPGA.
   An operation-count model with two stated hardware cost models (`../../docs/design/streaming-union-find-fpga.md`,
   `../../results/decoder_study2.txt` §3; a model, nothing synthesised) puts a serial block-RAM design at 250 MHz at
   78 % of the round on average for a 10-round window committing 5, at the chip's own noise, with a largest backlog

@@ -71,6 +71,13 @@ enable_testing()
 # Built with QPUFORGE_COMPILE_OPTIONS via the target helper above, so dropping the flag fails this test.
 add_test(NAME fp_contract COMMAND test_fp_contract)
 set_tests_properties(fp_contract PROPERTIES LABELS unit)
+# Issue #86: fixture tests for the expected-fail summary and the reproducibility policy.
+# No build of qpuforge; the scripts and tests/data/ci_tools are enough.
+add_test(NAME ci_tools_expected_fail COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ci_tools.py expected_fail)
+add_test(NAME ci_tools_masking COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ci_tools.py masking)
+add_test(NAME ci_tools_policy COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ci_tools.py policy)
+set_tests_properties(ci_tools_expected_fail ci_tools_masking ci_tools_policy PROPERTIES LABELS unit
+                     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # CLI guards (not validation checks): `--version` / `-V` print the project version, and the usage text lists them.
 add_test(NAME cli_version COMMAND qpuforge_cli --version)
 add_test(NAME cli_version_short COMMAND qpuforge_cli -V)

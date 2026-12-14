@@ -53,6 +53,7 @@ Testing/
 /examples/gamma1_review
 
 # Compiler / linter / editor caches
+tools/__pycache__/
 .cache/
 .clangd/
 .clang-tidy

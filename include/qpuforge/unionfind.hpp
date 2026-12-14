@@ -348,7 +348,7 @@ struct UFCostModel {
 
 // Decode windows on several identical decoder units: a non-preemptive list schedule
 // (docs/design/parallel-window-union-find.md). Job j is released when it has arrived (arrive[j]) and every job it
-// depends on (dep[j].first and dep[j].second; -1 for none; always an earlier job) has finished. Released jobs start in
+// depends on (dep[j].first and dep[j].second; -1 for none; a value below -1 is refused; otherwise an earlier job) has finished. Released jobs start in
 // order of release (ties: the earlier job), each on the unit that is free first (ties: the lower unit), and take
 // cost[j]. After run(), finish[j] is the time job j ends. With one unit and every job depending on the one before,
 // this is the single-queue recurrence finish[j] = max(finish[j - 1], arrive[j]) + cost[j], with the same
@@ -365,7 +365,7 @@ struct ListSchedule {
         child_off_.assign(std::size_t(n) + 1, 0);
         for (int j = 0; j < n; ++j)
             for (int d : {dep[std::size_t(j)].first, dep[std::size_t(j)].second}) {
-                if (d >= j) throw std::runtime_error("ListSchedule: a job may only depend on an earlier job");
+                if (d < -1 || d >= j) throw std::runtime_error("ListSchedule: a job may only depend on an earlier job");
                 if (d >= 0) { ++pending_[std::size_t(j)]; ++child_off_[std::size_t(d) + 1]; }
             }
         for (int j = 0; j < n; ++j) child_off_[std::size_t(j) + 1] += child_off_[std::size_t(j)];

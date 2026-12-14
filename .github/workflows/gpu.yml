@@ -6,15 +6,23 @@ on:
   workflow_dispatch:
 
 # Free GitHub-hosted runners only. No self-hosted runner and no paid GPU runner.
-# If nvcc is not on the image and the Ubuntu CUDA toolkit package cannot be
-# installed, the job exits 0 and records a skip. If nvcc is present the library
-# is built with QPUFORGE_GPU=ON. Tests labelled gpu skip when no device is
-# present (gpu_frame_equivalence prints "skipped (no usable CUDA device)" and
-# CTest's SKIP_REGULAR_EXPRESSION marks it skipped). gpu_frame_digest is not
-# run without a device: with QPUFORGE_FRAME_GPU=1 and no device the sampler
-# falls back to the CPU, so a passing digest would not have used a GPU.
+# nvcc present: build with QPUFORGE_GPU=ON. No device: the gpu tests skip
+# (gpu_frame_equivalence prints "skipped (no usable CUDA device)"; CTest's
+# SKIP_REGULAR_EXPRESSION marks it skipped) and the job emits a notice.
+# gpu_frame_digest is not run without a device: QPUFORGE_FRAME_GPU=1 then
+# falls back to the CPU. An apt failure installing nvidia-cuda-toolkit fails
+# the job; it is not that skip.
 permissions:
   contents: read
+
+# Same group shape as ci.yml (workflow name plus ref), so a GPU run does not
+# cancel a CI run. cancel-in-progress is always true: this workflow has no
+# schedule, and a superseded run should stop instead of downloading another
+# ~1 GB of nvidia-cuda-toolkit. Push and pull_request for one ref share the
+# group, so only one of those two downloads proceeds.
+concurrency:
+  group: ${{ format('ci-{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: true
 
 jobs:
   gpu:
@@ -40,18 +48,18 @@ jobs:
           done
           if [ "$ok" != 1 ]; then echo "apt-get update failed after retries" >&2; exit 100; fi
           sudo apt-get -o Acquire::Retries=5 install -y cmake g++
-          # Ubuntu's nvidia-cuda-toolkit is the free archive package, not a
-          # paid GitHub GPU runner. A failure here is a skip, not a red build:
-          # this image often has no CUDA toolkit. nvcc lives under
-          # /usr/lib/nvidia-cuda-toolkit/bin on some images and is not on PATH.
+          # Ubuntu 24.04's archive always has nvidia-cuda-toolkit. apt failing
+          # here is a broken install, not "no CUDA device". Fail the job and
+          # say so; do not fall through to the no-nvcc skip.
           if ! sudo apt-get -o Acquire::Retries=5 install -y nvidia-cuda-toolkit; then
-            echo "nvidia-cuda-toolkit did not install"
+            echo "::warning::nvidia-cuda-toolkit apt install failed. This is an install failure, not a missing CUDA device and not the no-nvcc skip."
+            exit 1
           fi
           echo "/usr/lib/nvidia-cuda-toolkit/bin" >> "$GITHUB_PATH"
           export PATH="/usr/lib/nvidia-cuda-toolkit/bin:$PATH"
           if ! command -v nvcc >/dev/null 2>&1; then
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "gpu: skipped (no nvcc on this free ubuntu-24.04 runner)"
+            echo "::notice::gpu: skipped (nvidia-cuda-toolkit installed but nvcc is not on PATH)"
             exit 0
           fi
           echo "present=true" >> "$GITHUB_OUTPUT"
@@ -83,9 +91,8 @@ jobs:
             echo "gpu: CUDA device present; running ctest -L gpu"
             ctest -L gpu --output-on-failure --timeout 1200
           else
-            echo "gpu: skipped device tests (no CUDA device on this free runner)"
+            echo "::notice::gpu: skipped device tests (no CUDA device on this free runner). gpu_frame_digest is not run: QPUFORGE_FRAME_GPU=1 would fall back to the CPU."
             # equivalence and fallback print the skip line and are marked skipped.
             # digest is excluded: without a device it would compare CPU to CPU.
             ctest -L gpu -E gpu_frame_digest --output-on-failure --timeout 1200
-            echo "gpu: gpu_frame_digest not run (no device; CPU fallback would not exercise the GPU)"
           fi

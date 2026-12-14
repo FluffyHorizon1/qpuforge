@@ -48,7 +48,9 @@
     "results/surgery_study.json",
     "results/surgery_study.txt",
     "results/decoder_study2.json",
-    "results/decoder_study2.txt"
+    "results/decoder_study2.txt",
+    "results/parallel_window_study.json",
+    "results/parallel_window_study.txt"
   ],
   "gds": [
     {

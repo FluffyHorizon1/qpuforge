@@ -117,6 +117,24 @@ goes from 1 to 2 to 4. On the serial model at d = 5, 12 rounds, 6,000 shots, see
 smaller mean stream decision time than one. The value is a wall-clock-free cycle count of that sample; the study
 prints the Gamma-1 figures.
 
+## Committed run
+
+`results/parallel_window_study.{txt,json}`, command in `results/PROVENANCE.md`. Gamma-1, memory-Z, 50 rounds,
+10,000 shots per point, seed 601, CZ model version 4. That is the first 10,000 shots of the per-shot stream used by
+`decoder_study` section 5, which prints 50,000. Failure counts here are not those counts.
+
+At d = 7, batch union-find has 18 failures and exact matching 16 (paired difference -2 +/- 2.0). The default parallel
+layout, commit/buffer/gap = 7/7/7, has 19 failures (+1 +/- 1.0 against batch). The Skoric middle-window sizes, 7/7/21,
+have 18 (+0 +/- 1.4). A buffer of one round, 7/1/7, has 46 (+28 +/- 5.7, 2.56 times batch). The same one-round buffer at
+d = 5 (5/1/5) has 128 failures against batch's 62 (+66 +/- 9.2).
+
+The latency model, serial block RAM at 250 MHz, layout 7/7/7: 156.1 cycles per committed round, 85 % of the round
+(the round is 730.4 ns, 182.6 cycles). Stream decision time, mean / 99.9th percentile / largest seen: 95.50 / 1605.7 /
+1734.3 rounds on one unit, and 27.17 / 487.1 / 930.0 rounds on two units. Parallel cluster growth: 10.0 cycles per
+round (5 % of the round); the largest stream decision time seen on one unit is 29.3 rounds. These are the largest
+values in this sample of 10,000 shots, not bounds, and they are the model's cycles, not a measurement of hardware.
+The rest of the table, including d = 3 and 5, is the text file.
+
 ## What is not claimed
 
 - No FPGA, no clock measurement, no resource count. The cycle costs are the assumptions in `UFCostModel`.

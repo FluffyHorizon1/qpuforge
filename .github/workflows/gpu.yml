@@ -1,0 +1,88 @@
+name: GPU
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Free GitHub-hosted runners only. No self-hosted runner and no paid GPU runner.
+# If nvcc is not on the image and the Ubuntu CUDA toolkit package cannot be
+# installed, the job exits 0 and records a skip. If nvcc is present the library
+# is built with QPUFORGE_GPU=ON. Tests labelled gpu skip when no device is
+# present (gpu_frame_equivalence prints "skipped (no usable CUDA device)" and
+# CTest's SKIP_REGULAR_EXPRESSION marks it skipped). gpu_frame_digest is not
+# run without a device: with QPUFORGE_FRAME_GPU=1 and no device the sampler
+# falls back to the CPU, so a passing digest would not have used a GPU.
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    name: gpu (free runner, skip without toolkit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        id: cuda
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list \
+            /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=5 update; then ok=1; break; fi
+            echo "apt-get update failed (attempt $attempt); retrying..."
+            sleep $((attempt * 4))
+          done
+          if [ "$ok" != 1 ]; then echo "apt-get update failed after retries" >&2; exit 100; fi
+          sudo apt-get -o Acquire::Retries=5 install -y cmake g++
+          # Ubuntu's nvidia-cuda-toolkit is the free archive package, not a
+          # paid GitHub GPU runner. A failure here is a skip, not a red build:
+          # this image often has no CUDA toolkit. nvcc lives under
+          # /usr/lib/nvidia-cuda-toolkit/bin on some images and is not on PATH.
+          if ! sudo apt-get -o Acquire::Retries=5 install -y nvidia-cuda-toolkit; then
+            echo "nvidia-cuda-toolkit did not install"
+          fi
+          echo "/usr/lib/nvidia-cuda-toolkit/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/nvidia-cuda-toolkit/bin:$PATH"
+          if ! command -v nvcc >/dev/null 2>&1; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "gpu: skipped (no nvcc on this free ubuntu-24.04 runner)"
+            exit 0
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+          nvcc --version
+
+      - name: Configure and build (QPUFORGE_GPU=ON)
+        if: steps.cuda.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          # sm_75 is a compile target the Ubuntu 24.04 toolkit still accepts.
+          # It is not a claim that a device of that capability is present.
+          # The library default (61, Pascal) needs a newer toolkit than this image ships.
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DQPUFORGE_GPU=ON \
+            -DQPUFORGE_CUDA_ARCH=75 \
+            -DQPUFORGE_NVCC_CCBIN=/usr/bin/g++
+          cmake --build build --parallel --target test_gpu_frame test_determinism
+
+      - name: Test (skip cleanly when no device)
+        if: steps.cuda.outputs.present == 'true'
+        working-directory: build
+        run: |
+          set -euo pipefail
+          if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+            echo "gpu: CUDA device present; running ctest -L gpu"
+            ctest -L gpu --output-on-failure --timeout 1200
+          else
+            echo "gpu: skipped device tests (no CUDA device on this free runner)"
+            # equivalence and fallback print the skip line and are marked skipped.
+            # digest is excluded: without a device it would compare CPU to CPU.
+            ctest -L gpu -E gpu_frame_digest --output-on-failure --timeout 1200
+            echo "gpu: gpu_frame_digest not run (no device; CPU fallback would not exercise the GPU)"
+          fi

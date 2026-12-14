@@ -16,11 +16,13 @@ permissions:
 
 # A pull request is grouped by its number, and a newer run of that pull
 # request cancels the older one. A push to main is grouped by the ref and
-# is not cancelled. Schedule and workflow_dispatch use that same ref group
-# and are not cancelled. Pull-request branches do not also trigger this
-# workflow on push, so those two events do not share a group.
+# is not cancelled. Schedule and workflow_dispatch use their own nightly
+# group, so a push to main does not replace a waiting nightly and does not
+# wait behind one. Those runs are not cancelled. Pull-request branches do
+# not also trigger this workflow on push, so those two events do not share
+# a group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('nightly-{0}', github.ref) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

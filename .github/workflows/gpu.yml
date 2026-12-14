@@ -61,14 +61,17 @@ jobs:
         if: steps.cuda.outputs.present == 'true'
         run: |
           set -euo pipefail
-          # sm_75 is a compile target the Ubuntu 24.04 toolkit still accepts.
-          # It is not a claim that a device of that capability is present.
-          # The library default (61, Pascal) needs a newer toolkit than this image ships.
+          # Ubuntu 24.04's nvcc is CUDA 12.0, which rejects a host g++ newer than 12
+          # (host_config.h). /usr/bin/g++ on the runner is 13, so both the
+          # project compiler and nvcc's -ccbin are the toolkit's g++ 12.
+          # sm_75 is a compile target, not a claim that a device is present.
+          cxx=/usr/lib/nvidia-cuda-toolkit/bin/g++
+          if [ ! -x "$cxx" ]; then cxx=/usr/bin/g++-12; fi
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_CXX_COMPILER="$cxx" \
             -DQPUFORGE_GPU=ON \
             -DQPUFORGE_CUDA_ARCH=75 \
-            -DQPUFORGE_NVCC_CCBIN=/usr/bin/g++
+            -DQPUFORGE_NVCC_CCBIN="$cxx"
           cmake --build build --parallel --target test_gpu_frame test_determinism
 
       - name: Test (skip cleanly when no device)

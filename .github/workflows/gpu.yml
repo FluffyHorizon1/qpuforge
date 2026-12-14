@@ -1,7 +1,7 @@
 name: GPU
 
 on:
-  push:
+  push: { branches: [main] }
   pull_request:
   workflow_dispatch:
 
@@ -15,14 +15,14 @@ on:
 permissions:
   contents: read
 
-# Same group shape as ci.yml (workflow name plus ref), so a GPU run does not
-# cancel a CI run. cancel-in-progress is always true: this workflow has no
-# schedule, and a superseded run should stop instead of downloading another
-# ~1 GB of nvidia-cuda-toolkit. Push and pull_request for one ref share the
-# group, so only one of those two downloads proceeds.
+# A pull request is grouped by its number, and a newer run of that pull
+# request cancels the older one so a superseded CUDA download stops. A push
+# to main is grouped by the ref and is not cancelled. Pull-request branches
+# do not also trigger this workflow on push, so those two events do not
+# share a group.
 concurrency:
-  group: ${{ format('ci-{0}-{1}', github.workflow, github.ref) }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gpu:

@@ -280,7 +280,7 @@ int main(int argc, char** argv) {
     out("   docs/design/parallel-window-union-find.md (from the arrival of the last round, the final data readout, until the corrections are known; decoder idle at\n");
     out("   the start of the shot). stream: the decision time of the final round when the shots of a block of %ld follow each other, one operation per duration,\n", long(kFrameBlock));
     out("   the decoder starting idle at each block. keeps up: mean cycles below the operation's\n");
-    out("   chip     d  operation          rounds  op_cycles  model  joint UF mean / p99.9 / max   corr UF mean / p99.9 / max   corr UF stream mean / max  keeps up  reweights\n");
+    out("   chip          d  operation          rounds  op_cycles  model  joint UF mean / p99.9 / max   corr UF mean / p99.9 / max   corr UF stream mean / max  keeps up  reweights\n");
     Json jcost = Json::array();
     long max_p_cycles = 0; double max_p_mean_ratio = 0, s_ratio_lo = 1e300, s_ratio_hi = 0;
     for (const auto& p : pts) {
@@ -296,7 +296,7 @@ int main(int argc, char** argv) {
             using SP = StreamProfile;
             const auto& hj = P.joint_cycles[mi]; const auto& hc = P.corr_cycles[mi]; const auto& hs = P.corr_stream[mi];
             const bool keeps = SP::mean(hc) < op_cycles;
-            out("   %-7s %2d  %-17s %6d  %9.0f  %-5s  %6.0f / %6ld / %6ld          %6.0f / %6ld / %6ld          %8.0f / %8ld       %-3s  %9.1f\n", mi == 0 ? (p.chip == "beta1" ? "Beta-1" : "Alpha-1") : "",
+            out("   %-12s %2d  %-17s %6d  %9.0f  %-5s  %6.0f / %6ld / %6ld          %6.0f / %6ld / %6ld          %8.0f / %8ld       %-3s  %9.1f\n", mi == 0 ? (p.chip == "beta1" ? "Beta-1" : "Alpha-1 v1.1") : "",
                 p.d, mi == 0 ? op_label(p.op, p.input).c_str() : "", P.rounds, op_cycles, mi == 0 ? "S" : "P", SP::mean(hj), SP::quantile(hj, 0.999), SP::max(hj), SP::mean(hc),
                 SP::quantile(hc, 0.999), SP::max(hc), SP::mean(hs), SP::max(hs), keeps ? "yes" : "no", SP::mean(P.reweights));
             if (mi == 1) { max_p_cycles = std::max(max_p_cycles, SP::max(hc)); max_p_mean_ratio = std::max(max_p_mean_ratio, SP::mean(hc) / op_cycles); }
@@ -434,9 +434,10 @@ int main(int argc, char** argv) {
     out("   S: B below A and moved d + 1 columns to the right (ZZ; for XX to the right of A and moved d + 1 rows down), joined by a band `depth` deep that runs\n");
     out("   across both patches; the route bends twice. U: A and B side by side one column apart (ZZ; stacked one row apart for XX), merged through a bus `depth`\n");
     out("   deep along their bottom (right) sides. strip: the straight strip of section 5 with the same depth. The route's boundaries are all of the merge's type;\n");
-    out("   corners that would leave a data qubit in no face of one type are notched (the data qubit left out). CZ order: hook-aware in the route (faces of the\n");
-    out("   merge's type whose anti-diagonal chain reaches no patch get the other order, so that their hook errors run along the band: surgery_detail::\n");
-    out("   orient_route_hooks); \"patch orders\": every face in the patches' order (surgery_patch_orders), for comparison\n");
+    out("   corners that would leave a data qubit in no face of one type are notched (the data qubit left out). CZ order: hook-aware in the route: the faces of\n");
+    out("   the merge's type whose anti-diagonal chain reaches no patch take the other order (their hook errors then run along the band) if that raises the\n");
+    out("   merged region's distance in a model with hooks, else every face keeps the patches' order (surgery_detail::orient_route_hooks); \"patch orders\":\n");
+    out("   every face in the patches' order (surgery_patch_orders), for comparison\n");
     out("   fault distance: the fewest single-fault mechanisms of the noise model that flip the observable and no detector (shortest odd cycle in the decoder's graph)\n");
     struct Route { std::string kind; int depth; bool patch_orders{false}; };
     auto bent = [&](const std::string& op, int d, const std::string& in, const Route& rt) {
@@ -449,15 +450,18 @@ int main(int argc, char** argv) {
         return (rt.kind == "strip" ? std::string("strip ") : rt.kind == "S" ? std::string("S, band ") : std::string("U, bus ")) + std::to_string(rt.depth) +
                (rt.patch_orders ? ", patch orders" : "");
     };
-    // (a) geometry and noiseless check of the bent routes (depth d), every input of a parity measurement in four classes
-    out("\n5d(a). Geometry and noiseless check (stabiliser tableau, 4 random measurement branches; inputs 00, 01, ++, +-)\n");
-    out("   route        op   d  qubits  data  faces (weight 3)  notched  reoriented  experiments  failed\n");
+    // (a) geometry and noiseless check of the bent routes (depth d and 2d - 1), every input of a parity measurement in four classes
+    out("\n5d(a). Geometry and noiseless check (stabiliser tableau, 4 random measurement branches; inputs 00, 01, ++, +-). hook model: the merged region's\n");
+    out("   distance for errors of the merge's type, each a data error or one face's hook (surgery_detail::hook_distance), with the patches' orders and with\n");
+    out("   the orders used\n");
+    out("   route        op   d  qubits  data  faces (weight 3)  notched  reoriented  hook model (patch / used)  experiments  failed\n");
     Json jbcheck = Json::array();
     int bchecked = 0, bfailed = 0;
     for (int d : dists)
         for (const std::string kind : {"S", "U"})
+            for (int depth : {d, 2 * d - 1})
             for (const std::string op : {"zz", "xx"}) {
-                const Route rt{kind, d};
+                const Route rt{kind, depth};
                 int n = 0, f = 0;
                 SurgeryExperiment E0;
                 for (const char* in : {"00", "01", "++", "+-"}) {
@@ -472,26 +476,72 @@ int main(int argc, char** argv) {
                 int w3 = 0; for (const auto& fc : E0.phase_faces[1]) w3 += fc.support.size() == 3;
                 // the notched cells: the route's rectangles cover the cells they had before notch_corners cut them
                 int cells = 0; { std::set<std::pair<int, int>> c; for (const auto& r : R.more) for (int j = r.j0; j < r.j0 + r.h; ++j) for (int i = r.i0; i < r.i0 + r.w; ++i) c.insert({i, j}); cells = int(c.size()); }
-                const int bound = kind == "S" ? (op == "zz" ? (2 * d + 1) * d + d * d : d * (2 * d + 1) + d * d) : (2 * d + 1) * d + d * d;
-                const int notched = bound - cells;
-                // faces of the merge's type that the hook-aware order changed (against the patches' orders)
-                int reoriented = 0;
-                { const auto P0 = surgery_patch_orders(E0); for (std::size_t k = 0; k < E0.phase_faces[1].size(); ++k) reoriented += E0.phase_faces[1][k].order != P0.phase_faces[1][k].order; }
+                const int notched = (2 * d + 1) * depth + d * d - cells;   // the route's rectangles (band or bus, and B) before the notches
+                // faces of the merge's type that the hook-aware order changed (against the patches' orders), and the hook model
+                int reoriented = 0, model_p = 0, model_u = 0;
+                {
+                    const auto P0 = surgery_patch_orders(E0);
+                    for (std::size_t k = 0; k < E0.phase_faces[1].size(); ++k) reoriented += E0.phase_faces[1][k].order != P0.phase_faces[1][k].order;
+                    model_p = surgery_detail::hook_distance(E0.sched.lat, R, P0.phase_faces[1], R.merge);
+                    model_u = surgery_detail::hook_distance(E0.sched.lat, R, E0.phase_faces[1], R.merge);
+                }
                 bchecked += n; bfailed += f;
-                out("   %-11s  %-3s %2d  %6d  %4d  %5zu (%d)  %10d  %10d  %11d  %6d\n", route_name(rt).c_str(), op.c_str(), d, E0.circuit.n, data, E0.phase_faces[1].size(), w3, notched,
-                    reoriented, n, f);
+                out("   %-11s  %-3s %2d  %6d  %4d  %12zu (%d)  %7d  %10d  %17d / %-4d   %11d  %6d\n", route_name(rt).c_str(), op.c_str(), d, E0.circuit.n, data, E0.phase_faces[1].size(), w3,
+                    notched, reoriented, model_p, model_u, n, f);
                 Json j = Json::object();
-                j.set("route", kind); j.set("op", op); j.set("d", d); j.set("depth", d); j.set("qubits", E0.circuit.n); j.set("data", data);
+                j.set("route", kind); j.set("op", op); j.set("d", d); j.set("depth", depth); j.set("qubits", E0.circuit.n); j.set("data", data);
                 j.set("merged_faces", int(E0.phase_faces[1].size())); j.set("weight3_faces", w3); j.set("notched_cells", notched); j.set("reoriented_faces", reoriented);
+                j.set("hook_model_patch_orders", model_p); j.set("hook_model_used", model_u);
                 j.set("experiments", n); j.set("failed", f);
                 jbcheck.push(j);
             }
     out("   %d experiments, %d failed\n", bchecked, bfailed);
     failed += bfailed;
+    // the choice of CZ orders against every other in the hook model: for each route (U: every depth from 3 to 2d + 1;
+    // S: the same depths, every shift from 2 to 2d), the model distance with the patches' orders, with every free chain
+    // turned, the largest over every subset of the free chains, and with the orders build_surgery uses
+    Json jhook = Json::array();
+    int hook_not_best = 0;
+    {
+        int shapes = 0, at_best = 0, raised = 0, turned_lower = 0, u_raised = 0;
+        long subsets = 0;
+        for (int d : dists)
+            for (const std::string op : {"zz", "xx"}) {
+                const char type = op == "zz" ? 'Z' : 'X', a = type == 'Z' ? '+' : '0';
+                for (int g = 3; g <= 2 * d + 1; g += 2)
+                    for (int sh = 0; sh <= 2 * d; sh += 2) {   // shift 0: the U bus
+                        const auto E = sh == 0 ? surgery_parity_bus(d, type, a, a, {}, 1, g) : surgery_parity(d, type, a, a, {}, g, sh);
+                        const auto P = surgery_patch_orders(E);
+                        const auto& L = E.sched.lat; const auto& R = E.sched.phases[1].regions[0];
+                        const auto& faces = P.phase_faces[1];
+                        const auto ch = surgery_detail::route_free_chains(L, R, faces);
+                        const int po = surgery_detail::hook_distance(L, R, faces, type), used = surgery_detail::hook_distance(L, R, E.phase_faces[1], type);
+                        int best = po, all = po;
+                        for (unsigned long m = 1; m < (1UL << ch.size()); ++m) {
+                            auto fs = faces;
+                            for (std::size_t c = 0; c < ch.size(); ++c) if ((m >> c) & 1) for (int k : ch[c]) surgery_detail::turn_face(L, R, fs[std::size_t(k)]);
+                            const int v = surgery_detail::hook_distance(L, R, fs, type);
+                            best = std::max(best, v);
+                            if (m + 1 == (1UL << ch.size())) all = v;
+                            ++subsets;
+                        }
+                        ++shapes; at_best += used == best; raised += used > po; turned_lower += all < po; u_raised += sh == 0 && used > po;
+                        Json j = Json::object();
+                        j.set("op", op); j.set("d", d); j.set("route", std::string(sh == 0 ? "U" : "S")); j.set("depth", g); j.set("shift", sh);
+                        j.set("free_chains", int(ch.size())); j.set("patch_orders", po); j.set("all_turned", all); j.set("best_subset", best); j.set("used", used);
+                        jhook.push(j);
+                    }
+            }
+        out("   hook model over every subset of the free chains (%d routes, ZZ and XX: U every depth from 3 to 2d + 1, S the same depths and every shift from 2 to\n", shapes);
+        out("   2d; %ld subsets): the orders used are the best of them in %d; they raise the distance over the patches' orders in %d (in a U: %d); turning\n", subsets,
+            at_best, raised, u_raised);
+        out("   every free chain would lower it in %d\n", turned_lower);
+        hook_not_best = shapes - at_best;
+    }
     // (b) fault distance and logical error: straight strip, S and U of the same depth, depth d and 2d - 1
     out("\n5d(b). Fault distance and logical error per operation: joint matching, and the correlated union-find decoder on the same shots\n");
     out("   ZZ on |00> decodes the merge outcome and the patch logicals; ZZ on |++> and XX on |00> the conserved product that crosses the route (X_A X_B, Z_A Z_B)\n");
-    out("   d  operation     route          qubits  rounds  dur_us  fault distance           logical error per observable (joint matching)                      any wrong (joint)  any wrong (corr UF)\n");
+    out("   d  operation     route                    qubits  rounds  dur_us  fault distance           logical error per observable (joint matching)                      any wrong (joint)  any wrong (corr UF)\n");
     Json jbend = Json::array();
     std::map<std::string, std::pair<ChipDesign, ChipReport>> bchips;
     struct BJob { std::string op, in; char basis; int kind, kind5b; };
@@ -525,7 +575,7 @@ int main(int argc, char** argv) {
                     const auto& q = rs[0];
                     std::string obs;
                     for (std::size_t k = 0; k < q.names.size(); ++k) { char b[96]; std::snprintf(b, sizeof b, "%s%s %.5f+-%.5f", k ? ", " : "", q.names[k].c_str(), q.p[k], q.p_sem[k]); obs += b; }
-                    out("   %d  %-12s  %-13s  %6d  %6d  %6.2f  %-23s  %-66s %.5f+-%.5f  %.5f+-%.5f\n", d, op_label(bj.op, bj.in).c_str(), route_name(rt).c_str(), E.circuit.n, q.rounds,
+                    out("   %d  %-12s  %-23s  %6d  %6d  %6.2f  %-23s  %-66s %.5f+-%.5f  %.5f+-%.5f\n", d, op_label(bj.op, bj.in).c_str(), route_name(rt).c_str(), E.circuit.n, q.rounds,
                         q.total_ns / 1e3, fds.c_str(), obs.c_str(), q.p_any, q.p_any_sem, rs[1].p_any, rs[1].p_any_sem);
                     Json j = Json::object();
                     j.set("op", bj.op); j.set("inputs", bj.in); j.set("d", d); j.set("route", kind + (rt.patch_orders ? " patch orders" : "")); j.set("depth", depth);
@@ -681,6 +731,8 @@ int main(int argc, char** argv) {
     J.set("routing_noiseless_check", jrcheck);
     J.set("merged_rounds", jmr);
     J.set("bends_noiseless_check", jbcheck);
+    J.set("bends_hook_model", jhook);
+    J.set("bends_hook_model_not_best", hook_not_best);
     J.set("bends", jbend);
     J.set("routing_noiseless_check_failed", rfailed);
     J.set("chip_account", jchip);
@@ -689,5 +741,5 @@ int main(int argc, char** argv) {
     std::ofstream f(json_path);
     J.dump(f); f << "\n";
     std::printf("wrote %s and %s\n", txt_path.c_str(), json_path.c_str());
-    return failed ? 1 : 0;
+    return failed || hook_not_best ? 1 : 0;
 }

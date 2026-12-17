@@ -532,6 +532,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that a wrong value would fail.
 
 ### Changed
+- **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
+  PATH, the GPU job now fails with an error instead of emitting a notice and exiting 0. The only skip left is the missing
+  CUDA device. Every `actions/checkout` step in `gpu.yml` and `ci.yml` now sets `persist-credentials: false`.
 - **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
   jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
   check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the

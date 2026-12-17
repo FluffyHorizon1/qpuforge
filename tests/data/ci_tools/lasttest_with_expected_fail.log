@@ -1,0 +1,39 @@
+1/3 Testing: gate_lines_measure
+Command: "/usr/bin/true"
+Directory: "/tmp"
+"gate_lines_measure" start time: Dec 14 04:00 UTC
+Output:
+----------------------------------------------------------
+[gate_lines_measure] control-line budget
+<end of output>
+Test Passed.
+"gate_lines_measure" end time: Dec 14 04:01 UTC
+"gate_lines_measure" time elapsed: 1.00 sec
+
+2/3 Testing: gate_drive_crosstalk
+Command: "/usr/bin/true"
+Directory: "/tmp"
+"gate_drive_crosstalk" start time: Dec 14 04:01 UTC
+Output:
+----------------------------------------------------------
+  BF-49: worst drive crosstalk 12.0 % (XY1 -> Q2), gate 10 %
+GATE_VIOLATION drive_crosstalk BF-49 0.12
+expected_fail: thresholds are not met (pending scs-bot geometry). CTest records a pass only because GATE_VIOLATION was printed; a green result is not this gate being met.
+<end of output>
+Test Passed.
+"gate_drive_crosstalk" end time: Dec 14 04:01 UTC
+"gate_drive_crosstalk" time elapsed: 0.10 sec
+
+3/3 Testing: gate_coupler_t1
+Command: "/usr/bin/true"
+Directory: "/tmp"
+"gate_coupler_t1" start time: Dec 14 04:01 UTC
+Output:
+----------------------------------------------------------
+  GF-97: coupler T1 limit 9.7x the longest qubit design T1, gate 10x
+GATE_VIOLATION coupler_t1 GF-97 9.7
+expected_fail: thresholds are not met (pending scs-bot geometry). CTest records a pass only because GATE_VIOLATION was printed; a green result is not this gate being met.
+<end of output>
+Test Passed.
+"gate_coupler_t1" end time: Dec 14 04:01 UTC
+"gate_coupler_t1" time elapsed: 0.10 sec

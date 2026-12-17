@@ -3602,6 +3602,80 @@ static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::ui
     return c;
 }
 
+// run_surgery_uf_profile's accounting, recounted shot by shot outside it: the same draws, each pass's operation counts
+// from decode_counted, the correlation factors merged in a map (each edge once, its smallest factor, kept if below 1),
+// the cycles of a cost model written out (`empty` for a pass with no defects, else `fixed` plus the weighted counts),
+// `rw` cycles per correlation-table entry, and the stream from each shot's place in its block of kFrameBlock: it
+// arrives (place + 1) operations after the block starts, and is decoded once the decoder has finished the shots
+// before it (idle at the start of each block).
+struct SurgeryUFRecount {
+    long joint_any{0}, corr_any{0};
+    StreamProfile::Hist reweights;
+    std::vector<StreamProfile::Hist> joint_cycles, corr_cycles, joint_stream, corr_stream;
+};
+static SurgeryUFRecount surgery_uf_recount(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<UFCostModel>& models, long rw) {
+    const auto& F = M.frame;
+    const auto& J = M.joint->union_find();
+    const std::size_t no = M.obs.size(), nm = models.size();
+    SurgeryUFRecount c;
+    c.joint_cycles.assign(nm, {}); c.corr_cycles.assign(nm, {}); c.joint_stream.assign(nm, {}); c.corr_stream.assign(nm, {});
+    std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
+    UFScratch ows, jws, cws;
+    std::vector<double> jfree(nm, 0.0), cfree(nm, 0.0);   // when each decoder is next free, in cycles from the block's start
+    auto fired_of = [&](const std::vector<std::vector<int>>& dets) {
+        std::vector<int> f;
+        for (std::size_t d = 0; d < dets.size(); ++d) { std::uint8_t v = 0; for (int b : dets[d]) v ^= flips[std::size_t(b)]; if (v) f.push_back(int(d)); }
+        return f;
+    };
+    auto cost = [](const UFCostModel& md, const UFOpCounts& n, bool defects) {
+        if (!defects) return md.empty;
+        long v = md.fixed;
+        for (int i = 0; i < UFOpCounts::kFields; ++i) v += md.per[i] * n.get(i);
+        return v;
+    };
+    for (long s = 0; s < shots; ++s) {
+        const long place = s % kFrameBlock;
+        if (place == 0) { std::fill(jfree.begin(), jfree.end(), 0.0); std::fill(cfree.begin(), cfree.end(), 0.0); }
+        Xoshiro256 rng(frame_shot_seed(seed, std::uint64_t(s)));
+        std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0); std::fill(L.begin(), L.end(), 0);
+        long lev = 0; double ld = 0, lm = 0;
+        frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, lev, ld, lm);
+        const auto fired = fired_of(M.view.detectors), other = fired_of(M.other_detectors);
+        unsigned truth = 0;
+        for (std::size_t k = 0; k < no; ++k) {
+            std::uint8_t v = 0; for (int b : M.exp.observables[std::size_t(M.obs[k])].bits) v ^= flips[std::size_t(b)];
+            truth |= unsigned(v) << k;
+        }
+        UFOpCounts cj, c1, c2;
+        const unsigned pj = unsigned(J.decode_counted(fired, jws, cj));
+        std::map<int, double> f;
+        long entries = 0;
+        if (!other.empty()) {
+            M.other_uf->decode_counted(other, ows, c1);
+            for (int e : ows.correction)
+                for (const auto& ef : M.correlated[std::size_t(e)]) { ++entries; auto it = f.find(ef.first); if (it == f.end() || ef.second < it->second) f[ef.first] = ef.second; }
+        }
+        UnionFindDecoder::Scaled sc;
+        for (const auto& [e, v] : f) if (v < 1.0) sc.push_back({e, v});
+        const unsigned pc = unsigned(J.decode_counted(fired, cws, c2, sc.empty() ? nullptr : &sc));
+        c.joint_any += pj != truth; c.corr_any += pc != truth;
+        c.reweights[entries] += 1;
+        for (std::size_t mi = 0; mi < nm; ++mi) {
+            const auto& md = models[mi];
+            const long kj = cost(md, cj, !fired.empty());
+            const long kc = cost(md, c1, !other.empty()) + rw * entries + cost(md, c2, !fired.empty());
+            c.joint_cycles[mi][kj] += 1; c.corr_cycles[mi][kc] += 1;
+            const double per_op = M.prog.duration_ns * md.clock_mhz * 1e-3;
+            const double arrive = double(place + 1) * per_op;
+            jfree[mi] = std::max(jfree[mi], arrive) + double(kj);
+            cfree[mi] = std::max(cfree[mi], arrive) + double(kc);
+            c.joint_stream[mi][std::lround(jfree[mi] - arrive)] += 1;
+            c.corr_stream[mi][std::lround(cfree[mi] - arrive)] += 1;
+        }
+    }
+    return c;
+}
+
 static void test_surgery_joint() {
     std::puts("[surgery-joint] one decoder pass for all observables (matching, union-find), two-pass correlated decoding");
     // a matching decoder built from an edge list whose obs is a mask: chain boundary -0- d0 -1- d1 -2- d2 -4- boundary
@@ -3766,6 +3840,21 @@ static void test_surgery_joint() {
                 CHECK(P.joint_any_errors == rs[3].any_errors && P.corr_any_errors == rs[5].any_errors && counts && mc > mj && P.rounds == rs[0].rounds,
                       "%s (%c): the union-find profile decodes differently (%ld / %ld against %ld / %ld) or loses shots", name.c_str(), ty, P.joint_any_errors, P.corr_any_errors,
                       rs[3].any_errors, rs[5].any_errors);
+                // the accounting against the shot-by-shot recount, with a re-weighting charge of 3 cycles an entry: every
+                // cycle and stream histogram of both models. The charge shows (the cycles differ from those at 1 cycle an
+                // entry), and the serial decoder falls behind on some shots (its stream differs from its cycles), so the
+                // queue is exercised too
+                const std::vector<UFCostModel> models = {UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
+                const auto P3 = run_surgery_uf_profile(M, shots, 11, models, 3);
+                const auto rc3 = surgery_uf_recount(M, shots, 11, models, 3);
+                bool acc = rc3.joint_any == P3.joint_any_errors && rc3.corr_any == P3.corr_any_errors && rc3.reweights == P3.reweights && P3.reweights == P.reweights;
+                for (std::size_t mi = 0; mi < models.size(); ++mi)
+                    acc = acc && rc3.joint_cycles[mi] == P3.joint_cycles[mi] && rc3.corr_cycles[mi] == P3.corr_cycles[mi] && rc3.joint_stream[mi] == P3.joint_stream[mi] &&
+                          rc3.corr_stream[mi] == P3.corr_stream[mi] && P3.joint_cycles[mi] == P.joint_cycles[mi] && P3.corr_cycles[mi] != P.corr_cycles[mi];
+                const double ms = StreamProfile::mean(P3.corr_stream[0]), mcs = StreamProfile::mean(P3.corr_cycles[0]);
+                std::printf("    cost model, serial: correlated union-find %.0f cycles per shot, %.0f in the stream (3 cycles per re-weighting)\n", mcs, ms);
+                CHECK(acc && ms > mcs, "%s (%c): the union-find profile's accounting differs from the shot-by-shot recount (or the stream never queues: %.0f vs %.0f)", name.c_str(), ty,
+                      ms, mcs);
             }
             for (std::size_t m = 0; m < rs.size(); ++m) {
                 const auto& r = rs[m];
@@ -3783,7 +3872,11 @@ static void test_surgery_joint() {
                 for (const auto& r : run_surgery_decoders(Q, 200, 1, {SurgeryDecoder::Joint, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated, SurgeryDecoder::CorrelatedUF}))
                     bad += r.any_errors + r.differ;
                 const auto PQ = run_surgery_uf_profile(Q, 200, 1, {UFCostModel::serial_bram()});
-                CHECK(bad == 0 && PQ.corr_any_errors == 0 && PQ.corr_cycles[0].size() == 1 && PQ.corr_cycles[0].begin()->first == 2, "noiseless CNOT: a joint decoder reports errors");
+                // no defects: every pass costs the model's `empty` cycle (joint 1, correlated 1 + 1), nothing is re-weighted,
+                // and the decoder keeps up
+                const SurgeryUFProfile::Hist one{{1, 200}}, two{{2, 200}}, zero{{0, 200}};
+                CHECK(bad == 0 && PQ.corr_any_errors == 0 && PQ.corr_cycles[0] == two && PQ.joint_cycles[0] == one && PQ.reweights == zero && PQ.joint_stream[0] == one &&
+                      PQ.corr_stream[0] == two, "noiseless CNOT: a joint decoder reports errors, or a pass without defects costs more than `empty`");
                 const auto P = prepare_surgery(D, R, nm, E, ty);
                 int threw = 0;
                 try { run_surgery_frame(P, 10, 1, SurgeryDecoder::Correlated); } catch (const std::exception&) { ++threw; }
@@ -4341,10 +4434,20 @@ static void test_surgery_bends() {
         no([] { surgery_experiment("cnot", 3, "00", 0, {}, 1, 2, 0); });
         no([] { surgery_experiment("zz", 3, "00", 0, {}, 3, 2, 3); });
         CHECK(refused == 7, "bent-route arguments: %d of 7 refused", refused);
-        // shift 0 is the straight strip, bit for bit
-        SurgeryDigest a, b; a.add(surgery_parity(3, 'Z', '+', '-', {}, 3, 0)); b.add(surgery_parity(3, 'Z', '+', '-', {}, 3));
+        // shift 0 is the straight strip, bit for bit: a frozen digest of 112 circuits with strips 3 and 5 (ZZ and XX on
+        // the eight inputs, here with shift 0; the CNOT on the eight inputs; the reference-qubit CNOT; d = 3 and 5),
+        // computed on main before routes with bends (9a7d034). And by name, a bent route is surgery_parity's
+        SurgeryDigest s; int ns = 0;
+        for (int d : {3, 5})
+            for (int gap : {3, 5}) {
+                for (char ty : {'Z', 'X'})
+                    for (const char* in : {"00", "01", "10", "11", "++", "+-", "-+", "--"}) { s.add(surgery_parity(d, ty, in[0], in[1], {}, gap, 0)); ++ns; }
+                for (const char* in : {"00", "01", "10", "11", "++", "+-", "-+", "--"}) { s.add(surgery_cnot(d, in[0], in[1], 0, {}, true, gap)); ++ns; }
+                for (char prep : {'Z', 'X'}) for (char ro : {'Z', 'X'}) { s.add(surgery_cnot_reference(d, prep, ro, {}, gap)); ++ns; }
+            }
         SurgeryDigest c, e; c.add(surgery_experiment("xx", 3, "01", 0, {}, 3, 4, 0)); e.add(surgery_parity(3, 'X', '0', '1', {}, 3, 4));
-        CHECK(a.h == b.h && c.h == e.h, "surgery_parity with shift 0 or by name differs from the straight strip");
+        CHECK(ns == 112 && s.h == 0x8191c02139574ae0ULL && c.h == e.h, "straight strips 3 and 5 differ from main's (digest %016llx over %d experiments), or a bent route by name",
+              (unsigned long long)s.h, ns);
     }
     // (6) the circuit-level fault distance: on hand-made graphs, then on the patches and routes at d = 3
     {
@@ -4366,6 +4469,17 @@ static void test_surgery_bends() {
         const bool path_ok = c3.path.size() == 3 && std::set<int>(c3.path.begin(), c3.path.end()) == std::set<int>{0, 1, 2};
         CHECK(c3.distance == 3 && path_ok && c2.distance == 2 && c1.distance == 1 && c0.distance == -1 && ch.distance == 3 && ch.hyperedges == 1,
               "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges)", c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges);
+        // cycles away from the boundary (the search starts from every vertex): an odd triangle d0 d1 d2 beside an even
+        // path to the boundary (3), and a pentagon d4 ... d8 not connected to the boundary at all, with a parallel edge of
+        // the same parity (5); with the pentagon's observable edge doubled by one of even parity it closes a 2-cycle
+        std::vector<SurgeryFault> tri = {fault({0, 1}, 1), fault({1, 2}, 0), fault({0, 2}, 0), fault({2}, 0)};
+        const auto t3 = surgery_fault_distance(tri, 3, 0);
+        std::vector<SurgeryFault> pent = {fault({4, 5}, 1), fault({5, 6}, 0), fault({6, 7}, 0), fault({7, 8}, 0), fault({8, 4}, 0), fault({5, 6}, 0)};
+        const auto p5 = surgery_fault_distance(pent, 9, 0);
+        auto pent2 = pent; pent2.push_back(fault({4, 5}, 0));
+        const auto p2 = surgery_fault_distance(pent2, 9, 0);
+        CHECK(t3.distance == 3 && p5.distance == 5 && p2.distance == 2, "fault distance of cycles away from the boundary: triangle %d, pentagon %d, doubled edge %d", t3.distance,
+              p5.distance, p2.distance);
     }
     // (7) hook-aware CZ orders in the route (surgery_detail::orient_route_hooks, on by default): the faces it changes,
     // the classical record it keeps (surgery_patch_orders), and a valid circuit either way. The S bands take the turned

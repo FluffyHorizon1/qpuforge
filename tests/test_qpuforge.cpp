@@ -4368,7 +4368,8 @@ static void test_surgery_bends() {
               "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges)", c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges);
     }
     // (7) hook-aware CZ orders in the route (surgery_detail::orient_route_hooks, on by default): the faces it changes,
-    // the classical record it keeps (surgery_patch_orders), and a valid circuit either way
+    // the classical record it keeps (surgery_patch_orders), and a valid circuit either way. The S bands take the turned
+    // orders; the U bus keeps the patches' (turning its free chains does not raise the model distance)
     {
         const auto S = surgery_parity(3, 'Z', '+', '+', {}, 3, 4), U = surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), X = surgery_parity(3, 'X', '0', '0', {}, 3, 4);
         auto changed = [](const SurgeryExperiment& E) {
@@ -4393,9 +4394,46 @@ static void test_surgery_bends() {
         for (const auto* E : {&S, &U, &X}) for (int b : {0, 1})
             clean += !surgery_failed(check_surgery_noiseless(b ? surgery_patch_orders(*E) : *E, 3, std::uint64_t(700 + b)));
         std::printf("  hook-aware orders: %d faces reoriented in the ZZ S at d=3, %d in the ZZ U, %d in the XX S; straight strip %d\n", cs[0], cu[0], cx[0], cst[0]);
-        CHECK(cs[0] > 0 && cu[0] > 0 && cx[0] > 0 && cs[1] + cu[1] + cx[1] == 0 && cs[2] == cs[0] && cu[2] == cu[0] && cx[2] == cx[0] && cst[0] == 0 && record && clean == 6,
+        CHECK(cs[0] > 0 && cu[0] == 0 && cx[0] > 0 && cs[1] + cu[1] + cx[1] == 0 && cs[2] == cs[0] && cu[2] == cu[0] && cx[2] == cx[0] && cst[0] == 0 && record && clean == 6,
               "hook-aware orders: reoriented %d/%d/%d (other type %d, ends moved %d), straight %d, record kept %d, valid circuits %d of 6", cs[0], cu[0], cx[0], cs[1] + cu[1] + cx[1],
               cs[0] + cu[0] + cx[0] - cs[2] - cu[2] - cx[2], cst[0], record, clean);
+    }
+    // the choice against every other: the hook-model distance (surgery_detail::hook_distance, errors of the merge's
+    // type) of the orders build_surgery uses equals the largest over every subset of the free chains turned
+    // (route_free_chains, turn_face), and is never below that of the patches' orders. Routes at d = 3 (U 3, 5 and 7
+    // deep; S 3, 5 and 7 deep, shifted 2, 4 and 6) and a few at d = 5, ZZ and XX
+    {
+        int shapes = 0, worse = 0, not_best = 0, raised = 0, u_raised = 0, subsets = 0;
+        auto check = [&](const SurgeryExperiment& E, bool u) {
+            const auto P = surgery_patch_orders(E);
+            const auto& L = E.sched.lat; const auto& R = E.sched.phases[1].regions[0];
+            const char t = R.merge;
+            const auto& faces = P.phase_faces[1];
+            const auto ch = surgery_detail::route_free_chains(L, R, faces);
+            const int po = surgery_detail::hook_distance(L, R, faces, t), used = surgery_detail::hook_distance(L, R, E.phase_faces[1], t);
+            int best = po;
+            for (unsigned m = 1; m < (1u << ch.size()); ++m) {
+                auto fs = faces;
+                for (std::size_t c = 0; c < ch.size(); ++c) if ((m >> c) & 1) for (int k : ch[c]) surgery_detail::turn_face(L, R, fs[std::size_t(k)]);
+                best = std::max(best, surgery_detail::hook_distance(L, R, fs, t));
+                ++subsets;
+            }
+            ++shapes; worse += used < po; not_best += used != best; raised += used > po; u_raised += u && used > po;
+        };
+        for (char ty : {'Z', 'X'}) {
+            const char a = ty == 'Z' ? '+' : '0';
+            for (int g : {3, 5, 7}) {
+                check(surgery_parity_bus(3, ty, a, a, {}, 1, g), true);
+                for (int sh : {2, 4, 6}) check(surgery_parity(3, ty, a, a, {}, g, sh), false);
+            }
+            check(surgery_parity_bus(5, ty, a, a, {}, 1, 9), true);
+            check(surgery_parity(5, ty, a, a, {}, 5, 6), false);
+            check(surgery_parity(5, ty, a, a, {}, 9, 2), false);
+        }
+        std::printf("  hook model: %d routes, %d subsets of free chains; the orders used raise the distance over the patches' in %d, never in a U\n", shapes, subsets, raised);
+        CHECK(shapes == 30 && worse == 0 && not_best == 0 && raised == 7 && u_raised == 0,
+              "hook-aware orders against every subset of the free chains: %d of %d below the patches' orders, %d not the best, %d raised (%d in a U)", worse, shapes, not_best, raised,
+              u_raised);
     }
     // (8) the U bus has no hook-safe 4-step schedule: an exhaustive search over the CZ orders of every face that is not a
     // patch's own (24 per face), the patches' faces fixed, for an assignment in which the Z faces of the bus between the
@@ -4465,29 +4503,54 @@ static void test_surgery_bends() {
     }
     // on the chip (Beta-1 physics, its noise model): the straight strip keeps distance 3 for every observable; with the
     // patches' CZ order a bend costs the conserved product that crosses the band (hook errors there run along the short
-    // way across it), and nothing else; hook-aware orders restore it in the S; in the U they cannot, and a bus 2d - 1
-    // deep does
+    // way across it), and nothing else; hook-aware orders restore it in the S. The U keeps the patches' orders, and
+    // with them a bus 2d - 1 deep restores it (with the S's turned orders it would not: the XX U 5 below had 2). For
+    // the conserved product (the one decoded observable of a ZZ on |++> or an XX on |00>) the hook model gives the
+    // same number
     {
-        struct Case { const char* name; SurgeryExperiment E; std::vector<int> want; };
+        // `lat` names the lattice: cases on one lattice share its chip (surgery_chip takes most of the time here)
+        struct Case { const char* name; const char* lat; SurgeryExperiment E; std::vector<int> want; };
         std::vector<Case> cases;
-        cases.push_back({"ZZ strip 3 |00>", surgery_parity(3, 'Z', '0', '0', {}, 3), {3, 3, 3}});
-        cases.push_back({"ZZ strip 3 |++>", surgery_parity(3, 'Z', '+', '+', {}, 3), {3}});
-        cases.push_back({"ZZ S |00>", surgery_parity(3, 'Z', '0', '0', {}, 3, 4), {3, 3, 3}});
-        cases.push_back({"ZZ S |++>", surgery_parity(3, 'Z', '+', '+', {}, 3, 4), {3}});
-        cases.push_back({"ZZ S |++>, patch orders", surgery_patch_orders(surgery_parity(3, 'Z', '+', '+', {}, 3, 4)), {2}});
-        cases.push_back({"XX S |00>", surgery_parity(3, 'X', '0', '0', {}, 3, 4), {3}});
-        cases.push_back({"ZZ U 3 |++>", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), {2}});
-        cases.push_back({"ZZ U 5 |++>", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 5), {3}});
+        cases.push_back({"ZZ strip 3 |00>", "zz strip 3", surgery_parity(3, 'Z', '0', '0', {}, 3), {3, 3, 3}});
+        cases.push_back({"ZZ strip 3 |++>", "zz strip 3", surgery_parity(3, 'Z', '+', '+', {}, 3), {3}});
+        cases.push_back({"ZZ S |00>", "zz S", surgery_parity(3, 'Z', '0', '0', {}, 3, 4), {3, 3, 3}});
+        cases.push_back({"ZZ S |++>", "zz S", surgery_parity(3, 'Z', '+', '+', {}, 3, 4), {3}});
+        cases.push_back({"ZZ S |++>, patch orders", "zz S", surgery_patch_orders(surgery_parity(3, 'Z', '+', '+', {}, 3, 4)), {2}});
+        cases.push_back({"XX S |00>", "xx S", surgery_parity(3, 'X', '0', '0', {}, 3, 4), {3}});
+        cases.push_back({"ZZ U 3 |++>", "zz U 3", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), {2}});
+        cases.push_back({"ZZ U 5 |++>", "zz U 5", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 5), {3}});
+        cases.push_back({"XX U 3 |00>", "xx U 3", surgery_parity_bus(3, 'X', '0', '0', {}, 1, 3), {2}});
+        cases.push_back({"XX U 5 |00>", "xx U 5", surgery_parity_bus(3, 'X', '0', '0', {}, 1, 5), {3}});
+        struct Chip { std::map<std::pair<int, int>, int> at; ChipDesign D; ChipReport R; };
+        std::map<std::string, Chip> chips;
+        int chip_mismatch = 0;
+        int model_off = 0;
         for (auto& c : cases) {
-            const auto D = surgery_chip(c.E.sched.lat, "beta1"); const auto R = analyze(D);
+            if (!chips.count(c.lat)) { auto D = surgery_chip(c.E.sched.lat, "beta1"); auto R = analyze(D); chips.emplace(c.lat, Chip{c.E.sched.lat.at, std::move(D), std::move(R)}); }
+            const auto& ch = chips.at(c.lat);
+            const auto& D = ch.D; const auto& R = ch.R;
+            chip_mismatch += ch.at != c.E.sched.lat.at;
             auto M = prepare_surgery(D, R, noise_model(D, R), c.E, surgery_decode_basis(c.E));
             const auto faults = surgery_faults(M);
             std::vector<int> got;
-            for (std::size_t k = 0; k < M.obs.size(); ++k) got.push_back(surgery_fault_distance(faults, int(M.view.detectors.size()), int(k)).distance);
+            for (std::size_t k = 0; k < M.obs.size(); ++k) {
+                const auto fd = surgery_fault_distance(faults, int(M.view.detectors.size()), int(k));
+                got.push_back(fd.distance);
+                // the path is a set of that many mechanisms that together flip no decoded detector and the observable
+                std::map<int, int> syn; int par = 0;
+                for (int i : fd.path) { for (int dt : faults[std::size_t(i)].dets) syn[dt] ^= 1; par ^= (faults[std::size_t(i)].mask >> k) & 1; }
+                int left = 0; for (const auto& kv : syn) left += kv.second;
+                if (left != 0 || par != 1 || int(std::set<int>(fd.path.begin(), fd.path.end()).size()) != fd.distance) got.back() = -100;
+            }
             std::string s; for (int g : got) s += std::to_string(g) + " ";
+            const auto& mr = c.E.sched.phases[1].regions[0];
+            const int model = got.size() == 1 ? surgery_detail::hook_distance(c.E.sched.lat, mr, c.E.phase_faces[1], mr.merge) : -1;
+            if (got.size() == 1) { s += "(hook model " + std::to_string(model) + ")"; model_off += model != got[0]; }
             std::printf("  fault distance, d=3 %s: %s\n", c.name, s.c_str());
             CHECK(got == c.want, "fault distance d=3 %s: %s", c.name, s.c_str());
         }
+        CHECK(model_off == 0 && chip_mismatch == 0, "the hook model differs from the circuit-level fault distance of the conserved product in %d cases (%d on another lattice's chip)",
+              model_off, chip_mismatch);
     }
 }
 

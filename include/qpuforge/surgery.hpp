@@ -272,9 +272,10 @@ struct SurgerySchedule {
     // timing of the compiled program differs.
     bool just_in_time{true};
     // Routes with bends: give the faces of the merge's type in the route the other CZ order (Z faces of a ZZ route
-    // NW NE SW SE, X faces of an XX route NW SW NE SE) wherever the CZ steps allow it (surgery_detail::orient_route_hooks),
-    // so that their hook errors run along the band instead of across it. Off: every face keeps the patches' order.
-    // Straight merged regions (no route rectangles) are never changed.
+    // NW NE SW SE, X faces of an XX route NW SW NE SE) wherever the CZ steps allow it, so that their hook errors run
+    // along the band instead of across it, if that raises the merged region's fault distance in a model with hooks
+    // (surgery_detail::orient_route_hooks; it does for an S band, not for a U bus). Off, or where it does not: every
+    // face keeps the patches' order. Straight merged regions (no route rectangles) are never changed.
     bool hook_aware_routes{true};
 };
 
@@ -306,7 +307,177 @@ inline int patch_of(const SurgeryLattice& L, int i, int j) {
 }
 } // namespace surgery_detail
 
+// ================================================================== fault distance
+// One fault mechanism seen by every decoder of a setup: the decoded detectors it flips, the decoded observables it
+// flips (bit k: observable k of SurgerySetup::obs) and, when asked for, the detectors of the other Pauli type.
+struct SurgeryFault {
+    std::vector<int> dets, other;
+    std::uint8_t mask{0};
+    double p{0};
+    int moment{0};
+    std::string what;
+};
+
+// Circuit-level fault distance of one decoded observable (bit `bit` of SurgeryFault::mask): the smallest number of
+// single-fault mechanisms that together flip the observable and no decoded detector. In the graph of the decoders
+// (detectors and one boundary vertex; a mechanism that flips one detector is an edge to the boundary, two detectors
+// an edge between them) such a set is a cycle whose observable parity is odd, so the distance is the length of the
+// shortest odd cycle: a breadth-first search over (vertex, parity) from every vertex. Every mechanism is its own
+// edge (parallel edges with different masks are kept apart, unlike the decoders' graphs, which keep one mask per
+// pair). Mechanisms that flip more than two decoded detectors are left out, as they are of every graph
+// (`hyperedges` counts them): with none, the result is exact for the graph-like errors. A mechanism that flips the
+// observable and no detector gives distance 1. `path` lists the mechanisms of one shortest cycle (indices into the
+// fault list).
+struct SurgeryFaultDistance { int distance{-1}; std::vector<int> path; int hyperedges{0}; };
+inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFault>& faults, int n_det, int bit) {
+    SurgeryFaultDistance R;
+    const int V = n_det + 1, B = n_det;               // vertex n_det is the boundary
+    struct Arc { int to, par, fault; };
+    std::vector<std::vector<Arc>> adj(static_cast<std::size_t>(V));
+    {
+        std::set<std::tuple<int, int, int>> seen;      // one edge per (a, b, parity): the first mechanism found
+        for (int i = 0; i < int(faults.size()); ++i) {
+            const auto& f = faults[std::size_t(i)];
+            const int par = (f.mask >> bit) & 1;
+            if (f.dets.empty()) { if (par) { R.distance = 1; R.path = {i}; return R; } continue; }
+            if (f.dets.size() > 2) { ++R.hyperedges; continue; }
+            int a = f.dets[0], b = f.dets.size() == 2 ? f.dets[1] : B;
+            if (a < 0 || a >= n_det || b < 0 || b > n_det) throw std::runtime_error("surgery_fault_distance: detector index out of range");
+            if (a > b) std::swap(a, b);
+            if (a == b) continue;
+            if (!seen.insert({a, b, par}).second) continue;
+            adj[std::size_t(a)].push_back({b, par, i});
+            adj[std::size_t(b)].push_back({a, par, i});
+        }
+    }
+    // shortest closed walk from (s, 0) to (s, 1); the shortest over all s is an odd cycle (a shorter odd closed walk
+    // would contain a shorter odd cycle)
+    const std::size_t V2 = static_cast<std::size_t>(2 * V);
+    std::vector<int> dist(V2), from(V2), via(V2), queue(V2);
+    int best = std::numeric_limits<int>::max(), best_s = -1;
+    for (int s = 0; s < V; ++s) {
+        if (adj[std::size_t(s)].empty()) continue;
+        std::fill(dist.begin(), dist.end(), -1);
+        std::size_t qh = 0, qt = 0;
+        dist[std::size_t(2 * s)] = 0; queue[qt++] = 2 * s;
+        while (qh < qt) {
+            const int u = queue[qh++];
+            const int du = dist[std::size_t(u)];
+            if (du + 1 >= best) break;                 // no shorter cycle from this source
+            for (const auto& a : adj[std::size_t(u / 2)]) {
+                const int w = 2 * a.to + ((u & 1) ^ a.par);
+                if (dist[std::size_t(w)] >= 0) continue;
+                dist[std::size_t(w)] = du + 1; from[std::size_t(w)] = u; via[std::size_t(w)] = a.fault;
+                queue[qt++] = w;
+            }
+        }
+        const int d1 = dist[std::size_t(2 * s + 1)];
+        if (d1 > 0 && d1 < best) {
+            best = d1; best_s = s;
+            R.path.clear();
+            for (int w = 2 * s + 1; w != 2 * s; w = from[std::size_t(w)]) R.path.push_back(via[std::size_t(w)]);
+        }
+    }
+    if (best_s >= 0) R.distance = best;
+    return R;
+}
+
 namespace surgery_detail {
+// GF(2) vectors over the data of a region, 64 bits a word.
+using Gf2Row = std::vector<std::uint64_t>;
+inline bool gf2_bit(const Gf2Row& r, int c) { return (r[std::size_t(c) / 64] >> (unsigned(c) % 64)) & 1ULL; }
+// A row space kept fully reduced: every row has a pivot bit that no other row has, so a vector reduces to zero
+// against the rows (in any order) exactly when it is in their span.
+struct Gf2Span {
+    std::vector<std::pair<int, Gf2Row>> rows;   // (pivot, row)
+    Gf2Row reduce(Gf2Row v) const {
+        for (const auto& [c, r] : rows) if (gf2_bit(v, c)) for (std::size_t k = 0; k < v.size(); ++k) v[k] ^= r[k];
+        return v;
+    }
+    bool insert(const Gf2Row& v0) {             // false: v0 was in the span already
+        Gf2Row v = reduce(v0);
+        int c = -1;
+        for (std::size_t k = 0; k < v.size() && c < 0; ++k)
+            if (v[k]) for (unsigned b = 0; b < 64; ++b) if ((v[k] >> b) & 1ULL) { c = int(k * 64 + b); break; }
+        if (c < 0) return false;
+        for (auto& pr : rows) if (gf2_bit(pr.second, c)) for (std::size_t k = 0; k < v.size(); ++k) pr.second[k] ^= v[k];
+        rows.push_back({c, std::move(v)});
+        return true;
+    }
+};
+// Logical operators of a code on n bits: a basis of the vectors with an even overlap with every row of T that are not
+// sums of rows of S (one per logical qubit). With T the faces of one type and S those of the other, the logicals are of
+// S's type, and a set of errors of T's type that no face of S's type sees is a logical error exactly when it has an
+// odd overlap with one of them.
+inline std::vector<Gf2Row> gf2_logicals(const std::vector<Gf2Row>& T, const std::vector<Gf2Row>& S, int n) {
+    const std::size_t W = std::size_t((n + 63) / 64);
+    Gf2Span t;
+    for (const auto& r : T) t.insert(r);
+    std::vector<char> pivot(std::size_t(n), 0);
+    for (const auto& pr : t.rows) pivot[std::size_t(pr.first)] = 1;
+    Gf2Span span;
+    for (const auto& r : S) span.insert(r);
+    std::vector<Gf2Row> out;
+    // the kernel of T, one vector per free column: that column and the pivots of the rows that have it
+    for (int f = 0; f < n; ++f) {
+        if (pivot[std::size_t(f)]) continue;
+        Gf2Row v(W, 0);
+        v[std::size_t(f) / 64] |= 1ULL << (unsigned(f) % 64);
+        for (const auto& [c, r] : t.rows) if (gf2_bit(r, f)) v[std::size_t(c) / 64] |= 1ULL << (unsigned(c) % 64);
+        if (span.insert(v)) out.push_back(v);
+    }
+    return out;
+}
+// Fault distance of the merged code of region R in a model with hooks, for errors of type e ('X' or 'Z'): a fault is
+// an e error on one data qubit of the region, or the hook of one weight-4 face of type e (e errors on the data of its
+// last two CZ steps: an error of the measure qubit between its second and third CZ, which the last two CZs copy onto
+// those data; the hooks of smaller faces equal single data errors times the face). The faces of the other type see the
+// errors. Returns the fewest faults that flip a logical of the merged code and no face (the shortest odd cycle of
+// surgery_fault_distance, one logical at a time), or -1 if the region holds no logical qubit. The CZ orders are those of
+// `faces` (the region's faces); time plays no part: a model of the merged rounds' spatial distance.
+inline int hook_distance(const SurgeryLattice& L, const SurgeryRegion& R, const std::vector<SurgeryFace>& faces, char e) {
+    std::map<int, int> local;   // data qubit -> bit
+    for (const auto& [i, j] : R.cells()) {
+        const int q = L.data_qubit(i, j);
+        if (q < 0) throw std::runtime_error("surgery: region outside the lattice");
+        const int b = int(local.size());
+        local.emplace(q, b);
+    }
+    const int n = int(local.size());
+    const std::size_t W = std::size_t((n + 63) / 64);
+    const char seer = e == 'X' ? 'Z' : 'X';
+    std::vector<Gf2Row> T, S;
+    std::vector<std::vector<int>> seen_by(static_cast<std::size_t>(n));   // data bit -> faces of type `seer` that hold it
+    auto bit_of = [&](int q) {
+        const auto it = local.find(q);
+        if (it == local.end()) throw std::runtime_error("surgery: a face of a region holds a data qubit outside it");
+        return it->second;
+    };
+    for (const auto& f : faces) {
+        Gf2Row r(W, 0);
+        for (int q : f.support) { const int b = bit_of(q); r[std::size_t(b) / 64] ^= 1ULL << (unsigned(b) % 64); }
+        if (f.type == seer) { for (int q : f.support) seen_by[std::size_t(bit_of(q))].push_back(int(S.size())); S.push_back(std::move(r)); }
+        else if (f.type == e) T.push_back(std::move(r));
+    }
+    std::vector<std::vector<int>> errs;   // the faults, as sets of data bits
+    for (int b = 0; b < n; ++b) errs.push_back({b});
+    for (const auto& f : faces)
+        if (f.type == e && f.support.size() == 4 && f.order[2] >= 0 && f.order[3] >= 0) errs.push_back({bit_of(f.order[2]), bit_of(f.order[3])});
+    int best = -1;
+    for (const auto& lg : gf2_logicals(T, S, n)) {
+        std::vector<SurgeryFault> fs(errs.size());
+        for (std::size_t k = 0; k < errs.size(); ++k) {
+            std::map<int, int> cnt;
+            int par = 0;
+            for (int b : errs[k]) { par ^= int(gf2_bit(lg, b)); for (int x : seen_by[std::size_t(b)]) cnt[x] ^= 1; }
+            for (const auto& [x, c] : cnt) if (c) fs[k].dets.push_back(x);
+            fs[k].mask = std::uint8_t(par);
+        }
+        const int dd = surgery_fault_distance(fs, int(S.size()), 0).distance;
+        if (dd > 0 && (best < 0 || dd < best)) best = dd;
+    }
+    return best;
+}
 // Hook-aware CZ order for the faces of a route. A face's hook errors are the data of its last two CZ steps: Z faces of
 // the patches' order (NW SW NE SE) leave vertical Z pairs, which is right in a patch, whose Z logical runs across them,
 // but wrong in a horizontal ZZ route, where a Z string straight across the band (its depth) is a logical of the merged
@@ -314,15 +485,16 @@ namespace surgery_detail {
 // depth. Every order here starts NW and ends SE, so edge-neighbouring faces always measure commuting stabilisers and
 // meet a shared data qubit at different steps; the one constraint left is that two faces of one type on an
 // anti-diagonal, (A+1, B) and (A, B+1), which share the data qubit (A, B), use the same shape (one touches it third,
-// the other second, or the reverse). Faces of the merge's type that are linked along anti-diagonals through shared data of the region form chains;
-// a chain with no face of a patch (whose order is fixed) is free, and its faces get the other shape: Z faces of a ZZ
-// route NW NE SW SE (horizontal hooks, along the band), X faces of an XX route NW SW NE SE (vertical hooks). Faces of
-// the other type and every face in a chain that reaches a patch keep the patches' order. Returns the faces changed.
-inline int orient_route_hooks(const SurgeryLattice& L, const SurgeryRegion& R, std::vector<SurgeryFace>& faces) {
+// the other second, or the reverse). Faces of the merge's type that are linked along anti-diagonals through shared
+// data of the region form chains; a chain with no face of a patch (whose order is fixed) is free, and can take the
+// other shape: Z faces of a ZZ route NW NE SW SE (horizontal hooks), X faces of an XX route NW SW NE SE (vertical
+// hooks). route_free_chains lists the free chains (indices into `faces`, the faces of a route region R), each in
+// ascending order and the chains by their first face; none if R is not a merge with route rectangles.
+inline std::vector<std::vector<int>> route_free_chains(const SurgeryLattice& L, const SurgeryRegion& R, const std::vector<SurgeryFace>& faces) {
     const char t = R.merge;
-    if (t != 'Z' && t != 'X') return 0;
+    if (t != 'Z' && t != 'X') return {};
     bool route = false; for (const auto& r : R.more) route = route || r.edge != 0;
-    if (!route) return 0;
+    if (!route) return {};
     std::set<int> fixed;   // the patches' own faces of this type
     for (int p = 0; p < int(L.patches.size()); ++p) for (const auto& f : region_faces(L.patch_region(p), L.at)) if (f.type == t) fixed.insert(f.qubit);
     std::map<std::pair<int, int>, int> at;   // (A, B) -> index in `faces`, faces of type t of this region
@@ -338,22 +510,39 @@ inline int orient_route_hooks(const SurgeryLattice& L, const SurgeryRegion& R, s
     }
     std::set<int> blocked;
     for (const auto& [AB, k] : at) if (fixed.count(faces[std::size_t(k)].qubit)) blocked.insert(root(k));
-    int changed = 0;
-    for (const auto& [AB, k] : at) {
-        if (blocked.count(root(k))) continue;
-        auto& f = faces[std::size_t(k)];
-        const int A = AB.first, B = AB.second;
-        const std::array<std::pair<int, int>, 4> c{{{A - 1, B - 1}, {A, B - 1}, {A - 1, B}, {A, B}}};
-        const std::array<int, 4> ord = t == 'Z' ? std::array<int, 4>{{0, 1, 2, 3}} : std::array<int, 4>{{0, 2, 1, 3}};
-        f.order = {{-1, -1, -1, -1}}; f.support.clear();
-        for (int step = 0; step < 4; ++step) {
-            const auto [i, j] = c[std::size_t(ord[std::size_t(step)])];
-            if (!R.contains(i, j)) continue;
-            const int q = L.data_qubit(i, j);
-            f.order[std::size_t(step)] = q; f.support.push_back(q);
-        }
-        ++changed;
+    std::map<int, std::vector<int>> chain;   // root -> faces
+    for (const auto& [AB, k] : at) if (!blocked.count(root(k))) chain[root(k)].push_back(k);
+    std::vector<std::vector<int>> out;
+    for (auto& kv : chain) { std::sort(kv.second.begin(), kv.second.end()); out.push_back(kv.second); }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+// Face f of region R (of the merge's type) in the other shape: Z NW NE SW SE, X NW SW NE SE.
+inline void turn_face(const SurgeryLattice& L, const SurgeryRegion& R, SurgeryFace& f) {
+    const int A = f.x / 2, B = f.y / 2;
+    const std::array<std::pair<int, int>, 4> c{{{A - 1, B - 1}, {A, B - 1}, {A - 1, B}, {A, B}}};
+    const std::array<int, 4> ord = f.type == 'Z' ? std::array<int, 4>{{0, 1, 2, 3}} : std::array<int, 4>{{0, 2, 1, 3}};
+    f.order = {{-1, -1, -1, -1}}; f.support.clear();
+    for (int step = 0; step < 4; ++step) {
+        const auto [i, j] = c[std::size_t(ord[std::size_t(step)])];
+        if (!R.contains(i, j)) continue;
+        const int q = L.data_qubit(i, j);
+        f.order[std::size_t(step)] = q; f.support.push_back(q);
     }
+}
+// Turning the hooks helps where the free chains cross a band, but where a part of the route is narrow the other way
+// (beside a patch, in the corners of a bus) the turned hooks shorten that crossing instead. So orient_route_hooks
+// turns the free chains only if that raises the merged region's fault distance in the model with hooks (hook_distance,
+// for errors of the merge's type, the only ones whose hooks change); otherwise every face keeps the patches' order.
+// Faces of the other type are never changed. Returns the faces changed (0 if none).
+inline int orient_route_hooks(const SurgeryLattice& L, const SurgeryRegion& R, std::vector<SurgeryFace>& faces) {
+    const auto chains = route_free_chains(L, R, faces);
+    if (chains.empty()) return 0;
+    std::vector<SurgeryFace> turned = faces;
+    int changed = 0;
+    for (const auto& ch : chains) for (int k : ch) { turn_face(L, R, turned[std::size_t(k)]); ++changed; }
+    if (hook_distance(L, R, turned, R.merge) <= hook_distance(L, R, faces, R.merge)) return 0;
+    faces = std::move(turned);
     return changed;
 }
 } // namespace surgery_detail
@@ -1357,16 +1546,6 @@ inline SurgeryTiming retime_joining(std::vector<ScheduledOp>& P, const SurgeryEx
 } // namespace surgery_detail
 
 // ================================================================== decoding setup and frame Monte Carlo
-// One fault mechanism seen by every decoder of a setup: the decoded detectors it flips, the decoded observables it
-// flips (bit k: observable k of SurgerySetup::obs) and, when asked for, the detectors of the other Pauli type.
-struct SurgeryFault {
-    std::vector<int> dets, other;
-    std::uint8_t mask{0};
-    double p{0};
-    int moment{0};
-    std::string what;
-};
-
 // Joint detector error model: one edge per pair of decoded detectors (b = -1: the boundary), with the total probability
 // of the mechanisms that flip exactly that pair and the observable mask of the most likely class among them.
 struct JointEdge { int a, b; std::uint8_t obs; double p; };
@@ -1472,70 +1651,6 @@ inline std::vector<std::vector<FaultSignature>> surgery_fault_signatures(const s
 }
 inline std::vector<std::vector<FaultSignature>> surgery_fault_signatures(SurgerySetup& M) {
     return surgery_fault_signatures(surgery_faults(M), M.obs.size());
-}
-
-// Circuit-level fault distance of one decoded observable (bit `bit` of SurgeryFault::mask): the smallest number of
-// single-fault mechanisms that together flip the observable and no decoded detector. In the graph of the decoders
-// (detectors and one boundary vertex; a mechanism that flips one detector is an edge to the boundary, two detectors
-// an edge between them) such a set is a cycle whose observable parity is odd, so the distance is the length of the
-// shortest odd cycle: a breadth-first search over (vertex, parity) from every vertex. Every mechanism is its own
-// edge (parallel edges with different masks are kept apart, unlike the decoders' graphs, which keep one mask per
-// pair). Mechanisms that flip more than two decoded detectors are left out, as they are of every graph
-// (`hyperedges` counts them): with none, the result is exact for the graph-like errors. A mechanism that flips the
-// observable and no detector gives distance 1. `path` lists the mechanisms of one shortest cycle (indices into the
-// fault list).
-struct SurgeryFaultDistance { int distance{-1}; std::vector<int> path; int hyperedges{0}; };
-inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFault>& faults, int n_det, int bit) {
-    SurgeryFaultDistance R;
-    const int V = n_det + 1, B = n_det;               // vertex n_det is the boundary
-    struct Arc { int to, par, fault; };
-    std::vector<std::vector<Arc>> adj(static_cast<std::size_t>(V));
-    {
-        std::set<std::tuple<int, int, int>> seen;      // one edge per (a, b, parity): the first mechanism found
-        for (int i = 0; i < int(faults.size()); ++i) {
-            const auto& f = faults[std::size_t(i)];
-            const int par = (f.mask >> bit) & 1;
-            if (f.dets.empty()) { if (par) { R.distance = 1; R.path = {i}; return R; } continue; }
-            if (f.dets.size() > 2) { ++R.hyperedges; continue; }
-            int a = f.dets[0], b = f.dets.size() == 2 ? f.dets[1] : B;
-            if (a < 0 || a >= n_det || b < 0 || b > n_det) throw std::runtime_error("surgery_fault_distance: detector index out of range");
-            if (a > b) std::swap(a, b);
-            if (a == b) continue;
-            if (!seen.insert({a, b, par}).second) continue;
-            adj[std::size_t(a)].push_back({b, par, i});
-            adj[std::size_t(b)].push_back({a, par, i});
-        }
-    }
-    // shortest closed walk from (s, 0) to (s, 1); the shortest over all s is an odd cycle (a shorter odd closed walk
-    // would contain a shorter odd cycle)
-    const std::size_t V2 = static_cast<std::size_t>(2 * V);
-    std::vector<int> dist(V2), from(V2), via(V2), queue(V2);
-    int best = std::numeric_limits<int>::max(), best_s = -1;
-    for (int s = 0; s < V; ++s) {
-        if (adj[std::size_t(s)].empty()) continue;
-        std::fill(dist.begin(), dist.end(), -1);
-        std::size_t qh = 0, qt = 0;
-        dist[std::size_t(2 * s)] = 0; queue[qt++] = 2 * s;
-        while (qh < qt) {
-            const int u = queue[qh++];
-            const int du = dist[std::size_t(u)];
-            if (du + 1 >= best) break;                 // no shorter cycle from this source
-            for (const auto& a : adj[std::size_t(u / 2)]) {
-                const int w = 2 * a.to + ((u & 1) ^ a.par);
-                if (dist[std::size_t(w)] >= 0) continue;
-                dist[std::size_t(w)] = du + 1; from[std::size_t(w)] = u; via[std::size_t(w)] = a.fault;
-                queue[qt++] = w;
-            }
-        }
-        const int d1 = dist[std::size_t(2 * s + 1)];
-        if (d1 > 0 && d1 < best) {
-            best = d1; best_s = s;
-            R.path.clear();
-            for (int w = 2 * s + 1; w != 2 * s; w = from[std::size_t(w)]) R.path.push_back(via[std::size_t(w)]);
-        }
-    }
-    if (best_s >= 0) R.distance = best;
-    return R;
 }
 
 namespace surgery_detail {

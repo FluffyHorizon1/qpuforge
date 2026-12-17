@@ -1,10 +1,11 @@
 # CLI guard (not one of the validation checks): `qpuforge qec --decoder uf-stream --herald` prints the logical error
 # "decoded without heralds" next to the run's own. Both must come from the streaming decoder. Before the fix the
-# comparison copied the options that carry no streaming decoder and ran the batch one.
+# comparison copied the options that carry no streaming decoder and ran the batch one. The same for
+# `--decoder uf-parallel`, whose run must also come from the parallel-window decoder and not fall back to batch.
 #   1. heralds that never fire (fidelity 0, false rate 0): the run and its comparison decode the same syndromes with the
 #      same decoder, so the two P_L are equal;
-#   2. that P_L differs from the batch union-find decoder's on the same seed (window 2 / commit 1 is far from batch), so
-#      check 1 can tell the two decoders apart.
+#   2. that P_L differs from the batch union-find decoder's on the same seed (window 2 / commit 1, and commit / buffer /
+#      gap 1 / 1 / 1, are far from batch), so check 1 can tell the decoders apart.
 # Usage: cmake -DEXE=<qpuforge> -DCHIP=<examples/alpha1.json> -P check_cli_herald_stream.cmake
 foreach(v EXE CHIP)
   if(NOT DEFINED ${v})
@@ -15,6 +16,10 @@ set(COMMON qec "${CHIP}" --rounds 6 --shots 4000 --seed 7 --herald --herald-fide
 execute_process(COMMAND "${EXE}" ${COMMON} --decoder uf-stream --window 2 --commit 1 RESULT_VARIABLE rc OUTPUT_VARIABLE stream ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "qpuforge qec --decoder uf-stream --herald: exit status ${rc}\n${err}")
+endif()
+execute_process(COMMAND "${EXE}" ${COMMON} --decoder uf-parallel --commit 1 --buffer 1 --gap 1 RESULT_VARIABLE rc OUTPUT_VARIABLE parallel ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "qpuforge qec --decoder uf-parallel --herald: exit status ${rc}\n${err}")
 endif()
 execute_process(COMMAND "${EXE}" ${COMMON} --decoder uf RESULT_VARIABLE rc OUTPUT_VARIABLE batch ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
@@ -28,6 +33,7 @@ function(row_pl text out)
   set(${out} "${CMAKE_MATCH_1}" PARENT_SCOPE)
 endfunction()
 row_pl("${stream}" pl_stream)
+row_pl("${parallel}" pl_parallel)
 row_pl("${batch}" pl_batch)
 if(NOT stream MATCHES "decoded without heralds \\(streaming union-find\\): P_L ([0-9.]+),")
   message(FATAL_ERROR "the streaming run does not say that its comparison used the streaming decoder:\n${stream}")
@@ -39,4 +45,15 @@ if(NOT pl_blind STREQUAL pl_stream)
 endif()
 if(pl_stream STREQUAL pl_batch)
   message(FATAL_ERROR "streaming and batch union-find agree (P_L ${pl_stream}): this guard cannot tell them apart; change its window or seed")
+endif()
+if(NOT parallel MATCHES "decoded without heralds \\(parallel-window union-find\\): P_L ([0-9.]+),")
+  message(FATAL_ERROR "the parallel-window run does not say that its comparison used the parallel-window decoder:\n${parallel}")
+endif()
+set(pl_pblind "${CMAKE_MATCH_1}")
+message(STATUS "parallel windows: P_L ${pl_parallel}, decoded without heralds ${pl_pblind}")
+if(NOT pl_pblind STREQUAL pl_parallel)
+  message(FATAL_ERROR "heralds never fire, yet the comparison run gives P_L ${pl_pblind} and the parallel-window run ${pl_parallel}: they used different decoders")
+endif()
+if(pl_parallel STREQUAL pl_batch)
+  message(FATAL_ERROR "parallel-window and batch union-find agree (P_L ${pl_parallel}): the run fell back to the batch decoder, or this guard cannot tell them apart")
 endif()

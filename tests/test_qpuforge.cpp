@@ -3607,9 +3607,10 @@ static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::ui
 // the cycles of a cost model written out (`empty` for a pass with no defects, else `fixed` plus the weighted counts),
 // `rw` cycles per correlation-table entry, and the stream from each shot's place in its block of kFrameBlock: it
 // arrives (place + 1) operations after the block starts, and is decoded once the decoder has finished the shots
-// before it (idle at the start of each block).
+// before it (idle at the start of each block). `differ` counts the shots in which these counted decodes predict
+// something else than the decoders of run_surgery_decoders (JointUF and CorrelatedUF, called as it calls them).
 struct SurgeryUFRecount {
-    long joint_any{0}, corr_any{0};
+    long joint_any{0}, corr_any{0}, differ{0};
     StreamProfile::Hist reweights;
     std::vector<StreamProfile::Hist> joint_cycles, corr_cycles, joint_stream, corr_stream;
 };
@@ -3620,7 +3621,8 @@ static SurgeryUFRecount surgery_uf_recount(const SurgerySetup& M, long shots, st
     SurgeryUFRecount c;
     c.joint_cycles.assign(nm, {}); c.corr_cycles.assign(nm, {}); c.joint_stream.assign(nm, {}); c.corr_stream.assign(nm, {});
     std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
-    UFScratch ows, jws, cws;
+    UFScratch ows, jws, cws, dws;
+    DecodeScratch dsj, dsc;
     std::vector<double> jfree(nm, 0.0), cfree(nm, 0.0);   // when each decoder is next free, in cycles from the block's start
     auto fired_of = [&](const std::vector<std::vector<int>>& dets) {
         std::vector<int> f;
@@ -3659,6 +3661,13 @@ static SurgeryUFRecount surgery_uf_recount(const SurgerySetup& M, long shots, st
         for (const auto& [e, v] : f) if (v < 1.0) sc.push_back({e, v});
         const unsigned pc = unsigned(J.decode_counted(fired, cws, c2, sc.empty() ? nullptr : &sc));
         c.joint_any += pj != truth; c.corr_any += pc != truth;
+        // the decoders' own calls: decode with union-find; pass 1 with decode, then decode_scaled with union-find on the
+        // (edge, factor) list of every correction edge
+        std::vector<std::pair<int, double>> scaled;
+        if (!other.empty()) { M.other_uf->decode(other, dws); for (int e : dws.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef); }
+        const unsigned qj = unsigned(M.joint->decode(fired, dsj, DecodeMethod::UnionFind));
+        const unsigned qc = unsigned(M.joint->decode_scaled(fired, scaled, dsc, DecodeMethod::UnionFind));
+        c.differ += qj != pj || qc != pc;
         c.reweights[entries] += 1;
         for (std::size_t mi = 0; mi < nm; ++mi) {
             const auto& md = models[mi];
@@ -3841,20 +3850,22 @@ static void test_surgery_joint() {
                       "%s (%c): the union-find profile decodes differently (%ld / %ld against %ld / %ld) or loses shots", name.c_str(), ty, P.joint_any_errors, P.corr_any_errors,
                       rs[3].any_errors, rs[5].any_errors);
                 // the accounting against the shot-by-shot recount, with a re-weighting charge of 3 cycles an entry: every
-                // cycle and stream histogram of both models. The charge shows (the cycles differ from those at 1 cycle an
+                // cycle and stream histogram of both models, and in every shot the counted decodes predict what the
+                // decoders of run_surgery_decoders predict. The charge shows (the cycles differ from those at 1 cycle an
                 // entry), and the serial decoder falls behind on some shots (its stream differs from its cycles), so the
                 // queue is exercised too
                 const std::vector<UFCostModel> models = {UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
                 const auto P3 = run_surgery_uf_profile(M, shots, 11, models, 3);
                 const auto rc3 = surgery_uf_recount(M, shots, 11, models, 3);
-                bool acc = rc3.joint_any == P3.joint_any_errors && rc3.corr_any == P3.corr_any_errors && rc3.reweights == P3.reweights && P3.reweights == P.reweights;
+                bool acc = rc3.joint_any == P3.joint_any_errors && rc3.corr_any == P3.corr_any_errors && rc3.differ == 0 && rc3.reweights == P3.reweights &&
+                           P3.reweights == P.reweights;
                 for (std::size_t mi = 0; mi < models.size(); ++mi)
                     acc = acc && rc3.joint_cycles[mi] == P3.joint_cycles[mi] && rc3.corr_cycles[mi] == P3.corr_cycles[mi] && rc3.joint_stream[mi] == P3.joint_stream[mi] &&
                           rc3.corr_stream[mi] == P3.corr_stream[mi] && P3.joint_cycles[mi] == P.joint_cycles[mi] && P3.corr_cycles[mi] != P.corr_cycles[mi];
                 const double ms = StreamProfile::mean(P3.corr_stream[0]), mcs = StreamProfile::mean(P3.corr_cycles[0]);
                 std::printf("    cost model, serial: correlated union-find %.0f cycles per shot, %.0f in the stream (3 cycles per re-weighting)\n", mcs, ms);
-                CHECK(acc && ms > mcs, "%s (%c): the union-find profile's accounting differs from the shot-by-shot recount (or the stream never queues: %.0f vs %.0f)", name.c_str(), ty,
-                      ms, mcs);
+                CHECK(acc && ms > mcs, "%s (%c): the union-find profile's accounting differs from the shot-by-shot recount (%ld shots decoded differently; or the stream never "
+                      "queues: %.0f vs %.0f)", name.c_str(), ty, rc3.differ, ms, mcs);
             }
             for (std::size_t m = 0; m < rs.size(); ++m) {
                 const auto& r = rs[m];
@@ -4482,8 +4493,8 @@ static void test_surgery_bends() {
               p5.distance, p2.distance);
     }
     // (7) hook-aware CZ orders in the route (surgery_detail::orient_route_hooks, on by default): the faces it changes,
-    // the classical record it keeps (surgery_patch_orders), and a valid circuit either way. The S bands take the turned
-    // orders; the U bus keeps the patches' (turning its free chains does not raise the model distance)
+    // the classical record it keeps (surgery_patch_orders), and a valid circuit either way. The S band 3 deep takes the
+    // turned orders; the U bus 3 deep keeps the patches' (turning its free chains does not raise the model distance)
     {
         const auto S = surgery_parity(3, 'Z', '+', '+', {}, 3, 4), U = surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), X = surgery_parity(3, 'X', '0', '0', {}, 3, 4);
         auto changed = [](const SurgeryExperiment& E) {
@@ -4514,8 +4525,10 @@ static void test_surgery_bends() {
     }
     // the choice against every other: the hook-model distance (surgery_detail::hook_distance, errors of the merge's
     // type) of the orders build_surgery uses equals the largest over every subset of the free chains turned
-    // (route_free_chains, turn_face), and is never below that of the patches' orders. Routes at d = 3 (U 3, 5 and 7
-    // deep; S 3, 5 and 7 deep, shifted 2, 4 and 6) and a few at d = 5, ZZ and XX
+    // (route_free_chains, turn_face), and is never below that of the patches' orders. Routes at d = 3 (U 3 to 7 deep;
+    // S 3, 5 and 7 deep, shifted 2, 4 and 6) and a few at d = 5, ZZ and XX. The orders are turned for the S bands 3 deep
+    // at d = 3 (not the XX one shifted 2, which the patches' orders already give 3), the S bands 5 deep shifted 6 at
+    // d = 5, and one U: the XX bus 6 deep at d = 5, where the turned orders raise the model distance from 3 to 4
     {
         int shapes = 0, worse = 0, not_best = 0, raised = 0, u_raised = 0, subsets = 0;
         auto check = [&](const SurgeryExperiment& E, bool u) {
@@ -4536,16 +4549,16 @@ static void test_surgery_bends() {
         };
         for (char ty : {'Z', 'X'}) {
             const char a = ty == 'Z' ? '+' : '0';
-            for (int g : {3, 5, 7}) {
-                check(surgery_parity_bus(3, ty, a, a, {}, 1, g), true);
-                for (int sh : {2, 4, 6}) check(surgery_parity(3, ty, a, a, {}, g, sh), false);
-            }
+            for (int g = 3; g <= 7; ++g) check(surgery_parity_bus(3, ty, a, a, {}, 1, g), true);
+            for (int g : {3, 5, 7}) for (int sh : {2, 4, 6}) check(surgery_parity(3, ty, a, a, {}, g, sh), false);
+            check(surgery_parity_bus(5, ty, a, a, {}, 1, 6), true);
             check(surgery_parity_bus(5, ty, a, a, {}, 1, 9), true);
             check(surgery_parity(5, ty, a, a, {}, 5, 6), false);
             check(surgery_parity(5, ty, a, a, {}, 9, 2), false);
         }
-        std::printf("  hook model: %d routes, %d subsets of free chains; the orders used raise the distance over the patches' in %d, never in a U\n", shapes, subsets, raised);
-        CHECK(shapes == 30 && worse == 0 && not_best == 0 && raised == 7 && u_raised == 0,
+        std::printf("  hook model: %d routes, %d subsets of free chains; the orders used raise the distance over the patches' in %d (in a U: %d)\n", shapes, subsets, raised,
+                    u_raised);
+        CHECK(shapes == 36 && worse == 0 && not_best == 0 && raised == 8 && u_raised == 1,
               "hook-aware orders against every subset of the free chains: %d of %d below the patches' orders, %d not the best, %d raised (%d in a U)", worse, shapes, not_best, raised,
               u_raised);
     }
@@ -4617,10 +4630,10 @@ static void test_surgery_bends() {
     }
     // on the chip (Beta-1 physics, its noise model): the straight strip keeps distance 3 for every observable; with the
     // patches' CZ order a bend costs the conserved product that crosses the band (hook errors there run along the short
-    // way across it), and nothing else; hook-aware orders restore it in the S. The U keeps the patches' orders, and
-    // with them a bus 2d - 1 deep restores it (with the S's turned orders it would not: the XX U 5 below had 2). For
-    // the conserved product (the one decoded observable of a ZZ on |++> or an XX on |00>) the hook model gives the
-    // same number
+    // way across it), and nothing else; hook-aware orders restore it in the S. The U buses here keep the patches'
+    // orders (turning does not raise the model distance at these depths), and a bus 2d - 1 deep restores it (with every
+    // free chain turned it would not: the XX U 5 below had 2). For the conserved product (the one decoded observable of
+    // a ZZ on |++> or an XX on |00>) the hook model gives the same number
     {
         // `lat` names the lattice: cases on one lattice share its chip (surgery_chip takes most of the time here)
         struct Case { const char* name; const char* lat; SurgeryExperiment E; std::vector<int> want; };

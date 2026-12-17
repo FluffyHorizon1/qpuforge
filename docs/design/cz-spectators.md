@@ -153,6 +153,24 @@ spectators) is the dressing of the pair by a parked neighbour with the pulse not
 Follow-ups: the spectator level count has converged (Ls = 4 and 5 agree); evaluating the opt-in term at Ls = 4 is a
 separate change. Simultaneous CZs on neighbouring pairs and flux-tail spectator effects remain (issue #36 item 5).
 
+Follow-up tests (#85). These cover all three items as tests. The defaults and the opt-in term are unchanged.
+
+- Simultaneous CZ on a neighbouring pair (`cz_spectator_followups` A): pair 5-1 runs at the same time as pair 4-7.
+  Spectator 4, behind target 1, follows its own interaction flux on the pair pulse's ramps (`SpectatorQubit::flux_q_move`).
+  Its partner and CZ coupler are not simulated. With the spectator decoupled, the pair block is `simulate_cz`'s
+  (to 1e-13). The deviation falls with the coupling scale. On the chip, the register error changes by 2e-6 out of 7.0e-4,
+  and the mover-spectator conditional-phase excess moves by 1.7e-5 rad.
+- Flux-tail spectator effect (`cz_spectator_followups` B): a 1e-3, 200 ns tail gives a step error of 9.2e-4 over the
+  35 ns hold, applied to both flux steps. The single CZ gets worse (3.2e-3 with the tail). Spectator 8's share of the
+  error barely moves (leakage share 4.13e-4 to 4.53e-4, conditional phase by 3e-6 rad). So the tail is a pair-level
+  amplitude error, not a new spectator channel.
+- The opt-in term at Ls = 4 (`cz_spectator_ls4`, labelled `slow`): the term's recipe at Ls = 4 gives a leakage of
+  1.595e-4 per CZ, against 4.130e-4 at Ls = 3 (2.59x). This matches `results/cz_spectator_level_convergence.txt`. The
+  term itself still uses Ls = 3.
+
+Runtime (g++ 14.2, Release, 8 threads): 17 s and 13 s. The sanitizer reduced mode takes 14 s and 16 s before
+sanitizer overhead.
+
 ## Configuration
 
 Design JSON, under `tunable_coupler`:

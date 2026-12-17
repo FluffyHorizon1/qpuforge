@@ -376,6 +376,8 @@ list(APPEND QPUFORGE_TESTS "materials:unit")
 list(APPEND QPUFORGE_TESTS "flux_line:pulse")
 # q36 CZ with spectator qubits (docs/design/cz-spectators.md): decoupled limit, Landau-Zener, opt-in term; reads a copy of results/cz_cache.json
 list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
+# q36 follow-ups (#85): simultaneous neighbouring CZ and flux-tail spectator effect; the opt-in term at Ls = 4 (slow, below); each reads a copy of results/cz_cache.json
+list(APPEND QPUFORGE_TESTS "cz_spectator_followups:pulse" "cz_spectator_ls4:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
 foreach(t ${QPUFORGE_TESTS})
@@ -385,10 +387,10 @@ foreach(t ${QPUFORGE_TESTS})
   add_test(NAME ${name} COMMAND test_qpuforge ${name})
   set_tests_properties(${name} PROPERTIES LABELS ${label} FAIL_REGULAR_EXPRESSION "FAIL ")
 endforeach()
-# Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators runs its reduced mode, the
-# same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
+# Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators and cz_spectator_followups run
+# their reduced mode, the same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-  set_tests_properties(cz_spectators PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
+  set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
 endif()
 # End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
@@ -615,7 +617,7 @@ endif()
 # measure there. Neither the PR asan job nor sanitizers-nightly runs these three: nightly
 # includes `slow`, and DISABLED is what keeps it off them.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
-             cz_spectators pulse_cz determinism surgery_joint
+             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
              APPEND PROPERTY LABELS slow)
 if(TEST gate_lines_measure)
   set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)

@@ -44,6 +44,15 @@ the largest backlog seen in 50,000 shots was 1205 rounds; with parallel cluster 
 values seen, not bounds). Runs on the same shots are compared shot by shot. Study: `examples/decoder_study2.cpp` ->
 `results/decoder_study2.{txt,json}`.
 
+A parallel-window ("sandwich") layout of the streaming union-find decoder (`qpuforge qec --decoder uf-parallel
+[--commit C] [--buffer B] [--gap G]`), after Skoric et al., *Nat. Commun.* 14, 7040 (2023) and Tan et al.,
+*PRX Quantum* 4, 040344 (2023), and a non-preemptive list schedule of those windows on K identical decoder units.
+The sequential sliding window is unchanged. The cycle costs are the two models of
+`docs/design/streaming-union-find-fpga.md`; nothing was synthesised. Differences from the papers (the first window
+does not commit its lower buffer; Tan et al.'s seam offset of 0 is not representable) are in
+`docs/design/parallel-window-union-find.md`. Study: `examples/parallel_window_study.cpp` ->
+`results/parallel_window_study.{txt,json}`.
+
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
 missing value or a malformed number is a usage error (exit 1), reported before any file is read.
 

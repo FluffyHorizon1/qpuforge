@@ -1,7 +1,7 @@
 name: CI
 
 on:
-  push:
+  push: { branches: [main] }
   pull_request:
   # nightly end-to-end smoke runs (scheduled workflows only run on the default branch)
   schedule:
@@ -14,13 +14,16 @@ on:
 permissions:
   contents: read
 
-# schedule and workflow_dispatch are the only events that run sanitizers-nightly.
-# They use their own group and are not cancelled. A job-level group would not
-# survive cancellation of this workflow run. Push and pull_request stay in the
-# ci group and still cancel an older run of the same ref.
+# A pull request is grouped by its number, and a newer run of that pull
+# request cancels the older one. A push to main is grouped by the ref and
+# is not cancelled. Schedule and workflow_dispatch use their own nightly
+# group, so a push to main does not replace a waiting nightly and does not
+# wait behind one. Those runs are not cancelled. Pull-request branches do
+# not also trigger this workflow on push, so those two events do not share
+# a group.
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('sanitizers-nightly-{0}', github.ref) || format('ci-{0}-{1}', github.workflow, github.ref) }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('nightly-{0}', github.ref) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-test:
@@ -294,10 +297,13 @@ jobs:
           #     heralds 573-737 s, union_find 707 s, matching 686 s, impact_veto 661 s,
           #     memory_bases 428 s, fault_enumeration 421 s, dqlr_herald 392 s,
           #     qec_circuits 380 s, and surgery (230-ish, kept with the decoder set).
-          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery)$"
+          #   parallel_windows: the Phase Gamma group (about 47 s in Release). On
+          #     adac29f the coverage job's Test step timed it out at the 600 s cap
+          #     (run 49171007403, job 151261605454). Same exclusion as streaming_uf.
+          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows)$"
         run: |
           # Per-test TIMEOUT properties beat `ctest --timeout`, so rewrite them to the
-          # 600 s cap; no remaining test needs more than ~250 s at -O0.
+          # 600 s cap. parallel_windows is in COVERAGE_EXCLUDE: it exceeded this cap at -O0.
           python3 << 'PY'
           from pathlib import Path
           import re
@@ -347,7 +353,7 @@ jobs:
             echo "- ctest labels \`smoke\` and \`slow\` (same as the PR sanitizer jobs; \`slow\` from #69)"
             echo "- gate_lines fixture cluster: gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1"
             echo "- fill-proof strip gates: gate_ground_strip, gate_strip_measure"
-            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery"
+            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report

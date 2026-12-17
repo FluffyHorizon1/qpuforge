@@ -658,9 +658,11 @@ int main(int argc, char** argv) {
         out("\n   d = %d\n", d);
         out("   lattice                               qubits  (data  measure)  couplers  feedlines  lines  frequencies  collisions  CZ combinations  max |ZZ| kHz\n");
         {
+            // calibrated like the lattices (chip_of), so the max |ZZ| column is the calibrated idle ZZ in every row
+            auto calibrated = [&](const ChipDesign& C) { auto Rc = analyze(C); if (C.coupler.physical) calibrate_chip_cz(C, Rc, false, opt.cache); return Rc; };
             const auto G = beta1(d);
-            jchip.push(account("1 patch (Beta-1, for reference)", G, analyze(G), d, 0));
-            if (d == 5) { const auto G7 = gamma1(); jchip.push(account("Gamma-1 (d = 7 memory, reference)", G7, analyze(G7), 7, 0)); }
+            jchip.push(account("1 patch (Beta-1, for reference)", G, calibrated(G), d, 0));
+            if (d == 5) { const auto G7 = gamma1(); jchip.push(account("Gamma-1 (d = 7 memory, reference)", G7, calibrated(G7), 7, 0)); }
         }
         for (const auto& l : lays) {
             const auto& [D, R] = chip_of("beta1", l.op, d, l.gap, lay_lattice(l, d));

@@ -685,6 +685,9 @@ inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipRep
         }
     }
     if (n) R.mean_err_2q = sum / n;
+    // the summary's largest idle ZZ, as analyze forms it, now over the calibrated pairs (it used to keep analyze's value)
+    R.max_abs_zz_kHz = 0;
+    for (const auto& p : R.pairs) R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
     return tmp;
 }
 

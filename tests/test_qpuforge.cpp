@@ -4742,6 +4742,13 @@ static void test_flux_line() {
         auto run = [&](const ChipDesign& D, ChipReport& R) { R = analyze(D); return calibrate_chip_cz(D, R, false, cache); };
         ChipReport R0, Rz, Rd, Ron;
         const auto c0 = run(D0, R0);
+        {   // the chip summary follows the calibration: its largest idle ZZ is the calibrated pairs'
+            double m = 0;
+            for (const auto& p : R0.pairs) m = std::max(m, std::abs(p.zz_idle_kHz));
+            const double ma = analyze(D0).max_abs_zz_kHz;
+            CHECK(R0.max_abs_zz_kHz == m && ma != m, "after calibrate_chip_cz the summary's max |idle ZZ| is %.3f kHz, the calibrated pairs' %.3f (analyze alone: %.3f)",
+                  R0.max_abs_zz_kHz, m, ma);
+        }
         auto Dz = D0; Dz.flux_line.enabled = true;                               // on, zero error
         auto Dd = D0; Dd.flux_line.enabled = false; Dd.flux_line.static_offset = 1e-3;   // configured but off
         auto Don = D0; Don.flux_line.enabled = true; Don.flux_line.static_offset = 3e-4; Don.flux_line.tails = {{1e-3, 200.0}};

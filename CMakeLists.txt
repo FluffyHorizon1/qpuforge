@@ -503,13 +503,12 @@ if(NOT OpenMP_CXX_FOUND)
 endif()
 target_compile_definitions(test_layout_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
-# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). There is
-# no sanitizer-safe reduced fixture yet, so it is not run under -fsanitize. The two hard gates read
-# the fixture that measure writes; running them without that file is a setup failure, prints no
-# GATE_VIOLATION, and would fail the asan/ubsan and sanitizers-nightly jobs. All three tests are
-# still registered under -fsanitize, with the same commands, labels, regex and timeouts, but
-# DISABLED, and labelled sanitizer_disabled for that reason. Normal gcc, clang and werror keep
-# them enabled. Thresholds do not change.
+# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). It stays
+# disabled under -fsanitize, and so do the two hard gates that read its fixture. A reduced fixture
+# (measure-reduced / crosstalk-reduced / coupler_t1-reduced: BF-49 and GF-97, the same mesh and the
+# same 10 % / 10x literals) is registered only in sanitizer builds and labelled slow, so the PR
+# asan job skips it and sanitizers-nightly runs it. Normal gcc, clang and werror keep the full
+# three enabled and do not register the reduced trio. Thresholds do not change.
 # The `slow` label from PR #69 is appended to gate_lines_measure below. Regular jobs run
 # `ctest -LE smoke`, which still includes `slow`, so the measure runs there. PR sanitizer jobs
 # exclude `slow`; sanitizers-nightly includes `slow` and is kept off these tests by DISABLED,
@@ -536,12 +535,30 @@ set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;
 set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1"
                      FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
 if(_qpuforge_gate_lines_sanitizer)
-  # Reason: no sanitizer-safe reduced fixture (see the comment above). Label sanitizer_disabled.
-  # Do not put "smoke" or "slow" in this label: ctest -LE treats labels as regexes, and the
-  # regular jobs exclude smoke while still running these tests.
+  # The full three-chip measure stays disabled under -fsanitize (too slow for the asan jobs).
+  # The reduced fixture below is the sanitizer coverage: same mesh, same 10 % / 10x literals,
+  # BF-49 and GF-97 only. It is labelled slow, so the PR asan job (`ctest -LE 'smoke|slow'`)
+  # does not run it. sanitizers-nightly runs `ctest -LE smoke` and does.
+  # Do not put "smoke" or "slow" in the sanitizer_disabled label: ctest -LE treats labels as
+  # regexes, and the regular jobs exclude smoke while still running the full tests.
   set_tests_properties(gate_lines_measure gate_drive_crosstalk gate_coupler_t1 PROPERTIES DISABLED TRUE)
   set_property(TEST gate_lines_measure gate_drive_crosstalk gate_coupler_t1
                APPEND PROPERTY LABELS sanitizer_disabled)
+
+  set(QPUFORGE_GATE_LINES_REDUCED ${CMAKE_CURRENT_BINARY_DIR}/gate_lines_measure_reduced.txt)
+  add_test(NAME gate_lines_measure_reduced COMMAND test_layout_gates measure-reduced ${QPUFORGE_GATE_LINES_REDUCED})
+  add_test(NAME gate_drive_crosstalk_reduced COMMAND test_layout_gates crosstalk-reduced ${QPUFORGE_GATE_LINES_REDUCED})
+  add_test(NAME gate_coupler_t1_reduced COMMAND test_layout_gates coupler_t1-reduced ${QPUFORGE_GATE_LINES_REDUCED})
+  # Release, 2 threads, BF-49 + GF-97: 173 s on 14 Dec 2026 (the full three-chip
+  # measure is the ~552 s gcc-ASan figure). 1800 s leaves room for asan.
+  set_tests_properties(gate_lines_measure_reduced PROPERTIES LABELS "gate;layout;measure;lines;slow"
+                       FIXTURES_SETUP gate_lines_reduced FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
+  set_tests_properties(gate_drive_crosstalk_reduced PROPERTIES
+                       LABELS "gate;expected_fail;hard;layout;crosstalk;slow"
+                       FIXTURES_REQUIRED gate_lines_reduced PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+  set_tests_properties(gate_coupler_t1_reduced PROPERTIES
+                       LABELS "gate;expected_fail;hard;layout;coupler_t1;slow"
+                       FIXTURES_REQUIRED gate_lines_reduced PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
 endif()
 
 
@@ -611,11 +628,11 @@ endif()
 # sanitizer job runs the full set, including these. Threshold: more than about 60 s in the
 # main CI gcc job (run 46312271970 on 9b3b54d, 29 Nov 2026). APPEND so existing labels
 # (unit, qec, pulse, layout, ...) are kept.
-# gate_lines_measure is labelled `slow` (long measure). Under -fsanitize it is registered but
-# DISABLED and labelled sanitizer_disabled (no sanitizer-safe reduced fixture; the hard gates
-# need the fixture file). Regular jobs run `ctest -LE smoke`, so `slow` does not drop the
-# measure there. Neither the PR asan job nor sanitizers-nightly runs these three: nightly
-# includes `slow`, and DISABLED is what keeps it off them.
+# gate_lines_measure is labelled `slow` (long measure). Under -fsanitize the full three are
+# registered but DISABLED and labelled sanitizer_disabled. The reduced fixture is also labelled
+# slow and is registered only in sanitizer builds, so regular jobs never see it, the PR asan
+# job excludes it, and sanitizers-nightly runs it. Regular jobs run `ctest -LE smoke`, so `slow`
+# does not drop the full measure there.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
              cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
              APPEND PROPERTY LABELS slow)

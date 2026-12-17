@@ -21,7 +21,7 @@
 // fixed, flip each to a normal pass-on-exit-0 gate: remove PASS_REGULAR_EXPRESSION and drop expected_fail
 // from the labels. The thresholds are not loosened.
 //
-// Run:  test_layout_gates measure <file> | crosstalk <file> | coupler_t1 <file>
+// Run:  test_layout_gates measure|measure-reduced|crosstalk|crosstalk-reduced|coupler_t1|coupler_t1-reduced <file>
 // `measure` runs the (slow) control-line budget of the three chips once and writes the numbers to <file>; it only fails
 // if the budget cannot be evaluated. `crosstalk` and `coupler_t1` read that file (CTest fixture gate_lines).
 // Same chips, cell files and mesh options as test_qpuforge's layout_presets.
@@ -69,13 +69,16 @@ static bool load_cells(const Chip& c, CellSet& out) {
 // Report-only: print the control-line budget and write it for the hard gates. Passes unless the budget cannot be
 // evaluated. A value outside a gate is reported, not failed, so the numbers stay visible while the hard gates are
 // expected failures.
-static int run_measure(const char* file) {
-    std::puts("[gate_lines_measure] control-line budget (coarse mesh, as layout_presets) of AF-17, BF-49, GF-97 (report only)");
+// Same mesh, same line_budget call and the same threshold literals as the full measure. The chip list is the
+// only reduction: nightly asan runs BF-49 and GF-97 (the chips whose flux line misses 10x in the committed
+// reviews) and skips AF-17. AF-17's cells are a separate extraction; BF-49 and GF-97 share one cell file.
+static int run_measure_of(const char* file, const std::vector<Chip>& list, const char* banner) {
+    std::puts(banner);
     std::remove(file);
     std::ostringstream out;
     std::map<std::string, LayoutMetrics> metrics;
     bool ok = true;
-    for (const auto& c : chips()) {
+    for (const auto& c : list) {
         CellSet C; if (!load_cells(c, C)) { ok = false; continue; }
         const auto L = assemble_chip(c.D, C);
         if (!metrics.count(c.cells)) metrics[c.cells] = evaluate_cells(C, MeshOptions{1.5, 50.0, 1.6});
@@ -101,6 +104,18 @@ static int run_measure(const char* file) {
     return g_fail ? 1 : 0;
 }
 
+static int run_measure(const char* file) {
+    return run_measure_of(file, chips(),
+        "[gate_lines_measure] control-line budget (coarse mesh, as layout_presets) of AF-17, BF-49, GF-97 (report only)");
+}
+
+static int run_measure_reduced(const char* file) {
+    std::vector<Chip> list;
+    for (const auto& c : chips()) if (std::string(c.name) != "AF-17") list.push_back(c);
+    return run_measure_of(file, list,
+        "[gate_lines_measure_reduced] same mesh and line_budget as gate_lines_measure, BF-49 and GF-97 only (AF-17 omitted)");
+}
+
 struct Measured { std::string chip, worst_xt, worst_coupler; double xt{0}, ratio{0}, t1_us{0}; };
 static std::vector<Measured> read_measured(const char* file) {
     std::vector<Measured> v;
@@ -114,14 +129,13 @@ static std::vector<Measured> read_measured(const char* file) {
     return v;
 }
 
-static int run_gate(const char* file, bool crosstalk) {
-    if (crosstalk) std::puts("[gate_drive_crosstalk] worst XY drive crosstalk at most 10 % on AF-17, BF-49, GF-97 (hard gate; not relaxed)");
-    else std::puts("[gate_coupler_t1] T1 limit of every coupler through the XY line at least 10x the longest qubit design T1 on AF-17, BF-49, GF-97 (hard gate; not relaxed)");
+static int run_gate(const char* file, bool crosstalk, const std::vector<const char*>& names, const char* banner) {
+    std::puts(banner);
     GATE(kMaxDriveCrosstalk <= kGateCrosstalk + 1e-12, "library crosstalk gate %.3f is looser than the %.2f gate", kMaxDriveCrosstalk, kGateCrosstalk);
     GATE(kLineT1Margin >= kGateCouplerT1Ratio - 1e-12, "library T1 margin %.1fx is looser than the %.0fx gate", kLineT1Margin, kGateCouplerT1Ratio);
     const auto M = read_measured(file);
-    GATE(M.size() == std::size(kChipNames), "%s holds %zu chips, expected %zu: run the gate_lines_measure test first", file, M.size(), std::size(kChipNames));
-    for (const char* n : kChipNames) {
+    GATE(M.size() == names.size(), "%s holds %zu chips, expected %zu: run the matching measure test first", file, M.size(), names.size());
+    for (const char* n : names) {
         bool found = false; for (const auto& m : M) found = found || m.chip == n;
         GATE(found, "no measurement for %s in %s", n, file);
     }
@@ -155,11 +169,20 @@ static int run_gate(const char* file, bool crosstalk) {
 
 int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "";
+    const std::vector<const char*> all(std::begin(kChipNames), std::end(kChipNames));
+    const std::vector<const char*> reduced = {"BF-49", "GF-97"};
     int rc;
     if (mode == "measure" && argc == 3) rc = run_measure(argv[2]);
-    else if (mode == "crosstalk" && argc == 3) rc = run_gate(argv[2], true);
-    else if (mode == "coupler_t1" && argc == 3) rc = run_gate(argv[2], false);
-    else { std::fputs("usage: test_layout_gates measure <file> | crosstalk <file> | coupler_t1 <file>\n", stderr); return 2; }
+    else if (mode == "measure-reduced" && argc == 3) rc = run_measure_reduced(argv[2]);
+    else if (mode == "crosstalk" && argc == 3)
+        rc = run_gate(argv[2], true, all, "[gate_drive_crosstalk] worst XY drive crosstalk at most 10 % on AF-17, BF-49, GF-97 (hard gate; not relaxed)");
+    else if (mode == "coupler_t1" && argc == 3)
+        rc = run_gate(argv[2], false, all, "[gate_coupler_t1] T1 limit of every coupler through the XY line at least 10x the longest qubit design T1 on AF-17, BF-49, GF-97 (hard gate; not relaxed)");
+    else if (mode == "crosstalk-reduced" && argc == 3)
+        rc = run_gate(argv[2], true, reduced, "[gate_drive_crosstalk_reduced] same 10 % literal as gate_drive_crosstalk, on the reduced fixture (BF-49, GF-97)");
+    else if (mode == "coupler_t1-reduced" && argc == 3)
+        rc = run_gate(argv[2], false, reduced, "[gate_coupler_t1_reduced] same 10x literal as gate_coupler_t1, on the reduced fixture (BF-49, GF-97)");
+    else { std::fputs("usage: test_layout_gates measure|measure-reduced|crosstalk|crosstalk-reduced|coupler_t1|coupler_t1-reduced <file>\n", stderr); return 2; }
     std::printf("%s: %d checks passed, %d failed\n", mode.c_str(), g_pass, g_fail);
     return rc;
 }

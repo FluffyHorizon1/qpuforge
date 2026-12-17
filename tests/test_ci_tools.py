@@ -42,13 +42,35 @@ set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;
 set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1;sanitizer_disabled" DISABLED TRUE)
 """
 
+# A sanitizer build as CMake registers it: the full trio DISABLED, the reduced trio enabled and slow.
+REDUCED_TRIO = """\
+add_test(gate_lines_measure_reduced "true")
+add_test(gate_drive_crosstalk_reduced "true")
+add_test(gate_coupler_t1_reduced "true")
+set_tests_properties(gate_lines_measure_reduced PROPERTIES LABELS "gate;layout;measure;lines;slow")
+set_tests_properties(gate_drive_crosstalk_reduced PROPERTIES LABELS "gate;expected_fail;hard;layout;crosstalk;slow")
+set_tests_properties(gate_coupler_t1_reduced PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1;slow")
+"""
+SANITIZER = DISABLED + REDUCED_TRIO
+REQUIRE = "--require-reduced-run"
+
+
+def reduced_log(good):
+    """The fixture log with each control-line test renamed to its reduced twin."""
+    text = good
+    for name in ("gate_lines_measure", "gate_drive_crosstalk", "gate_coupler_t1"):
+        text = text.replace('"%s"' % name, '"%s_reduced"' % name)
+        text = text.replace("Testing: %s\n" % name, "Testing: %s_reduced\n" % name)
+        text = text.replace("[%s]" % name, "[%s_reduced]" % name)
+    return text
+
 
 def fail(message):
     print("FAIL", message, file=sys.stderr)
     return 1
 
 
-def run_summary(ctest_body, log_name=None, log_text=None):
+def run_summary(ctest_body, log_name=None, log_text=None, args=()):
     work = tempfile.mkdtemp(prefix="qpuforge-ci-tools-")
     try:
         with open(os.path.join(work, "CTestTestfile.cmake"), "w", encoding="utf-8") as handle:
@@ -61,7 +83,7 @@ def run_summary(ctest_body, log_name=None, log_text=None):
             with open(os.path.join(log_dir, "LastTest.log"), "w", encoding="utf-8") as handle:
                 handle.write(log_text)
         proc = subprocess.run(
-            [sys.executable, SUMMARY, work],
+            [sys.executable, SUMMARY, *args, work],
             check=False,
             capture_output=True,
             text=True,
@@ -103,12 +125,67 @@ def test_expected_fail():
     if code == 0 or any(message not in err for message in expect_msgs) or "Passed without a GATE_VIOLATION" in err:
         return fail("missing expected_fail: did not fail with only that message (exit %d)\n%s" % (code, err))
 
-    code, out, err = run_summary(DISABLED, None)
+    # PR asan job: the reduced trio is registered but excluded by -LE slow, so it is not in the log.
+    code, out, err = run_summary(SANITIZER, None)
     if code != 0:
-        return fail("disabled sanitizer gates exited %d\n%s" % (code, err))
+        return fail("disabled sanitizer gates with the reduced trio registered exited %d\n%s" % (code, err))
     if "Disabled under -fsanitize" not in out:
         return fail("disabled summary did not state the sanitizer reason")
-    print("expected_fail: both lines pass; each missing line fails on its own message; disabled sanitizer pass")
+    if "gate_drive_crosstalk_reduced\u0060: not run in this job" not in out:
+        return fail("PR sanitizer summary did not report the reduced trio as not run\n" + out)
+
+    # A sanitizer build without the reduced trio has no sanitizer coverage of the gates.
+    code, out, err = run_summary(DISABLED, None)
+    if code == 0 or "sanitizer build: reduced trio not registered: gate_lines_measure_reduced, " \
+            "gate_drive_crosstalk_reduced, gate_coupler_t1_reduced" not in err:
+        return fail("sanitizer build without the reduced trio did not fail (exit %d)\n%s" % (code, err))
+
+    disabled_reduced = SANITIZER + 'set_tests_properties(gate_coupler_t1_reduced PROPERTIES DISABLED TRUE)\n'
+    code, out, err = run_summary(disabled_reduced, None)
+    if code == 0 or "sanitizer build: gate_coupler_t1_reduced is DISABLED" not in err:
+        return fail("DISABLED reduced gate did not fail (exit %d)\n%s" % (code, err))
+
+    # sanitizers-nightly: --require-reduced-run. The trio ran, so it passes with the reduced lines.
+    rlog = reduced_log(good)
+    code, out, err = run_summary(SANITIZER, log_text=rlog, args=(REQUIRE,))
+    if code != 0:
+        return fail("%s with the reduced trio in the log exited %d\n%s" % (REQUIRE, code, err))
+    if "GATE_VIOLATION coupler_t1 GF-97" not in out or "gate_lines_measure_reduced\u0060 (reduced fixture" not in out:
+        return fail("nightly summary did not repeat the reduced trio's lines\n" + out)
+
+    # The trio silently skipped (e.g. -LE slow in the nightly job): fails, one message per test.
+    code, out, err = run_summary(SANITIZER, log_text="", args=(REQUIRE,))
+    skipped = [
+        "expected_fail_summary: %s: %s did not run (no LastTest.log entry)" % (REQUIRE, name)
+        for name in ("gate_lines_measure_reduced", "gate_drive_crosstalk_reduced", "gate_coupler_t1_reduced")
+    ]
+    if code == 0 or any(message not in err for message in skipped):
+        return fail("%s with the reduced trio missing from the log did not fail (exit %d)\n%s" % (REQUIRE, code, err))
+    code, out, err = run_summary(SANITIZER, None, args=(REQUIRE,))
+    if code == 0 or "%s: no " % REQUIRE not in err:
+        return fail("%s with no LastTest.log did not fail (exit %d)\n%s" % (REQUIRE, code, err))
+
+    # Only one of the three ran.
+    one = rlog.split("2/3 Testing:")[0]
+    code, out, err = run_summary(SANITIZER, log_text=one, args=(REQUIRE,))
+    if code == 0 or skipped[0] in err or any(message not in err for message in skipped[1:]):
+        return fail("%s with only the reduced measure in the log did not fail on the two gates (exit %d)\n%s"
+                    % (REQUIRE, code, err))
+
+    # A reduced hard gate that ran without GATE_VIOLATION fails like the full gates do.
+    code, out, err = run_summary(SANITIZER, log_text=strip_log_lines(rlog, "GATE_VIOLATION"), args=(REQUIRE,))
+    if code == 0 or "gate_drive_crosstalk_reduced Passed without a GATE_VIOLATION line" not in err:
+        return fail("reduced gate without GATE_VIOLATION did not fail (exit %d)\n%s" % (code, err))
+
+    # The flag on a normal build is a misconfigured job, not a pass.
+    code, out, err = run_summary(ENABLED, log_text=good, args=(REQUIRE,))
+    if code == 0 or "%s needs a sanitizer build" % REQUIRE not in err:
+        return fail("%s on a non-sanitizer build did not fail (exit %d)\n%s" % (REQUIRE, code, err))
+
+    print(
+        "expected_fail: both lines pass; each missing line fails on its own message; disabled sanitizer pass "
+        "with the reduced trio registered; %s fails unless the reduced trio ran with its lines" % REQUIRE
+    )
     return 0
 
 

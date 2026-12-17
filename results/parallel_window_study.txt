@@ -1,0 +1,199 @@
+Parallel-window union-find study, Gamma-1 (GF-97): memory-Z, 50 rounds, 10000 shots per point, seed 601 (the syndromes of decoder_study
+section 5 and decoder_study2 section 3 when made with the same CZ model version; this run: version 4)
+Layouts: "sliding W/C" is the sequential window (W rounds, committing the first C, then moving on by C); "parallel C/B/G" is the
+parallel-window layout: first-layer windows commit C rounds with B buffer rounds on both sides (open time boundaries, the syndrome as
+measured, independent of each other), and seams decode the G rounds between their commit regions once both neighbours are done.
+
+1. Logical error on the same syndromes. Paired against batch union-find ("d +/- s (z; only here a, only in batch b)": d = a - b failures,
+   s = sqrt(a + b)). Buffer sweep at C = G = d; gap sweep at C = B = d. Named layouts, as read in
+   docs/design/parallel-window-union-find.md: Skoric et al., Nat. Commun. 14, 7040 (2023), middle windows (commit d, buffer d,
+   seam 3d; their first window commits its first 2d rounds, which this code does not). Tan et al., PRX Quantum 4, 040344 (2023),
+   benchmark step and buffer (d+1)/2 with seam offset 0, so the cores overlap by one layer; commit regions here partition the
+   rounds, and the row marked near-Tan uses a gap of 1 round instead. A commit of 1 round with buffer d is a small-commit layout
+   in this code, not a parameter set from Bombin et al., arXiv:2303.04846 (2023). Sliding windows of decoder_study section 5
+   (10/5, 20/10) and with the same buffer as commit d (2d/d)
+   d=3: batch union-find 417 failures (eps 8.701e-04); exact matching 396,   -21 +/-  5.7 (z  -3.7; only here    6, only in batch   27)
+     sliding  10/ 5    (10 windows, 1.88 rounds decoded per round):   417 failures, x1.00 of batch,    +0 +/-  2.0 (z  +0.0; only here    2, only in batch    2)  [decoder_study section 5]
+     sliding  20/10    ( 5 windows, 1.78 rounds decoded per round):   416 failures, x1.00 of batch,    -1 +/-  1.7 (z  -0.6; only here    1, only in batch    2)  [decoder_study section 5]
+     sliding   6/ 3    (16 windows, 1.88 rounds decoded per round):   424 failures, x1.02 of batch,    +7 +/-  3.6 (z  +1.9; only here   10, only in batch    3)  [buffer d]
+     parallel  3/ 1/ 3 (17 windows, 1.31 rounds decoded per round):   460 failures, x1.10 of batch,   +43 +/- 10.7 (z  +4.0; only here   79, only in batch   36)  [buffer sweep]
+     parallel  3/ 2/ 3 (17 windows, 1.63 rounds decoded per round):   428 failures, x1.03 of batch,   +11 +/-  6.1 (z  +1.8; only here   24, only in batch   13)  [buffer sweep]
+     parallel  3/ 3/ 3 (17 windows, 1.94 rounds decoded per round):   420 failures, x1.01 of batch,    +3 +/-  3.6 (z  +0.8; only here    8, only in batch    5)  [default]
+     parallel  3/ 5/ 3 (17 windows, 2.57 rounds decoded per round):   419 failures, x1.00 of batch,    +2 +/-  3.2 (z  +0.6; only here    6, only in batch    4)  [buffer sweep]
+     parallel  3/ 3/ 1 (25 windows, 2.41 rounds decoded per round):   418 failures, x1.00 of batch,    +1 +/-  3.3 (z  +0.3; only here    6, only in batch    5)  [gap sweep]
+     parallel  3/ 3/ 9 ( 9 windows, 1.47 rounds decoded per round):   419 failures, x1.00 of batch,    +2 +/-  2.4 (z  +0.8; only here    4, only in batch    2)  [Skoric et al. 2023 middle windows]
+     parallel  2/ 2/ 1 (34 windows, 2.27 rounds decoded per round):   425 failures, x1.02 of batch,    +8 +/-  7.2 (z  +1.1; only here   30, only in batch   22)  [near Tan et al. 2023 (gap 1; their seam offset is 0)]
+     parallel  1/ 3/ 2 (34 windows, 2.92 rounds decoded per round):   414 failures, x0.99 of batch,    -3 +/-  5.2 (z  -0.6; only here   12, only in batch   15)  [commit 1, buffer d]
+   d=5: batch union-find 62 failures (eps 1.248e-04); exact matching 66,    +4 +/-  2.4 (z  +1.6; only here    5, only in batch    1)
+     sliding  10/ 5    (10 windows, 1.88 rounds decoded per round):    63 failures, x1.02 of batch,    +1 +/-  1.7 (z  +0.6; only here    2, only in batch    1)  [decoder_study section 5]
+     sliding  20/10    ( 5 windows, 1.78 rounds decoded per round):    62 failures, x1.00 of batch,    +0 +/-  0.0 (z  +0.0; only here    0, only in batch    0)  [decoder_study section 5]
+     parallel  5/ 1/ 5 (11 windows, 1.20 rounds decoded per round):   128 failures, x2.06 of batch,   +66 +/-  9.2 (z  +7.2; only here   75, only in batch    9)  [buffer sweep]
+     parallel  5/ 2/ 5 (11 windows, 1.39 rounds decoded per round):    80 failures, x1.29 of batch,   +18 +/-  5.1 (z  +3.5; only here   22, only in batch    4)  [buffer sweep]
+     parallel  5/ 3/ 5 (11 windows, 1.59 rounds decoded per round):    67 failures, x1.08 of batch,    +5 +/-  2.6 (z  +1.9; only here    6, only in batch    1)  [buffer sweep]
+     parallel  5/ 5/ 5 (11 windows, 1.98 rounds decoded per round):    63 failures, x1.02 of batch,    +1 +/-  1.7 (z  +0.6; only here    2, only in batch    1)  [default]
+     parallel  5/ 8/ 5 (11 windows, 2.53 rounds decoded per round):    64 failures, x1.03 of batch,    +2 +/-  1.4 (z  +1.4; only here    2, only in batch    0)  [buffer sweep]
+     parallel  5/ 5/ 1 (17 windows, 2.55 rounds decoded per round):    63 failures, x1.02 of batch,    +1 +/-  1.0 (z  +1.0; only here    1, only in batch    0)  [gap sweep]
+     parallel  5/ 5/15 ( 6 windows, 1.49 rounds decoded per round):    62 failures, x1.00 of batch,    +0 +/-  1.4 (z  +0.0; only here    1, only in batch    1)  [Skoric et al. 2023 middle windows]
+     parallel  3/ 3/ 1 (25 windows, 2.41 rounds decoded per round):    70 failures, x1.13 of batch,    +8 +/-  3.5 (z  +2.3; only here   10, only in batch    2)  [near Tan et al. 2023 (gap 1; their seam offset is 0)]
+     parallel  1/ 5/ 4 (21 windows, 2.96 rounds decoded per round):    64 failures, x1.03 of batch,    +2 +/-  2.4 (z  +0.8; only here    4, only in batch    2)  [commit 1, buffer d]
+   d=7: batch union-find 18 failures (eps 3.606e-05); exact matching 16,    -2 +/-  2.0 (z  -1.0; only here    1, only in batch    3)
+     sliding  10/ 5    (10 windows, 1.88 rounds decoded per round):    17 failures, x0.94 of batch,    -1 +/-  1.0 (z  -1.0; only here    0, only in batch    1)  [decoder_study section 5]
+     sliding  20/10    ( 5 windows, 1.78 rounds decoded per round):    18 failures, x1.00 of batch,    +0 +/-  0.0 (z  +0.0; only here    0, only in batch    0)  [decoder_study section 5]
+     sliding  14/ 7    ( 7 windows, 1.82 rounds decoded per round):    17 failures, x0.94 of batch,    -1 +/-  1.0 (z  -1.0; only here    0, only in batch    1)  [buffer d]
+     parallel  7/ 1/ 7 ( 8 windows, 1.14 rounds decoded per round):    46 failures, x2.56 of batch,   +28 +/-  5.7 (z  +4.9; only here   30, only in batch    2)  [buffer sweep]
+     parallel  7/ 2/ 7 ( 8 windows, 1.27 rounds decoded per round):    27 failures, x1.50 of batch,    +9 +/-  3.3 (z  +2.7; only here   10, only in batch    1)  [buffer sweep]
+     parallel  7/ 4/ 7 ( 8 windows, 1.51 rounds decoded per round):    21 failures, x1.17 of batch,    +3 +/-  1.7 (z  +1.7; only here    3, only in batch    0)  [buffer sweep]
+     parallel  7/ 7/ 7 ( 8 windows, 1.86 rounds decoded per round):    19 failures, x1.06 of batch,    +1 +/-  1.0 (z  +1.0; only here    1, only in batch    0)  [default]
+     parallel  7/11/ 7 ( 8 windows, 2.33 rounds decoded per round):    19 failures, x1.06 of batch,    +1 +/-  1.0 (z  +1.0; only here    1, only in batch    0)  [buffer sweep]
+     parallel  7/ 7/ 1 (13 windows, 2.59 rounds decoded per round):    18 failures, x1.00 of batch,    +0 +/-  0.0 (z  +0.0; only here    0, only in batch    0)  [gap sweep]
+     parallel  7/ 7/21 ( 4 windows, 1.41 rounds decoded per round):    18 failures, x1.00 of batch,    +0 +/-  1.4 (z  +0.0; only here    1, only in batch    1)  [Skoric et al. 2023 middle windows]
+     parallel  4/ 4/ 1 (21 windows, 2.53 rounds decoded per round):    23 failures, x1.28 of batch,    +5 +/-  2.6 (z  +1.9; only here    6, only in batch    1)  [near Tan et al. 2023 (gap 1; their seam offset is 0)]
+     parallel  1/ 7/ 6 (16 windows, 2.94 rounds decoded per round):    19 failures, x1.06 of batch,    +1 +/-  1.0 (z  +1.0; only here    1, only in batch    0)  [commit 1, buffer d]
+
+2. Decode time on K identical decoder units (ListSchedule: a window starts once its last round has arrived and the windows it depends on
+   are done, earliest first, on the unit free first), 10000 shots, no pre-decoder. Models at 250 MHz (docs/design/streaming-union-find-fpga.md):
+     S  serial, block RAM;  P  parallel growth;  I  instantaneous (every window costs nothing: the wait for the rounds alone)
+   work: decode cycles per committed round, all windows of all shots (mean over shots; as a share of the round's cycles, the units needed
+   on average). decision: for every round, from its arrival (the final data readout counts as a round) until every window that commits a
+   round up to it has finished, in rounds: mean / 99.9th percentile / largest seen. Over a continuous stream: the shots of a block of 1024
+   end to end, each block starting with idle units; the sliding window's windows form one chain across the shots of a block (a long memory),
+   the parallel layout's shots are independent. "last quarter": the final 256 shots of each full block (9 full blocks). reaction: one shot
+   alone, idle units at its start, the decision time of its final round. The sliding window is one chain: more units change nothing
+   (checked in test parallel_windows), so it is given for K = 1 only, as is the instantaneous decoder
+   d=3: round 726.0 ns = 181.5 cycles
+     sliding  10/ 5    (10 windows, 1.88 rounds decoded per round; 417 failures)
+       S  work 13.3 cycles per round (7% of the round)
+         S K=1  decision, stream   6.85 /    12.4 /    30.6   last quarter   6.86 /    18.1   reaction, one shot  0.29 /    5.4 /    9.6
+       P  work 2.5 cycles per round (1% of the round)
+         P K=1  decision, stream   6.54 /     9.4 /     9.9   last quarter   6.54 /     9.7   reaction, one shot  0.05 /    0.4 /    0.5
+         I K=1  decision, stream   6.47 /     9.0 /     9.0   last quarter   6.47 /     9.0   reaction, one shot  0.00 /    0.0 /    0.0
+     sliding  20/10    ( 5 windows, 1.78 rounds decoded per round; 416 failures)
+       S  work 13.9 cycles per round (8% of the round)
+         S K=1  decision, stream  13.29 /    23.7 /    40.5   last quarter  13.30 /    28.7   reaction, one shot  0.74 /    9.5 /   14.6
+       P  work 2.1 cycles per round (1% of the round)
+         P K=1  decision, stream  12.57 /    19.4 /    20.0   last quarter  12.57 /    19.8   reaction, one shot  0.08 /    0.5 /    0.6
+         I K=1  decision, stream  12.45 /    19.0 /    19.0   last quarter  12.45 /    19.0   reaction, one shot  0.00 /    0.0 /    0.0
+     parallel  3/ 3/ 3 (17 windows, 1.94 rounds decoded per round; 420 failures)
+       S  work 12.9 cycles per round (7% of the round)
+         S K=1  decision, stream   5.48 /    11.8 /    23.8   last quarter   5.47 /    17.9   reaction, one shot  0.32 /    4.8 /    8.5
+         S K=2  decision, stream   5.48 /    11.7 /    21.7   last quarter   5.47 /    15.9   reaction, one shot  0.32 /    4.5 /    6.8
+         S K=3  decision, stream   5.48 /    11.7 /    21.7   last quarter   5.47 /    15.9   reaction, one shot  0.32 /    4.5 /    6.8
+         S K=4  decision, stream   5.48 /    11.7 /    21.7   last quarter   5.47 /    15.9   reaction, one shot  0.32 /    4.5 /    6.8
+         S K=6  decision, stream   5.48 /    11.7 /    21.7   last quarter   5.47 /    15.9   reaction, one shot  0.32 /    4.5 /    6.8
+         S K=8  decision, stream   5.48 /    11.7 /    21.7   last quarter   5.47 /    15.9   reaction, one shot  0.32 /    4.5 /    6.8
+       P  work 2.7 cycles per round (1% of the round)
+         P K=1  decision, stream   5.15 /     8.5 /     9.1   last quarter   5.15 /     8.8   reaction, one shot  0.07 /    0.6 /    0.8
+         P K=2  decision, stream   5.15 /     8.5 /     9.1   last quarter   5.15 /     8.8   reaction, one shot  0.07 /    0.6 /    0.8
+         P K=3  decision, stream   5.15 /     8.5 /     9.1   last quarter   5.15 /     8.8   reaction, one shot  0.07 /    0.6 /    0.8
+         P K=4  decision, stream   5.15 /     8.5 /     9.1   last quarter   5.15 /     8.8   reaction, one shot  0.07 /    0.6 /    0.8
+         P K=6  decision, stream   5.15 /     8.5 /     9.1   last quarter   5.15 /     8.8   reaction, one shot  0.07 /    0.6 /    0.8
+         P K=8  decision, stream   5.15 /     8.5 /     9.1   last quarter   5.15 /     8.8   reaction, one shot  0.07 /    0.6 /    0.8
+         I K=1  decision, stream   5.06 /     8.0 /     8.0   last quarter   5.06 /     8.0   reaction, one shot  0.00 /    0.0 /    0.0
+     parallel  3/ 3/ 9 ( 9 windows, 1.47 rounds decoded per round; 419 failures)
+       S  work 10.2 cycles per round (6% of the round)
+         S K=1  decision, stream   8.17 /    17.8 /    30.7   last quarter   8.17 /    22.0   reaction, one shot  0.57 /    5.7 /    8.2
+         S K=2  decision, stream   8.17 /    17.8 /    30.7   last quarter   8.17 /    22.0   reaction, one shot  0.57 /    5.7 /    8.2
+         S K=3  decision, stream   8.17 /    17.8 /    30.7   last quarter   8.17 /    22.0   reaction, one shot  0.57 /    5.7 /    8.2
+         S K=4  decision, stream   8.17 /    17.8 /    30.7   last quarter   8.17 /    22.0   reaction, one shot  0.57 /    5.7 /    8.2
+         S K=6  decision, stream   8.17 /    17.8 /    30.7   last quarter   8.17 /    22.0   reaction, one shot  0.57 /    5.7 /    8.2
+         S K=8  decision, stream   8.17 /    17.8 /    30.7   last quarter   8.17 /    22.0   reaction, one shot  0.57 /    5.7 /    8.2
+       P  work 1.9 cycles per round (1% of the round)
+         P K=1  decision, stream   7.65 /    14.5 /    15.3   last quarter   7.65 /    14.8   reaction, one shot  0.11 /    0.7 /    0.9
+         P K=2  decision, stream   7.65 /    14.5 /    15.3   last quarter   7.65 /    14.8   reaction, one shot  0.11 /    0.7 /    0.9
+         P K=3  decision, stream   7.65 /    14.5 /    15.3   last quarter   7.65 /    14.8   reaction, one shot  0.11 /    0.7 /    0.9
+         P K=4  decision, stream   7.65 /    14.5 /    15.3   last quarter   7.65 /    14.8   reaction, one shot  0.11 /    0.7 /    0.9
+         P K=6  decision, stream   7.65 /    14.5 /    15.3   last quarter   7.65 /    14.8   reaction, one shot  0.11 /    0.7 /    0.9
+         P K=8  decision, stream   7.65 /    14.5 /    15.3   last quarter   7.65 /    14.8   reaction, one shot  0.11 /    0.7 /    0.9
+         I K=1  decision, stream   7.53 /    14.0 /    14.0   last quarter   7.53 /    14.0   reaction, one shot  0.00 /    0.0 /    0.0
+   d=5: round 728.2 ns = 182.0 cycles
+     sliding  10/ 5    (10 windows, 1.88 rounds decoded per round; 63 failures)
+       S  work 56.9 cycles per round (31% of the round)
+         S K=1  decision, stream   8.92 /    97.4 /   182.5   last quarter   9.06 /   182.5   reaction, one shot  2.44 /   88.5 /  164.0
+       P  work 6.1 cycles per round (3% of the round)
+         P K=1  decision, stream   6.64 /     9.8 /    11.2   last quarter   6.64 /    10.9   reaction, one shot  0.11 /    1.0 /    2.1
+         I K=1  decision, stream   6.47 /     9.0 /     9.0   last quarter   6.47 /     9.0   reaction, one shot  0.00 /    0.0 /    0.0
+     sliding  20/10    ( 5 windows, 1.78 rounds decoded per round; 62 failures)
+       S  work 63.6 cycles per round (35% of the round)
+         S K=1  decision, stream  17.57 /   132.2 /   250.9   last quarter  17.97 /   250.9   reaction, one shot  5.60 /   98.8 /  226.1
+       P  work 5.3 cycles per round (3% of the round)
+         P K=1  decision, stream  12.75 /    19.9 /    21.7   last quarter  12.75 /    21.7   reaction, one shot  0.19 /    1.3 /    2.7
+         I K=1  decision, stream  12.45 /    19.0 /    19.0   last quarter  12.45 /    19.0   reaction, one shot  0.00 /    0.0 /    0.0
+     parallel  5/ 5/ 5 (11 windows, 1.98 rounds decoded per round; 63 failures)
+       S  work 61.7 cycles per round (34% of the round)
+         S K=1  decision, stream  13.13 /   130.2 /   187.9   last quarter  13.40 /   184.7   reaction, one shot  4.78 /  102.4 /  146.4
+         S K=2  decision, stream  12.07 /    87.7 /   165.7   last quarter  12.20 /   158.1   reaction, one shot  3.51 /   82.0 /  133.1
+         S K=3  decision, stream  12.06 /    87.1 /   165.7   last quarter  12.18 /   158.1   reaction, one shot  3.50 /   82.0 /  133.1
+         S K=4  decision, stream  12.06 /    87.1 /   165.7   last quarter  12.18 /   158.1   reaction, one shot  3.50 /   82.0 /  133.1
+         S K=6  decision, stream  12.06 /    87.1 /   165.7   last quarter  12.18 /   158.1   reaction, one shot  3.50 /   82.0 /  133.1
+         S K=8  decision, stream  12.06 /    87.1 /   165.7   last quarter  12.18 /   158.1   reaction, one shot  3.50 /   82.0 /  133.1
+       P  work 6.4 cycles per round (4% of the round)
+         P K=1  decision, stream   8.75 /    15.0 /    17.5   last quarter   8.75 /    17.0   reaction, one shot  0.22 /    1.9 /    3.4
+         P K=2  decision, stream   8.75 /    15.0 /    17.5   last quarter   8.75 /    16.8   reaction, one shot  0.21 /    1.7 /    3.0
+         P K=3  decision, stream   8.75 /    15.0 /    17.5   last quarter   8.75 /    16.8   reaction, one shot  0.21 /    1.7 /    3.0
+         P K=4  decision, stream   8.75 /    15.0 /    17.5   last quarter   8.75 /    16.8   reaction, one shot  0.21 /    1.7 /    3.0
+         P K=6  decision, stream   8.75 /    15.0 /    17.5   last quarter   8.75 /    16.8   reaction, one shot  0.21 /    1.7 /    3.0
+         P K=8  decision, stream   8.75 /    15.0 /    17.5   last quarter   8.75 /    16.8   reaction, one shot  0.21 /    1.7 /    3.0
+         I K=1  decision, stream   8.43 /    14.0 /    14.0   last quarter   8.43 /    14.0   reaction, one shot  0.00 /    0.0 /    0.0
+     parallel  5/ 5/15 ( 6 windows, 1.49 rounds decoded per round; 62 failures)
+       S  work 49.0 cycles per round (27% of the round)
+         S K=1  decision, stream  18.05 /   118.8 /   260.4   last quarter  18.17 /   215.4   reaction, one shot  5.75 /   85.4 /  223.3
+         S K=2  decision, stream  17.74 /   101.9 /   245.7   last quarter  17.82 /   198.0   reaction, one shot  5.05 /   77.3 /  220.7
+         S K=3  decision, stream  17.74 /   101.9 /   245.7   last quarter  17.82 /   198.0   reaction, one shot  5.05 /   77.3 /  220.7
+         S K=4  decision, stream  17.74 /   101.9 /   245.7   last quarter  17.82 /   198.0   reaction, one shot  5.05 /   77.3 /  220.7
+         S K=6  decision, stream  17.74 /   101.9 /   245.7   last quarter  17.82 /   198.0   reaction, one shot  5.05 /   77.3 /  220.7
+         S K=8  decision, stream  17.74 /   101.9 /   245.7   last quarter  17.82 /   198.0   reaction, one shot  5.05 /   77.3 /  220.7
+       P  work 4.6 cycles per round (3% of the round)
+         P K=1  decision, stream  12.78 /    25.1 /    27.4   last quarter  12.78 /    26.9   reaction, one shot  0.12 /    1.7 /    2.6
+         P K=2  decision, stream  12.78 /    25.1 /    27.4   last quarter  12.78 /    26.9   reaction, one shot  0.12 /    1.5 /    2.4
+         P K=3  decision, stream  12.78 /    25.1 /    27.4   last quarter  12.78 /    26.9   reaction, one shot  0.12 /    1.5 /    2.4
+         P K=4  decision, stream  12.78 /    25.1 /    27.4   last quarter  12.78 /    26.9   reaction, one shot  0.12 /    1.5 /    2.4
+         P K=6  decision, stream  12.78 /    25.1 /    27.4   last quarter  12.78 /    26.9   reaction, one shot  0.12 /    1.5 /    2.4
+         P K=8  decision, stream  12.78 /    25.1 /    27.4   last quarter  12.78 /    26.9   reaction, one shot  0.12 /    1.5 /    2.4
+         I K=1  decision, stream  12.35 /    24.0 /    24.0   last quarter  12.35 /    24.0   reaction, one shot  0.00 /    0.0 /    0.0
+   d=7: round 730.4 ns = 182.6 cycles
+     sliding  10/ 5    (10 windows, 1.88 rounds decoded per round; 17 failures)
+       S  work 140.5 cycles per round (77% of the round)
+         S K=1  decision, stream  34.52 /   794.9 /   899.2   last quarter  40.90 /   899.2   reaction, one shot 10.43 /  323.7 /  889.9
+       P  work 10.7 cycles per round (6% of the round)
+         P K=1  decision, stream   6.77 /    10.1 /    13.7   last quarter   6.77 /    13.7   reaction, one shot  0.19 /    1.4 /    4.4
+         I K=1  decision, stream   6.47 /     9.0 /     9.0   last quarter   6.47 /     9.0   reaction, one shot  0.00 /    0.0 /    0.0
+     sliding  20/10    ( 5 windows, 1.78 rounds decoded per round; 18 failures)
+       S  work 160.1 cycles per round (88% of the round)
+         S K=1  decision, stream  80.82 /   894.1 /  1024.5   last quarter  73.30 /   499.9   reaction, one shot 20.05 /  378.6 /  828.0
+       P  work 9.2 cycles per round (5% of the round)
+         P K=1  decision, stream  12.96 /    20.4 /    24.6   last quarter  12.96 /    22.9   reaction, one shot  0.34 /    2.5 /    5.2
+         I K=1  decision, stream  12.45 /    19.0 /    19.0   last quarter  12.45 /    19.0   reaction, one shot  0.00 /    0.0 /    0.0
+     parallel  7/ 7/ 7 ( 8 windows, 1.86 rounds decoded per round; 19 failures)
+       S  work 156.1 cycles per round (85% of the round)
+         S K=1  decision, stream  95.50 /  1605.7 /  1734.3   last quarter 108.90 /  1734.3   reaction, one shot 19.07 /  356.8 / 1057.6
+         S K=2  decision, stream  27.17 /   487.1 /   930.0   last quarter  29.55 /   930.0   reaction, one shot 12.78 /  256.9 /  868.6
+         S K=3  decision, stream  26.46 /   469.4 /   897.6   last quarter  28.83 /   897.6   reaction, one shot 12.68 /  256.9 /  868.6
+         S K=4  decision, stream  26.45 /   469.4 /   897.6   last quarter  28.82 /   897.6   reaction, one shot 12.67 /  256.9 /  868.6
+         S K=6  decision, stream  26.45 /   469.4 /   897.6   last quarter  28.82 /   897.6   reaction, one shot 12.67 /  256.9 /  868.6
+         S K=8  decision, stream  26.45 /   469.4 /   897.6   last quarter  28.82 /   897.6   reaction, one shot 12.67 /  256.9 /  868.6
+       P  work 10.0 cycles per round (5% of the round)
+         P K=1  decision, stream  11.86 /    21.7 /    29.3   last quarter  11.86 /    29.3   reaction, one shot  0.75 /    3.1 /    6.4
+         P K=2  decision, stream  11.85 /    21.7 /    29.3   last quarter  11.85 /    29.3   reaction, one shot  0.69 /    3.0 /    6.4
+         P K=3  decision, stream  11.85 /    21.7 /    29.3   last quarter  11.85 /    29.3   reaction, one shot  0.69 /    3.0 /    6.4
+         P K=4  decision, stream  11.85 /    21.7 /    29.3   last quarter  11.85 /    29.3   reaction, one shot  0.69 /    3.0 /    6.4
+         P K=6  decision, stream  11.85 /    21.7 /    29.3   last quarter  11.85 /    29.3   reaction, one shot  0.69 /    3.0 /    6.4
+         P K=8  decision, stream  11.85 /    21.7 /    29.3   last quarter  11.85 /    29.3   reaction, one shot  0.69 /    3.0 /    6.4
+         I K=1  decision, stream  11.14 /    20.0 /    20.0   last quarter  11.14 /    20.0   reaction, one shot  0.00 /    0.0 /    0.0
+     parallel  7/ 7/21 ( 4 windows, 1.41 rounds decoded per round; 18 failures)
+       S  work 125.9 cycles per round (69% of the round)
+         S K=1  decision, stream  50.05 /  1108.5 /  1240.9   last quarter  63.51 /  1240.9   reaction, one shot 20.03 /  254.0 / 1061.9
+         S K=2  decision, stream  35.24 /   513.4 /  1023.4   last quarter  38.79 /  1023.4   reaction, one shot 15.03 /  248.5 /  980.4
+         S K=3  decision, stream  35.05 /   513.4 /  1023.4   last quarter  38.67 /  1023.4   reaction, one shot 15.03 /  248.5 /  980.4
+         S K=4  decision, stream  35.05 /   513.4 /  1023.4   last quarter  38.67 /  1023.4   reaction, one shot 15.03 /  248.5 /  980.4
+         S K=6  decision, stream  35.05 /   513.4 /  1023.4   last quarter  38.67 /  1023.4   reaction, one shot 15.03 /  248.5 /  980.4
+         S K=8  decision, stream  35.05 /   513.4 /  1023.4   last quarter  38.67 /  1023.4   reaction, one shot 15.03 /  248.5 /  980.4
+       P  work 7.3 cycles per round (4% of the round)
+         P K=1  decision, stream  15.82 /    35.9 /    44.8   last quarter  15.82 /    44.8   reaction, one shot  0.45 /    2.0 /    3.7
+         P K=2  decision, stream  15.82 /    35.9 /    44.8   last quarter  15.82 /    44.8   reaction, one shot  0.45 /    1.9 /    3.3
+         P K=3  decision, stream  15.82 /    35.9 /    44.8   last quarter  15.82 /    44.8   reaction, one shot  0.45 /    1.9 /    3.3
+         P K=4  decision, stream  15.82 /    35.9 /    44.8   last quarter  15.82 /    44.8   reaction, one shot  0.45 /    1.9 /    3.3
+         P K=6  decision, stream  15.82 /    35.9 /    44.8   last quarter  15.82 /    44.8   reaction, one shot  0.45 /    1.9 /    3.3
+         P K=8  decision, stream  15.82 /    35.9 /    44.8   last quarter  15.82 /    44.8   reaction, one shot  0.45 /    1.9 /    3.3
+         I K=1  decision, stream  14.98 /    34.0 /    34.0   last quarter  14.98 /    34.0   reaction, one shot  0.00 /    0.0 /    0.0
+
+study complete in 631 s

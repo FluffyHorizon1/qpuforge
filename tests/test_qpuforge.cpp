@@ -2915,6 +2915,396 @@ static void test_stream_ops() {
     }
 }
 
+// ---------------------------------------------------------------- Phase Gamma: parallel-window union-find, decoder units
+static void test_parallel_windows() {
+    std::puts("[parallel windows] sandwich layout of the streaming union-find: layout, clearing, accuracy against batch; list schedule on K decoder units");
+    // 1. the layout: first-layer windows open on both sides around their commit regions, seams between them; the commit
+    //    regions partition the rounds
+    {
+        const auto D = surface_chip(3); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        long layouts = 0, bad = 0, throws = 0;
+        for (int rounds : {1, 5, 9, 14}) {
+            const auto M = prepare_memory(D, R, nm, rounds);
+            const int nd = int(M.exp.detectors.size()), R1 = rounds + 1;
+            for (int C : {1, 2, 3, 20})
+                for (int B : {1, 2, 4})
+                    for (int G : {1, 2, 3}) {
+                        const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, ParallelWindows{C, B, G});
+                        ++layouts;
+                        std::vector<int> covered(static_cast<std::size_t>(R1), 0);
+                        int first = 0; bool ok = S.parallel() && S.commit() == C && S.buffer() == B && S.gap() == G && S.window() == C + 2 * B;
+                        for (int i = 0; i < S.n_windows(); ++i) {
+                            const int c0 = S.commit_first(i), c1 = S.commit_end(i);
+                            ok = ok && c0 < c1 && c0 >= 0 && c1 <= R1 && S.committed_rounds(i) == c1 - c0;
+                            for (int r = std::max(c0, 0); r < std::min(c1, R1); ++r) covered[std::size_t(r)] += 1;
+                            const auto [d0, d1] = S.depends_on(i);
+                            if (S.first_layer(i)) {
+                                ok = ok && i == first && d0 < 0 && d1 < 0 && (c1 - c0 == C || c1 == R1) && S.window_first(i) == std::max(0, c0 - B) &&
+                                     S.window_end(i) == std::min(R1, c1 + B);
+                                ++first;
+                            } else {
+                                // a seam: exactly its commit region, after the first layer, between the first-layer windows it waits for
+                                ok = ok && i >= first && S.window_first(i) == c0 && S.window_end(i) == c1 && d0 >= 0 && d0 < first && S.commit_end(d0) == c0 &&
+                                     (d1 < 0 ? c1 == R1 : d1 < first && S.commit_first(d1) == c1) && (c1 - c0 == G || c1 == R1);
+                            }
+                        }
+                        for (int k : covered) ok = ok && k == 1;
+                        ok = ok && S.edge_span() <= 1 && S.max_edge_commits() == 1;   // every edge of the graph is committed by exactly one window
+                        if (!ok) ++bad;
+                    }
+            for (const ParallelWindows& p : {ParallelWindows{0, 1, 1}, ParallelWindows{1, 0, 1}, ParallelWindows{1, 1, 0}})
+                try { const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, p); } catch (const std::runtime_error&) { ++throws; }
+        }
+        std::printf("  %ld layouts (1 to 14 rounds; commit 1-20, buffer 1-4, gap 1-3 rounds): %ld with a wrong window, dependency, commit partition or an edge not committed exactly once; "
+                    "%ld of 12 empty commit, buffer or gap refused\n", layouts, bad, throws);
+        CHECK(bad == 0 && throws == 12, "parallel-window layout: %ld wrong layouts, %ld of 12 bad parameters refused", bad, throws);
+    }
+    // 2. corrections clear the syndrome; single faults the batch decoder gets right are decoded right
+    long syndromes = 0, uncleared = 0, singles = 0, single_wrong = 0, committed_twice = 0;
+    double p_wrong = 0, p_all = 0;
+    for (int d : {3, 5}) {
+        const auto D = surface_chip(d); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto M = prepare_memory(D, R, nm, 9);
+        const int nd = int(M.exp.detectors.size());
+        const auto faults = enumerate_faults(M.frame, M.exp);
+        DecodeScratch ws;
+        std::vector<std::uint8_t> batch_ok(faults.size(), 0);
+        for (std::size_t f = 0; f < faults.size(); ++f)
+            batch_ok[f] = !faults[f].dets.empty() && faults[f].dets.size() <= 2 && M.decoder->decode(faults[f].dets, ws, DecodeMethod::UnionFind) == int(faults[f].obs);
+        for (const ParallelWindows& p : {ParallelWindows{1, 1, 1}, ParallelWindows{2, 2, 2}, ParallelWindows{2, 1, 3}, ParallelWindows{3, 3, 1}}) {
+            const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, p);
+            StreamScratch ss;
+            Xoshiro256 rng(91 + std::uint64_t(d * 100 + p.commit * 10 + p.gap));
+            std::vector<std::uint8_t> on(static_cast<std::size_t>(nd)), got(static_cast<std::size_t>(nd));
+            std::vector<int> def;
+            for (int trial = 0; trial < 1000; ++trial) {
+                std::fill(on.begin(), on.end(), 0);
+                if (trial % 2) { for (int k = 0; k < nd; ++k) on[std::size_t(k)] = rng.uniform() < 0.08; }
+                else for (const auto& e : M.dem.edges) if (rng.uniform() < 3 * e.p) { on[std::size_t(e.a)] ^= 1; if (e.b >= 0) on[std::size_t(e.b)] ^= 1; }
+                def.clear(); for (int k = 0; k < nd; ++k) if (on[std::size_t(k)]) def.push_back(k);
+                S.decode(def, ss);
+                std::fill(got.begin(), got.end(), 0);
+                for (auto [a, b] : ss.committed) { got[std::size_t(a)] ^= 1; if (b >= 0) got[std::size_t(b)] ^= 1; }
+                ++syndromes; if (got != on) ++uncleared;
+                auto edges_done = ss.committed;   // no edge may be committed twice (the two commits would cancel in the syndrome)
+                for (auto& e : edges_done) if (e.second >= 0 && e.second < e.first) std::swap(e.first, e.second);
+                std::sort(edges_done.begin(), edges_done.end());
+                committed_twice += std::adjacent_find(edges_done.begin(), edges_done.end()) != edges_done.end();
+            }
+            for (std::size_t f = 0; f < faults.size(); ++f) {
+                if (!batch_ok[f]) continue;
+                ++singles; p_all += faults[f].p;
+                if (S.decode(faults[f].dets, ss) != int(faults[f].obs)) { ++single_wrong; p_wrong += faults[f].p; }
+            }
+        }
+    }
+    std::printf("  %ld syndromes (d = 3, 5, 9 rounds; commit/buffer/gap 1/1/1, 2/2/2, 2/1/3, 3/3/1): %ld not cleared, %ld with an edge committed twice; "
+                "%ld single faults: %ld decoded wrongly (%.1e of their total probability)\n", syndromes, uncleared, committed_twice, singles, single_wrong,
+                p_wrong / std::max(p_all, 1e-300));
+    CHECK(committed_twice == 0, "parallel windows: %ld of %ld decodes committed an edge twice", committed_twice, syndromes);
+    CHECK(uncleared == 0 && single_wrong == 0, "parallel windows: %ld uncleared syndromes, %ld single faults wrong (probability share %.1e)",
+          uncleared, single_wrong, p_wrong / std::max(p_all, 1e-300));
+    // 3. logical error against batch union-find on the same syndromes (d = 5, 15 rounds), and one window = batch
+    {
+        const auto D = surface_chip(5); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto M = prepare_memory(D, R, nm, 15);
+        const int nd = int(M.exp.detectors.size());
+        const long shots = 30000;
+        FrameRunOptions bo; bo.method = DecodeMethod::UnionFind;
+        ShotRecord xb; bo.record = &xb;
+        const auto rb = run_memory_frame(M, shots, 811, bo);
+        const StreamingUnionFind whole(nd, M.dem.edges, M.exp.detector_round, ParallelWindows{16, 3, 3});   // one first-layer window
+        FrameRunOptions wo; wo.stream = &whole;
+        const auto rw = run_memory_frame(M, shots, 811, wo);
+        std::printf("  d=5, 15 rounds, %ld shots: batch union-find %ld failures; one first-layer window over the whole shot %ld\n", shots, rb.logical_errors, rw.logical_errors);
+        CHECK(whole.n_windows() == 1 && rw.logical_errors == rb.logical_errors, "a single first-layer window does not reproduce batch union-find (%ld vs %ld)",
+              rw.logical_errors, rb.logical_errors);
+        double worst = 0;
+        for (const ParallelWindows& p : {ParallelWindows{1, 1, 1}, ParallelWindows{2, 2, 2}, ParallelWindows{3, 3, 3}, ParallelWindows{5, 5, 5},
+                                         ParallelWindows{3, 5, 3}, ParallelWindows{1, 5, 5}}) {
+            const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, p);
+            FrameRunOptions so; so.stream = &S;
+            ShotRecord xs; so.record = &xs;
+            const auto rs = run_memory_frame(M, shots, 811, so);
+            long only_s = 0, only_b = 0;
+            for (std::size_t s = 0; s < xs.failed.size(); ++s) { only_s += xs.failed[s] && !xb.failed[s]; only_b += xb.failed[s] && !xs.failed[s]; }
+            const double ratio = double(rs.logical_errors) / double(std::max(rb.logical_errors, 1L));
+            if (p.buffer >= 3) worst = std::max(worst, ratio);
+            std::printf("  commit %d / buffer %d / gap %d rounds (%d windows): %ld failures (x%.2f of batch; %ld fail only here, %ld only in batch); "
+                        "per window %.2f us mean\n", p.commit, p.buffer, p.gap, S.n_windows(), rs.logical_errors, ratio, only_s, only_b, rs.stream_window_us_mean);
+        }
+        CHECK(worst < 1.1, "parallel windows with buffers of at least 3 rounds are %.2fx batch union-find's logical error at d = 5", worst);
+    }
+    // 4. the list schedule: a worked example, the single-queue recurrence, and the rules on random dependency graphs
+    {
+        ListSchedule LS;
+        // three first-layer windows and the two seams between them (each needs its two neighbours)
+        const std::vector<double> arr{4, 8, 10, 6, 9};
+        const std::vector<long> cost{5, 5, 5, 2, 2};
+        const std::vector<std::pair<int, int>> dep{{-1, -1}, {-1, -1}, {-1, -1}, {0, 1}, {1, 2}};
+        LS.run(arr, cost, dep, 1); const auto f1 = LS.finish;
+        LS.run(arr, cost, dep, 2); const auto f2 = LS.finish;
+        const bool example = f1 == std::vector<double>{9, 14, 19, 21, 23} && f2 == std::vector<double>{9, 13, 15, 15, 17};
+        // one unit, a chain: the single-queue recurrence; more units cannot help a chain
+        Xoshiro256 rng(5);
+        long chain_bad = 0, rule_bad = 0, jobs = 0;
+        for (int t = 0; t < 200; ++t) {
+            const int n = 1 + int(rng.uniform() * 40);
+            std::vector<double> a(static_cast<std::size_t>(n)); std::vector<long> c(static_cast<std::size_t>(n));
+            std::vector<std::pair<int, int>> ch(static_cast<std::size_t>(n)), rd(static_cast<std::size_t>(n));
+            double at = 0;
+            for (int j = 0; j < n; ++j) {
+                at += 30 * rng.uniform(); a[std::size_t(j)] = std::floor(at) * 0.25;   // exact sums: start = finish - cost below
+                c[std::size_t(j)] = 1 + long(rng.uniform() * (rng.uniform() < 0.1 ? 400 : 40));
+                ch[std::size_t(j)] = {j - 1, -1};
+                const int d0 = j > 0 && rng.uniform() < 0.6 ? int(rng.uniform() * j) : -1, d1 = j > 0 && rng.uniform() < 0.3 ? int(rng.uniform() * j) : -1;
+                rd[std::size_t(j)] = {d0, d1};
+            }
+            double busy = 0;
+            LS.run(a, c, ch, 1);
+            for (int j = 0; j < n; ++j) { busy = std::max(busy, a[std::size_t(j)]) + double(c[std::size_t(j)]); if (LS.finish[std::size_t(j)] != busy) ++chain_bad; }
+            const auto one = LS.finish;
+            LS.run(a, c, ch, 3);
+            if (LS.finish != one) ++chain_bad;
+            // random dependencies on 1 to 4 units: a job starts after its arrival and its dependencies, never more than K run
+            // at once, and a released job waits only while every unit is busy
+            for (int K = 1; K <= 4; ++K) {
+                LS.run(a, c, rd, K);
+                const auto& f = LS.finish;
+                auto running = [&](double x) { int k = 0; for (int j = 0; j < n; ++j) k += f[std::size_t(j)] - double(c[std::size_t(j)]) <= x && x < f[std::size_t(j)]; return k; };
+                for (int j = 0; j < n; ++j) {
+                    ++jobs;
+                    const double start = f[std::size_t(j)] - double(c[std::size_t(j)]);
+                    double rel = a[std::size_t(j)];
+                    for (int d : {rd[std::size_t(j)].first, rd[std::size_t(j)].second}) if (d >= 0) rel = std::max(rel, f[std::size_t(d)]);
+                    bool ok = start >= rel && running(start) <= K;
+                    if (start > rel) {
+                        ok = ok && running(rel) == K;
+                        for (int i = 0; i < n; ++i) if (f[std::size_t(i)] > rel && f[std::size_t(i)] < start) ok = ok && running(f[std::size_t(i)]) == K;
+                    }
+                    if (!ok) ++rule_bad;
+                }
+            }
+        }
+        int refused = 0;
+        try { LS.run({0, 1}, {1, 1}, {{-1, -1}, {1, -1}}, 1); } catch (const std::runtime_error&) { ++refused; }
+        try { LS.run({0}, {1}, {{-1, -1}}, 0); } catch (const std::runtime_error&) { ++refused; }
+        std::printf("  list schedule: worked example (3 windows and 2 seams on 1 and 2 units) %s; 200 chains: %ld differ from the single-queue recurrence "
+                    "or change with 3 units; %ld scheduled jobs (random dependencies, 1-4 units): %ld break a rule; %d of 2 bad inputs refused\n",
+                    example ? "as computed by hand" : "WRONG", chain_bad, jobs, rule_bad, refused);
+        CHECK(example && chain_bad == 0 && rule_bad == 0 && refused == 2, "list schedule: example %d, %ld chains wrong, %ld rule breaks, %d refusals",
+              int(example), chain_bad, rule_bad, refused);
+        // -1 means no dependency. Anything below -1 is not a job index and must be refused, not ignored.
+        int below = 0;
+        try { LS.run({0, 1}, {1, 1}, {{-2, -1}, {-1, -1}}, 1); } catch (const std::runtime_error& e) {
+            below += std::string(e.what()).find("earlier job") != std::string::npos; }
+        try { LS.run({0, 1}, {1, 1}, {{-1, -1}, {-1, -5}}, 1); } catch (const std::runtime_error& e) {
+            below += std::string(e.what()).find("earlier job") != std::string::npos; }
+        CHECK(below == 2, "list schedule: a dependency below -1 was accepted (%d of 2 refused)", below);
+    }
+    // 5. the profile runner with several units: it decodes the syndromes of run_memory_frame with the same decoder; every
+    //    window, round and shot is counted once per schedule; a chain does not speed up with more units; parallel windows do
+    {
+        const auto D = surface_chip(5); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto M = prepare_memory(D, R, nm, 12);
+        const int nd = int(M.exp.detectors.size()), R1 = M.exp.rounds + 1;
+        const std::vector<UFCostModel> models{UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
+        const long shots = 6000, late_shots = (shots / kFrameBlock) * (kFrameBlock / 4);
+        const StreamingUnionFind seq(nd, M.dem.edges, M.exp.detector_round, 6, 3), par(nd, M.dem.edges, M.exp.detector_round, ParallelWindows{2, 2, 2});
+        ShotRecord xr, xp; FrameRunOptions so; so.stream = &par; so.record = &xr;
+        const auto ref = run_memory_frame(M, shots, 88, so);
+        const auto Q = run_stream_profile(M, seq, shots, 88, true, models, nullptr, {1, 3});
+        const auto P = run_stream_profile(M, par, shots, 88, false, models, &xp, {1, 2, 4});
+        auto total = [](const StreamProfile::Hist& h) { long k = 0; for (const auto& kv : h) k += kv.second; return k; };
+        auto min_key = [](const StreamProfile::Hist& h) { return h.empty() ? -1L : h.begin()->first; };
+        long bad_totals = 0;
+        for (const StreamProfile* X : {&Q, &P}) {
+            const long nw = shots * (X == &Q ? seq.n_windows() : par.n_windows()), nlate = late_shots * (X == &Q ? seq.n_windows() : par.n_windows());
+            for (std::size_t j = 0; j < models.size() * X->units.size(); ++j)
+                if (total(X->latency_hist[j]) != nw || total(X->stream_latency_hist[j]) != nw || total(X->stream_late_hist[j]) != nlate ||
+                    total(X->decision_hist[j]) != shots * R1 || total(X->stream_decision_hist[j]) != shots * R1 ||
+                    total(X->stream_decision_late_hist[j]) != late_shots * R1 || total(X->reaction_hist[j]) != shots ||
+                    min_key(X->decision_hist[j]) < 1 || min_key(X->stream_decision_hist[j]) < 1 || min_key(X->reaction_hist[j]) < 1 || min_key(X->latency_hist[j]) < 1)
+                    ++bad_totals;
+        }
+        // the sequential layout is one chain: three units give the same schedule as one
+        bool chain_same = true;
+        for (std::size_t mi = 0; mi < models.size(); ++mi)
+            for (const auto* h : {&Q.latency_hist, &Q.decision_hist, &Q.reaction_hist, &Q.stream_latency_hist, &Q.stream_decision_hist})
+                chain_same = chain_same && (*h)[Q.at(mi, 0)] == (*h)[Q.at(mi, 1)];
+        // parallel windows: more units never make the mean decision time worse, and two units help the serial model
+        bool faster = true;
+        for (std::size_t mi = 0; mi < models.size(); ++mi)
+            for (std::size_t u = 1; u < P.units.size(); ++u)
+                for (const auto* h : {&P.decision_hist, &P.stream_decision_hist, &P.reaction_hist})
+                    faster = faster && StreamProfile::mean((*h)[P.at(mi, u)]) <= StreamProfile::mean((*h)[P.at(mi, u - 1)]);
+        const double m1 = StreamProfile::mean(P.stream_decision_hist[P.at(0, 0)]), m2 = StreamProfile::mean(P.stream_decision_hist[P.at(0, 1)]);
+        const double per_round = M.prog.duration_ns / double(M.exp.rounds) * models[0].clock_mhz * 1e-3;
+        std::printf("  profile of %ld shots (d=5, 12 rounds): parallel windows 2/2/2 %ld failures (run_memory_frame %ld); "
+                    "%ld schedules with a wrong total or a decision before its round; window 6/3 on 3 units %s 1 unit; "
+                    "serial model, mean decision time over the stream: %.1f rounds on 1 unit, %.1f on 2, %.1f on 4\n",
+                    shots, P.logical_errors, ref.logical_errors, bad_totals, chain_same ? "the same as on" : "DIFFERENT from", m1 / per_round, m2 / per_round,
+                    StreamProfile::mean(P.stream_decision_hist[P.at(0, 2)]) / per_round);
+        CHECK(P.logical_errors == ref.logical_errors && xp.failed == xr.failed && xp.syndrome == xr.syndrome,
+              "profile runner, parallel windows: %ld failures, run_memory_frame %ld", P.logical_errors, ref.logical_errors);
+        CHECK(bad_totals == 0 && chain_same && faster && m2 < m1 && Q.units == std::vector<int>({1, 3}) && Q.at(1, 0) == 2,
+              "profile schedules: %ld bad totals, chain same %d, more units faster %d (%.0f -> %.0f cycles)", bad_totals, int(chain_same), int(faster), m1, m2);
+    }
+    // 6. hardening: the layout checks of the constructor. Edge span: buffer and gap must be at least the longest edge span.
+    //    Seam connectivity: every part of a seam's graph needs an edge to the boundary. Commit once: no edge is committed by
+    //    two windows, in either layout
+    {
+        const auto D = surface_chip(3); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto M = prepare_memory(D, R, nm, 6);
+        const int nd = int(M.exp.detectors.size());
+        const auto& rnd = M.exp.detector_round;
+        auto first_in_round = [&](int r) { for (int k = 0; k < nd; ++k) if (rnd[std::size_t(k)] == r) return k; return -1; };
+        auto refused_with = [](const std::function<void()>& f, const char* text) {
+            try { f(); } catch (const std::runtime_error& e) { return std::string(e.what()).find(text) != std::string::npos; }
+            return false;
+        };
+        // the detector graph of the memory experiment: edges span at most one round, and each edge is committed once
+        const StreamingUnionFind real(nd, M.dem.edges, rnd, ParallelWindows{2, 1, 1});
+        const StreamingUnionFind seq(nd, M.dem.edges, rnd, 4, 2), seq1(nd, M.dem.edges, rnd, 2, 1);
+        const bool real_ok = real.edge_span() == 1 && real.max_edge_commits() == 1 && seq.edge_span() == 1 && seq.max_edge_commits() == 1 && seq1.max_edge_commits() == 1;
+        // a two-round edge: buffer and gap of 1 are refused, of 2 or more accepted (and every edge is still committed once)
+        auto longer = M.dem.edges;
+        const int ra = first_in_round(1), rb = first_in_round(3);
+        longer.push_back({ra, rb, false, 1e-3});
+        int span_refused = 0, span_accepted = 0;
+        bool span_ok = ra >= 0 && rb >= 0;
+        for (const auto& bg : std::vector<std::pair<int, int>>{{1, 1}, {1, 2}, {2, 1}, {2, 2}, {3, 3}, {2, 4}}) {
+            const bool must_refuse = bg.first < 2 || bg.second < 2;
+            try {
+                const StreamingUnionFind S(nd, longer, rnd, ParallelWindows{2, bg.first, bg.second});
+                ++span_accepted;
+                span_ok = span_ok && !must_refuse && S.edge_span() == 2 && S.max_edge_commits() == 1;
+            } catch (const std::runtime_error& e) {
+                ++span_refused;
+                span_ok = span_ok && must_refuse && std::string(e.what()).find("an edge spans 2 rounds") != std::string::npos;
+            }
+        }
+        // seam connectivity: with no boundary edges every seam is cut off; one detector in a seam round with all its edges
+        // removed is refused, the same in a commit region is not (a layout without a seam has nothing to check)
+        std::vector<DEMEdge> no_boundary;
+        for (const auto& e : M.dem.edges) if (e.b >= 0) no_boundary.push_back(e);
+        auto isolate = [&](int v) { std::vector<DEMEdge> out; for (const auto& e : M.dem.edges) if (e.a != v && e.b != v) out.push_back(e); return out; };
+        const int in_seam = first_in_round(2), in_commit = first_in_round(3);   // commit 2, buffer 1, gap 1: commit [0, 2), seam [2, 3), commit [3, 5), ...
+        const auto cut_seam = isolate(in_seam), cut_commit = isolate(in_commit);
+        const bool seam_ok =
+            refused_with([&] { StreamingUnionFind(nd, no_boundary, rnd, ParallelWindows{2, 1, 1}); }, "no edge to the boundary") &&
+            refused_with([&] { StreamingUnionFind(nd, cut_seam, rnd, ParallelWindows{2, 1, 1}); }, "no edge to the boundary") &&
+            !refused_with([&] { StreamingUnionFind(nd, cut_commit, rnd, ParallelWindows{2, 1, 1}); }, "") &&
+            !refused_with([&] { StreamingUnionFind(nd, no_boundary, rnd, ParallelWindows{100, 1, 1}); }, "");
+        std::printf("  layout checks (d = 3, 6 rounds): memory graph edge span %d (sequential %d), every edge committed by %d window; a two-round edge: %d of 6 "
+                    "buffer/gap pairs refused, %d accepted; seam connectivity %s\n", real.edge_span(), seq.edge_span(), real.max_edge_commits(), span_refused, span_accepted,
+                    seam_ok ? "refuses a seam cut off from the boundary" : "WRONG");
+        CHECK(real_ok, "layout checks: edge span %d, commits per edge %d / %d / %d", real.edge_span(), real.max_edge_commits(), seq.max_edge_commits(), seq1.max_edge_commits());
+        CHECK(span_ok && span_refused == 3 && span_accepted == 3, "edge-span check: %d refused, %d accepted (expected 3 and 3), messages right %d", span_refused, span_accepted, int(span_ok));
+        CHECK(seam_ok, "seam-connectivity check: a seam cut off from the boundary is not refused, or a connected layout is");
+    }
+    // 7. decision and reaction times are measured from the end of round r, (r + 1) rounds after the shot starts.
+    //    A constant window cost makes the schedule hand-computable. Measuring from the start of round r (r rounds
+    //    instead of r + 1) shifts every decision time by one round and fails this check. One unit and two units differ
+    //    because the second first-layer window arrives before the first has finished.
+    {
+        const auto D = surface_chip(3); const auto Rpt = analyze(D); const auto nm = noise_model(D, Rpt);
+        const auto M = prepare_memory(D, Rpt, nm, 4);
+        const int nd = int(M.exp.detectors.size());
+        const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, ParallelWindows{2, 1, 1});
+        const bool layout = S.n_windows() == 3 && S.first_layer(0) && S.first_layer(1) && !S.first_layer(2) &&
+            S.window_end(0) == 3 && S.commit_first(0) == 0 && S.commit_end(0) == 2 &&
+            S.window_end(1) == 5 && S.commit_first(1) == 3 && S.commit_end(1) == 5 &&
+            S.window_end(2) == 3 && S.commit_first(2) == 2 && S.commit_end(2) == 3 &&
+            S.depends_on(0) == std::pair<int, int>{-1, -1} && S.depends_on(1) == std::pair<int, int>{-1, -1} &&
+            S.depends_on(2) == std::pair<int, int>{0, 1};
+        const double round_ns = M.prog.duration_ns / double(M.exp.rounds);
+        UFCostModel flat; flat.name = "flat"; flat.empty = flat.cleared = flat.fixed = 10000;
+        flat.clock_mhz = 1e6 / round_ns;                                   // 1000 cycles in a round, up to rounding
+        const double P = round_ns * flat.clock_mhz * 1e-3, C = 10000;
+        const long shots = 4;
+        const auto Prof = run_stream_profile(M, S, shots, 3, false, {flat}, nullptr, {1, 2});
+        auto expect = [&](int units_k) {
+            // arrivals in rounds: first windows 3 and 5, seam 3. Cost C on every window.
+            const double f0 = 3 * P + C, f1 = units_k == 1 ? std::max(5 * P, f0) + C : 5 * P + C;
+            const double fs = std::max(3 * P, std::max(f0, f1)) + C;
+            const double done_w0 = f0, done_seam = std::max(done_w0, fs), done_w1 = std::max(done_seam, f1);
+            const double fin[5] = {done_w0, done_w0, done_seam, done_w1, done_w1};
+            long lat[5];
+            for (int r = 0; r < 5; ++r) lat[r] = std::lround(fin[r] - double(r + 1) * P);   // end of round r, not its start
+            const long reaction = std::lround(done_w1 - 5 * P);
+            return std::pair<std::array<long, 5>, long>{ {lat[0], lat[1], lat[2], lat[3], lat[4]}, reaction };
+        };
+        bool times_ok = layout && C > 2 * P && Prof.units == std::vector<int>({1, 2});
+        for (int u = 0; u < 2; ++u) {
+            const auto [lat, reaction] = expect(u + 1);
+            long wrong[5];
+            for (int r = 0; r < 5; ++r) {
+                const double f0 = 3 * P + C, f1 = u == 0 ? std::max(5 * P, f0) + C : 5 * P + C;
+                const double fs = std::max(3 * P, std::max(f0, f1)) + C;
+                const double done[5] = {f0, f0, std::max(f0, fs), std::max(std::max(f0, fs), f1), std::max(std::max(f0, fs), f1)};
+                wrong[r] = std::lround(done[r] - double(r) * P);           // the off-by-one this check must reject
+                times_ok = times_ok && lat[r] != wrong[r];
+            }
+            const auto& dec = Prof.decision_hist[Prof.at(0, std::size_t(u))];
+            const auto& rea = Prof.reaction_hist[Prof.at(0, std::size_t(u))];
+            long n = 0;
+            for (int r = 0; r < 5; ++r) { times_ok = times_ok && dec.count(lat[r]) == 1 && dec.at(lat[r]) == shots; n += dec.count(lat[r]) ? dec.at(lat[r]) : 0; }
+            times_ok = times_ok && int(dec.size()) == 5 && n == shots * 5 && rea.size() == 1 && rea.count(reaction) == 1 && rea.at(reaction) == shots;
+        }
+        std::printf("  decision and reaction from the end of each round, cost 10000 cycles, %ld shots: 1 unit and 2 units %s\n",
+                    shots, times_ok ? "match the hand schedule" : "WRONG");
+        CHECK(times_ok, "decision time is not (finish - (r + 1) rounds) on 1 and 2 units");
+    }
+    // 8. a first-layer window decodes the syndrome as measured. Using the syndrome left by an earlier commit would
+    //    load fewer defects wherever that commit flips a detector inside a later first-layer window.
+    {
+        const auto D = surface_chip(3); const auto Rpt = analyze(D); const auto nm = noise_model(D, Rpt);
+        const auto M = prepare_memory(D, Rpt, nm, 4);
+        const int nd = int(M.exp.detectors.size());
+        const auto& rnd = M.exp.detector_round;
+        const StreamingUnionFind S(nd, M.dem.edges, rnd, ParallelWindows{2, 1, 1});
+        auto in_window = [&](int win, int v) {
+            if (v < 0) return false;
+            const int r = rnd[std::size_t(v)];
+            return r >= S.window_first(win) && r < S.window_end(win);
+        };
+        auto in_commit = [&](int win, int v) {
+            if (v < 0) return false;
+            const int r = rnd[std::size_t(v)];
+            return r >= S.commit_first(win) && r < S.commit_end(win);
+        };
+        bool caught = false;
+        for (const auto& e : M.dem.edges) {
+            if (e.b < 0) continue;
+            int early = -1, late = -1;
+            for (int i = 0; i < S.n_windows(); ++i) if (S.first_layer(i)) {
+                if (in_commit(i, e.a) || in_commit(i, e.b)) early = i;
+                if (in_window(i, e.a) || in_window(i, e.b)) late = i;
+            }
+            if (early < 0 || late < 0 || early == late) continue;
+            StreamScratch ss; StreamOptions opt; opt.count = true;
+            S.decode({e.a, e.b}, ss, opt);
+            std::vector<std::uint8_t> on(std::size_t(nd), 0), carried(std::size_t(nd), 0);
+            on[std::size_t(e.a)] = on[std::size_t(e.b)] = 1;
+            carried = on;
+            bool loads_ok = true, differs = false;
+            for (int i = 0; i < S.n_windows(); ++i) if (S.first_layer(i)) {
+                int measured = 0, left = 0;
+                for (int v = 0; v < nd; ++v) if (in_window(i, v)) { measured += on[std::size_t(v)]; left += carried[std::size_t(v)]; }
+                if (ss.counts[std::size_t(i)].loads != measured) loads_ok = false;
+                if (measured != left) differs = true;
+                for (auto [a, b] : ss.committed)
+                    if (in_commit(i, a) || in_commit(i, b)) { carried[std::size_t(a)] ^= 1; if (b >= 0) carried[std::size_t(b)] ^= 1; }
+            }
+            if (loads_ok && differs) { caught = true; break; }
+        }
+        std::printf("  first-layer windows load the measured syndrome, not the syndrome left by an earlier commit: %s\n",
+                    caught ? "checked on an overlapping edge" : "NOT CHECKED");
+        CHECK(caught, "no overlapping edge distinguished the measured syndrome from the carried one");
+    }
+}
+
 static void test_surgery() {
     std::puts("[surgery] multi-patch geometry, ZZ / XX parity measurement: tableau check, memory equivalence, DEM, noise");
     // geometry: two d x d patches and their merged region
@@ -4108,6 +4498,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"herald_weights", test_herald_weights},
     {"dqlr_herald", test_dqlr_herald},
     {"stream_ops", test_stream_ops},
+    {"parallel_windows", test_parallel_windows},
     {"surgery", test_surgery},
     {"surgery_cnot", test_surgery_cnot},
     {"surgery_joint", test_surgery_joint},

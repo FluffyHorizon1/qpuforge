@@ -313,8 +313,9 @@ gives 85 failures in 50,000 shots and a 20-round window 80).
   model P's cost further.
 - **No input or output.** Getting the syndrome from the readout chain into the decoder and the correction out to the
   control system is not in the budget. Neither is the readout and discrimination latency.
-- **Windows one after another.** Decoding several windows at once, with their seams fixed afterwards, is not modelled
-  (it is also not implemented in software).
+- **Several windows at once.** The sequential layout is one chain. `ListSchedule` places the parallel-window layout
+  on K identical units (`docs/design/parallel-window-union-find.md`). The cycle costs are still the two models in
+  this note. Nothing has been synthesised.
 - **Syndromes of a quiet chip.** The counts are for Gamma-1's noise without impacts and without stressed leakage. A
   burst produces many defects at once; the tail under bursts has not been measured.
 - **Memory experiments only.** Lattice-surgery windows have a different graph.

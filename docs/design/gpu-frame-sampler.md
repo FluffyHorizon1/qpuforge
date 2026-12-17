@@ -112,9 +112,17 @@ impacted shot, the same evaluations the CPU sampler makes) dominate, so the gain
   than quiet runs (table above).
 - The device code is a transcription: a change to `sample_shot` (including its herald or impact hooks) has to be made
   in `frame_sampler.cu` as well; the CTest entries above fail if the two disagree.
-- Built and tested for compute capability 6.1 (Pascal) with CUDA 12.6 on Windows only. Linux GPU builds (the
-  `libqpuforge_gpu.so` branch of CMakeLists.txt) have not been built or run; CI has no CUDA toolkit or GPU and builds
-  the CPU configuration only. Other GPUs need `-DQPUFORGE_CUDA_ARCH=<cc>`. CUDA 13 drops Pascal.
+- Built and tested for compute capability 6.1 (Pascal) with CUDA 12.6 on Windows only. Other GPUs need
+  `-DQPUFORGE_CUDA_ARCH=<cc>`. CUDA 13 drops Pascal.
+- CI (`.github/workflows/gpu.yml`) uses a free `ubuntu-24.04` runner, never a paid GPU runner and never a
+  self-hosted runner. If installing `nvidia-cuda-toolkit` fails, the job fails and emits a warning; that is not
+  a missing-device skip. If the package installs but does not provide `nvcc`, the job emits a notice and exits 0.
+  When `nvcc` is present it configures `-DQPUFORGE_GPU=ON` with `-DQPUFORGE_CUDA_ARCH=75` (a
+  compile target, not a device measurement) and uses the toolkit's g++ 12 as the host compiler. That `nvcc` is
+  CUDA 12.0, which refuses g++ 13. `gpu_frame_equivalence` and
+  `gpu_frame_fallback` print `gpu_frame_equivalence: skipped (no usable CUDA device)` and CTest marks them
+  skipped when no device is present. `gpu_frame_digest` is not run in that case, because
+  `QPUFORGE_FRAME_GPU=1` then falls back to the CPU.
 - A GPU without ECC can corrupt results silently when run beyond its limits; on the test card an overclock that did not
   crash produced wrong samples, which the equivalence tests caught. Run `gpu_frame_equivalence` after any change to
   clocks or drivers.

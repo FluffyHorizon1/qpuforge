@@ -1,0 +1,98 @@
+name: GPU
+
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+# Free GitHub-hosted runners only. No self-hosted runner and no paid GPU runner.
+# nvcc present: build with QPUFORGE_GPU=ON. No device: the gpu tests skip
+# (gpu_frame_equivalence prints "skipped (no usable CUDA device)"; CTest's
+# SKIP_REGULAR_EXPRESSION marks it skipped) and the job emits a notice.
+# gpu_frame_digest is not run without a device: QPUFORGE_FRAME_GPU=1 then
+# falls back to the CPU. An apt failure installing nvidia-cuda-toolkit fails
+# the job; it is not that skip.
+permissions:
+  contents: read
+
+# A pull request is grouped by its number, and a newer run of that pull
+# request cancels the older one so a superseded CUDA download stops. A push
+# to main is grouped by the ref and is not cancelled. Pull-request branches
+# do not also trigger this workflow on push, so those two events do not
+# share a group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gpu:
+    name: gpu (free runner, skip without toolkit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        id: cuda
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list \
+            /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          ok=0
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get -o Acquire::Retries=5 update; then ok=1; break; fi
+            echo "apt-get update failed (attempt $attempt); retrying..."
+            sleep $((attempt * 4))
+          done
+          if [ "$ok" != 1 ]; then echo "apt-get update failed after retries" >&2; exit 100; fi
+          sudo apt-get -o Acquire::Retries=5 install -y cmake g++
+          # Ubuntu 24.04's archive always has nvidia-cuda-toolkit. apt failing
+          # here is a broken install, not "no CUDA device". Fail the job and
+          # say so; do not fall through to the no-nvcc skip.
+          if ! sudo apt-get -o Acquire::Retries=5 install -y nvidia-cuda-toolkit; then
+            echo "::warning::nvidia-cuda-toolkit apt install failed. This is an install failure, not a missing CUDA device and not the no-nvcc skip."
+            exit 1
+          fi
+          echo "/usr/lib/nvidia-cuda-toolkit/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/nvidia-cuda-toolkit/bin:$PATH"
+          if ! command -v nvcc >/dev/null 2>&1; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::gpu: skipped (nvidia-cuda-toolkit installed but nvcc is not on PATH)"
+            exit 0
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+          nvcc --version
+
+      - name: Configure and build (QPUFORGE_GPU=ON)
+        if: steps.cuda.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          # Ubuntu 24.04's nvcc is CUDA 12.0, which rejects a host g++ newer than 12
+          # (host_config.h). /usr/bin/g++ on the runner is 13, so both the
+          # project compiler and nvcc's -ccbin are the toolkit's g++ 12.
+          # sm_75 is a compile target, not a claim that a device is present.
+          cxx=/usr/lib/nvidia-cuda-toolkit/bin/g++
+          if [ ! -x "$cxx" ]; then cxx=/usr/bin/g++-12; fi
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER="$cxx" \
+            -DQPUFORGE_GPU=ON \
+            -DQPUFORGE_CUDA_ARCH=75 \
+            -DQPUFORGE_NVCC_CCBIN="$cxx"
+          cmake --build build --parallel --target test_gpu_frame test_determinism
+
+      - name: Test (skip cleanly when no device)
+        if: steps.cuda.outputs.present == 'true'
+        working-directory: build
+        run: |
+          set -euo pipefail
+          if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+            echo "gpu: CUDA device present; running ctest -L gpu"
+            ctest -L gpu --output-on-failure --timeout 1200
+          else
+            echo "::notice::gpu: skipped device tests (no CUDA device on this free runner). gpu_frame_digest is not run: QPUFORGE_FRAME_GPU=1 would fall back to the CPU."
+            # equivalence and fallback print the skip line and are marked skipped.
+            # digest is excluded: without a device it would compare CPU to CPU.
+            ctest -L gpu -E gpu_frame_digest --output-on-failure --timeout 1200
+          fi

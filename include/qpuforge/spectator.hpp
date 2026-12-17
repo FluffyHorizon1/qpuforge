@@ -28,6 +28,9 @@ struct SpectatorQubit {
     FluxTransmon q, c;                   // the spectator qubit and its coupler
     double G_ac{0}, G_sc{0}, G_as{0};    // GHz per (n n): anchor-coupler, spectator-coupler, direct anchor-spectator
     double flux_q{0}, flux_c{0};         // fixed biases: spectator at its sweet spot, coupler parked at its sweet spot
+    double flux_q_move{0};               // extra flux of the spectator qubit at the flat top, following the pair pulse's ramps (0: parked,
+                                         // the default). Nonzero models a simultaneous CZ on the spectator's own pair: only its qubit
+                                         // moves, its partner and CZ coupler are not simulated (same timing as the pair pulse).
 };
 
 // The direct coupling design_pair_system chooses for a pair (GHz): the parked |11>-|20> exchange nulled.
@@ -121,11 +124,12 @@ inline std::vector<Coupling> couplings(const SpectatorCZSystem& S) {
     return out;
 }
 
-inline std::vector<ElementSpectrum> spectra(const SpectatorCZSystem& S, double f1, double fc) {
+// ramp: the pulse's ramp fraction s in [0, 1] (sin^2 ramps, 1 on the flat top); only a spectator with flux_q_move != 0 follows it.
+inline std::vector<ElementSpectrum> spectra(const SpectatorCZSystem& S, double f1, double fc, double ramp = 0) {
     const auto L = S.levels();
     std::vector<ElementSpectrum> sp = {element_spectrum(S.pair.q1, f1, L[0]), element_spectrum(S.pair.c, fc, L[1]),
                                        element_spectrum(S.pair.q2, S.pair.flux2_idle, L[2])};
-    for (const auto& s : S.spec) { sp.push_back(element_spectrum(s.c, s.flux_c, S.Lsc)); sp.push_back(element_spectrum(s.q, s.flux_q, S.Ls)); }
+    for (const auto& s : S.spec) { sp.push_back(element_spectrum(s.c, s.flux_c, S.Lsc)); sp.push_back(element_spectrum(s.q, s.flux_q + ramp * s.flux_q_move, S.Ls)); }
     return sp;
 }
 
@@ -155,8 +159,8 @@ inline std::vector<double> block_hamiltonian(const Basis& B, const std::vector<E
 }
 
 struct Eig { std::vector<double> ev, V; int n{0}; };
-inline std::array<Eig, 2> diagonalise(const SpectatorCZSystem& S, const Basis& B, const std::vector<Coupling>& cpl, double f1, double fc) {
-    const auto sp = spectra(S, f1, fc);
+inline std::array<Eig, 2> diagonalise(const SpectatorCZSystem& S, const Basis& B, const std::vector<Coupling>& cpl, double f1, double fc, double ramp = 0) {
+    const auto sp = spectra(S, f1, fc, ramp);
     std::array<Eig, 2> out;
     for (int p = 0; p < 2; ++p) {
         auto& e = out[std::size_t(p)];
@@ -447,11 +451,11 @@ inline SpectatorCZResult simulate_cz_spectators(const SpectatorCZSystem& S, cons
     const bool cheb = S.propagator == SpectatorPropagator::chebyshev || (S.propagator == SpectatorPropagator::automatic && int(B.states[0].size() + B.states[1].size()) > 300);
     auto step = [&](double s, double tau, std::vector<std::vector<cplx>>& vs) {
         if (cheb) {
-            const auto sp = spectra(S, f1_at(s), fc_at(s));
+            const auto sp = spectra(S, f1_at(s), fc_at(s), s);
             const std::array<Sparse, 2> H = {sparse_block(B, sp, cpl, 0), sparse_block(B, sp, cpl, 1)};
             for (int c = 0; c < nc; ++c) chebyshev_evolve(H[std::size_t(d0.block[std::size_t(c)])], vs[std::size_t(c)], tau);
         } else {
-            const auto eig = diagonalise(S, B, cpl, f1_at(s), fc_at(s));
+            const auto eig = diagonalise(S, B, cpl, f1_at(s), fc_at(s), s);
             for (int c = 0; c < nc; ++c) evolve(eig[std::size_t(d0.block[std::size_t(c)])], vs[std::size_t(c)], tau);
         }
     };

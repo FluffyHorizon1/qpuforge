@@ -10,6 +10,14 @@ The two control-line hard gates (gate_drive_crosstalk, gate_coupler_t1) must eit
 * have Passed in LastTest.log with a GATE_VIOLATION line and an expected_fail: line.
 
 gate_lines_measure must be registered, and either disabled the same way or Passed.
+
+In a sanitizer build (the three control-line tests DISABLED) the reduced trio
+(gate_lines_measure_reduced, gate_drive_crosstalk_reduced, gate_coupler_t1_reduced) must be
+registered, enabled and labelled slow, or the sanitizer coverage of the gates is gone. The PR
+asan job excludes slow, so by default the reduced trio is only reported if it ran. With
+--require-reduced-run (sanitizers-nightly) each of the three must have Passed in LastTest.log,
+and the two reduced hard gates must print GATE_VIOLATION and expected_fail: lines, so a
+nightly run that silently skipped them fails here.
 Other expected_fail tests that appear in the log are reported. They are not required
 to be present, so a partial local ctest still checks the control-line gates.
 """
@@ -24,14 +32,21 @@ HARD_GATES = ("gate_drive_crosstalk", "gate_coupler_t1")
 MEASURE = "gate_lines_measure"
 CONTROL_LINE = HARD_GATES + (MEASURE,)
 SANITIZER_LABEL = "sanitizer_disabled"
+REDUCED_MEASURE = "gate_lines_measure_reduced"
+REDUCED_HARD = ("gate_drive_crosstalk_reduced", "gate_coupler_t1_reduced")
+REDUCED = (REDUCED_MEASURE,) + REDUCED_HARD
+SLOW_LABEL = "slow"
+REQUIRE_REDUCED_RUN = "--require-reduced-run"
 
 # Kept in step with the CMake comment on the DISABLED block.
 SANITIZER_REASON = (
-    "Disabled under -fsanitize (label sanitizer_disabled). There is no sanitizer-safe "
-    "reduced fixture for the control-line budget. gate_lines_measure is about 552 s under "
-    "gcc ASan and is not run in the asan/ubsan or sanitizers-nightly jobs. The hard gates "
-    "read the fixture that measure writes; without that file they are a setup failure and "
-    "print no GATE_VIOLATION. Thresholds are not checked in sanitizer builds."
+    "Disabled under -fsanitize (label sanitizer_disabled). The full three-chip measure is "
+    "about 552 s under gcc ASan and is not run in the asan/ubsan or sanitizers-nightly jobs. "
+    "The hard gates read the fixture that measure writes; without that file they are a setup "
+    "failure and print no GATE_VIOLATION. A reduced fixture (BF-49 and GF-97, same mesh and "
+    "the same 10 % / 10x literals) is registered as gate_lines_measure_reduced, "
+    "gate_drive_crosstalk_reduced and gate_coupler_t1_reduced, labelled slow, so only "
+    "sanitizers-nightly runs it. Thresholds are unchanged."
 )
 
 
@@ -146,6 +161,27 @@ def interesting_lines(output):
     return lines
 
 
+def check_ran(name, hard, heading, ran, errors, sections):
+    """Require CTest Passed; a hard gate also needs GATE_VIOLATION and expected_fail: lines."""
+    status, output = ran.get(name, (None, ""))
+    if status != "Passed":
+        errors.append(f"{name} expected CTest Passed, found {status or 'no LastTest.log entry'}")
+    lines = interesting_lines(output)
+    if hard:
+        if not any(line.startswith("GATE_VIOLATION") for line in lines):
+            errors.append(f"{name} Passed without a GATE_VIOLATION line")
+        if not any(line.startswith("expected_fail:") for line in lines):
+            errors.append(f"{name} Passed without an expected_fail: line")
+    sections.append(f"### `{name}` ({heading})")
+    sections.append("")
+    sections.append(f"- CTest: {status or 'not in LastTest.log'}.")
+    if hard:
+        sections.append("- Thresholds are **not** met. A green result is the expected failure, pending the scs-bot geometry.")
+    for line in lines:
+        sections.append(f"- `{line}`")
+    sections.append("")
+
+
 def format_report(sections):
     lines = [
         "## Expected-fail gates",
@@ -162,12 +198,19 @@ def format_report(sections):
 
 
 def main(argv):
-    build_dir = argv[1] if len(argv) > 1 else "."
+    flags = [a for a in argv[1:] if a.startswith("--")]
+    positional = [a for a in argv[1:] if not a.startswith("--")]
+    unknown = [f for f in flags if f != REQUIRE_REDUCED_RUN]
+    if unknown or len(positional) > 1:
+        return fail(f"usage: expected_fail_summary.py [{REQUIRE_REDUCED_RUN}] [build_dir]")
+    require_reduced_run = REQUIRE_REDUCED_RUN in flags
+    build_dir = positional[0] if positional else "."
     build_dir = os.path.abspath(build_dir)
     # Read the log first. `ctest --show-only` reinitialises Testing/Temporary/LastTest.log
     # and would wipe the run we are summarising.
     log_path = os.path.join(build_dir, "Testing", "Temporary", "LastTest.log")
     ran = parse_last_test_log(log_path)
+    log_existed = os.path.isfile(log_path)
     try:
         tests = load_tests(build_dir)
     except (OSError, json.JSONDecodeError, RuntimeError) as exc:
@@ -217,32 +260,58 @@ def main(argv):
             sections.append(f"- `{name}`: not run (Disabled). Labels: {labels}.")
         sections.append("")
 
+        # The reduced trio is the sanitizer coverage of the control-line gates. It must be
+        # registered and enabled; with --require-reduced-run it must also have run.
+        missing_reduced = [name for name in REDUCED if name not in by_name]
+        if missing_reduced:
+            errors.append("sanitizer build: reduced trio not registered: " + ", ".join(missing_reduced))
+        for name in REDUCED:
+            test = by_name.get(name)
+            if test is None:
+                continue
+            if is_disabled(test):
+                errors.append(f"sanitizer build: {name} is DISABLED; the reduced trio must run under -fsanitize")
+            if SLOW_LABEL not in labels_of(test):
+                errors.append(f"sanitizer build: {name} is missing the {SLOW_LABEL} label")
+        present_reduced = [name for name in REDUCED if name in by_name and not is_disabled(by_name[name])]
+        if require_reduced_run:
+            if not log_existed:
+                errors.append(f"{REQUIRE_REDUCED_RUN}: no {log_path}")
+            for name in present_reduced:
+                if name in ran:
+                    continue
+                errors.append(f"{REQUIRE_REDUCED_RUN}: {name} did not run (no LastTest.log entry)")
+        for name in present_reduced:
+            if not require_reduced_run and name not in ran:
+                sections.append(
+                    f"- `{name}`: not run in this job (label {SLOW_LABEL} excluded); "
+                    "sanitizers-nightly runs it."
+                )
+                continue
+            if name not in ran:
+                continue  # already reported as an error above
+            hard = name in REDUCED_HARD
+            heading = "reduced hard gate under -fsanitize, expected_fail" if hard else "reduced fixture measure under -fsanitize"
+            check_ran(name, hard, heading, ran, errors, sections)
+        if present_reduced and sections[-1] != "":
+            sections.append("")
+    elif require_reduced_run:
+        errors.append(
+            f"{REQUIRE_REDUCED_RUN} needs a sanitizer build (the control-line gates DISABLED); "
+            "the reduced trio is not registered otherwise"
+        )
+
     if enabled_control:
         if not os.path.isfile(log_path):
             errors.append(f"enabled control-line gates have no {log_path}")
         for name in enabled_control:
-            status, output = ran.get(name, (None, ""))
-            if status != "Passed":
-                errors.append(f"{name} expected CTest Passed, found {status or 'no LastTest.log entry'}")
-            lines = interesting_lines(output)
-            if name in HARD_GATES:
-                if not any(line.startswith("GATE_VIOLATION") for line in lines):
-                    errors.append(f"{name} Passed without a GATE_VIOLATION line")
-                if not any(line.startswith("expected_fail:") for line in lines):
-                    errors.append(f"{name} Passed without an expected_fail: line")
-            heading = "hard gate, expected_fail" if name in HARD_GATES else "fixture measure (this entry passes)"
-            sections.append(f"### `{name}` ({heading})")
-            sections.append("")
-            sections.append(f"- CTest: {status or 'not in LastTest.log'}.")
-            if name in HARD_GATES:
-                sections.append("- Thresholds are **not** met. A green result is the expected failure, pending the scs-bot geometry.")
-            for line in lines:
-                sections.append(f"- `{line}`")
-            sections.append("")
+            hard = name in HARD_GATES
+            heading = "hard gate, expected_fail" if hard else "fixture measure (this entry passes)"
+            check_ran(name, hard, heading, ran, errors, sections)
 
     # Other expected_fail tests that actually ran. Informational: do not fail the summary
     # if a partial ctest omitted them.
-    reported = set(CONTROL_LINE)
+    reported = set(CONTROL_LINE) | set(REDUCED)
     for test in tests:
         name = test.get("name")
         if not name or name in reported:

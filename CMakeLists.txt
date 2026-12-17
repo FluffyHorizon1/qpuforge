@@ -72,6 +72,13 @@ enable_testing()
 # Built with QPUFORGE_COMPILE_OPTIONS via the target helper above, so dropping the flag fails this test.
 add_test(NAME fp_contract COMMAND test_fp_contract)
 set_tests_properties(fp_contract PROPERTIES LABELS unit)
+# Issue #86: fixture tests for the expected-fail summary and the reproducibility policy.
+# No build of qpuforge; the scripts and tests/data/ci_tools are enough.
+add_test(NAME ci_tools_expected_fail COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ci_tools.py expected_fail)
+add_test(NAME ci_tools_masking COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ci_tools.py masking)
+add_test(NAME ci_tools_policy COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_ci_tools.py policy)
+set_tests_properties(ci_tools_expected_fail ci_tools_masking ci_tools_policy PROPERTIES LABELS unit
+                     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 # CLI guards (not validation checks): `--version` / `-V` print the project version, and the usage text lists them.
 add_test(NAME cli_version COMMAND qpuforge_cli --version)
 add_test(NAME cli_version_short COMMAND qpuforge_cli -V)
@@ -369,6 +376,8 @@ list(APPEND QPUFORGE_TESTS "materials:unit")
 list(APPEND QPUFORGE_TESTS "flux_line:pulse")
 # q36 CZ with spectator qubits (docs/design/cz-spectators.md): decoupled limit, Landau-Zener, opt-in term; reads a copy of results/cz_cache.json
 list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
+# q36 follow-ups (#85): simultaneous neighbouring CZ and flux-tail spectator effect; the opt-in term at Ls = 4 (slow, below); each reads a copy of results/cz_cache.json
+list(APPEND QPUFORGE_TESTS "cz_spectator_followups:pulse" "cz_spectator_ls4:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
 foreach(t ${QPUFORGE_TESTS})
@@ -378,10 +387,10 @@ foreach(t ${QPUFORGE_TESTS})
   add_test(NAME ${name} COMMAND test_qpuforge ${name})
   set_tests_properties(${name} PROPERTIES LABELS ${label} FAIL_REGULAR_EXPRESSION "FAIL ")
 endforeach()
-# Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators runs its reduced mode, the
-# same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
+# Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators and cz_spectator_followups run
+# their reduced mode, the same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-  set_tests_properties(cz_spectators PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
+  set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
 endif()
 # End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
@@ -494,13 +503,12 @@ if(NOT OpenMP_CXX_FOUND)
 endif()
 target_compile_definitions(test_layout_gates PRIVATE QPUFORGE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # Sanitizer builds: CI passes -fsanitize in CMAKE_CXX_FLAGS (there is no project sanitizer option).
-# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). There is
-# no sanitizer-safe reduced fixture yet, so it is not run under -fsanitize. The two hard gates read
-# the fixture that measure writes; running them without that file is a setup failure, prints no
-# GATE_VIOLATION, and would fail the asan/ubsan and sanitizers-nightly jobs. All three tests are
-# still registered under -fsanitize, with the same commands, labels, regex and timeouts, but
-# DISABLED, and labelled sanitizer_disabled for that reason. Normal gcc, clang and werror keep
-# them enabled. Thresholds do not change.
+# gate_lines_measure is the full three-chip control-line budget (~552 s under gcc ASan). It stays
+# disabled under -fsanitize, and so do the two hard gates that read its fixture. A reduced fixture
+# (measure-reduced / crosstalk-reduced / coupler_t1-reduced: BF-49 and GF-97, the same mesh and the
+# same 10 % / 10x literals) is registered only in sanitizer builds and labelled slow, so the PR
+# asan job skips it and sanitizers-nightly runs it. Normal gcc, clang and werror keep the full
+# three enabled and do not register the reduced trio. Thresholds do not change.
 # The `slow` label from PR #69 is appended to gate_lines_measure below. Regular jobs run
 # `ctest -LE smoke`, which still includes `slow`, so the measure runs there. PR sanitizer jobs
 # exclude `slow`; sanitizers-nightly includes `slow` and is kept off these tests by DISABLED,
@@ -527,12 +535,30 @@ set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;
 set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1"
                      FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
 if(_qpuforge_gate_lines_sanitizer)
-  # Reason: no sanitizer-safe reduced fixture (see the comment above). Label sanitizer_disabled.
-  # Do not put "smoke" or "slow" in this label: ctest -LE treats labels as regexes, and the
-  # regular jobs exclude smoke while still running these tests.
+  # The full three-chip measure stays disabled under -fsanitize (too slow for the asan jobs).
+  # The reduced fixture below is the sanitizer coverage: same mesh, same 10 % / 10x literals,
+  # BF-49 and GF-97 only. It is labelled slow, so the PR asan job (`ctest -LE 'smoke|slow'`)
+  # does not run it. sanitizers-nightly runs `ctest -LE smoke` and does.
+  # Do not put "smoke" or "slow" in the sanitizer_disabled label: ctest -LE treats labels as
+  # regexes, and the regular jobs exclude smoke while still running the full tests.
   set_tests_properties(gate_lines_measure gate_drive_crosstalk gate_coupler_t1 PROPERTIES DISABLED TRUE)
   set_property(TEST gate_lines_measure gate_drive_crosstalk gate_coupler_t1
                APPEND PROPERTY LABELS sanitizer_disabled)
+
+  set(QPUFORGE_GATE_LINES_REDUCED ${CMAKE_CURRENT_BINARY_DIR}/gate_lines_measure_reduced.txt)
+  add_test(NAME gate_lines_measure_reduced COMMAND test_layout_gates measure-reduced ${QPUFORGE_GATE_LINES_REDUCED})
+  add_test(NAME gate_drive_crosstalk_reduced COMMAND test_layout_gates crosstalk-reduced ${QPUFORGE_GATE_LINES_REDUCED})
+  add_test(NAME gate_coupler_t1_reduced COMMAND test_layout_gates coupler_t1-reduced ${QPUFORGE_GATE_LINES_REDUCED})
+  # Release, 2 threads, BF-49 + GF-97: 173 s on 14 Dec 2026 (the full three-chip
+  # measure is the ~552 s gcc-ASan figure). 1800 s leaves room for asan.
+  set_tests_properties(gate_lines_measure_reduced PROPERTIES LABELS "gate;layout;measure;lines;slow"
+                       FIXTURES_SETUP gate_lines_reduced FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
+  set_tests_properties(gate_drive_crosstalk_reduced PROPERTIES
+                       LABELS "gate;expected_fail;hard;layout;crosstalk;slow"
+                       FIXTURES_REQUIRED gate_lines_reduced PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+  set_tests_properties(gate_coupler_t1_reduced PROPERTIES
+                       LABELS "gate;expected_fail;hard;layout;coupler_t1;slow"
+                       FIXTURES_REQUIRED gate_lines_reduced PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
 endif()
 
 
@@ -602,13 +628,13 @@ endif()
 # sanitizer job runs the full set, including these. Threshold: more than about 60 s in the
 # main CI gcc job (run 46312271970 on 9b3b54d, 29 Nov 2026). APPEND so existing labels
 # (unit, qec, pulse, layout, ...) are kept.
-# gate_lines_measure is labelled `slow` (long measure). Under -fsanitize it is registered but
-# DISABLED and labelled sanitizer_disabled (no sanitizer-safe reduced fixture; the hard gates
-# need the fixture file). Regular jobs run `ctest -LE smoke`, so `slow` does not drop the
-# measure there. Neither the PR asan job nor sanitizers-nightly runs these three: nightly
-# includes `slow`, and DISABLED is what keeps it off them.
+# gate_lines_measure is labelled `slow` (long measure). Under -fsanitize the full three are
+# registered but DISABLED and labelled sanitizer_disabled. The reduced fixture is also labelled
+# slow and is registered only in sanitizer builds, so regular jobs never see it, the PR asan
+# job excludes it, and sanitizers-nightly runs it. Regular jobs run `ctest -LE smoke`, so `slow`
+# does not drop the full measure there.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
-             cz_spectators pulse_cz determinism surgery_joint
+             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
              APPEND PROPERTY LABELS slow)
 if(TEST gate_lines_measure)
   set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)

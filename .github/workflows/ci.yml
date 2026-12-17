@@ -1,7 +1,7 @@
 name: CI
 
 on:
-  push:
+  push: { branches: [main] }
   pull_request:
   # nightly end-to-end smoke runs (scheduled workflows only run on the default branch)
   schedule:
@@ -14,13 +14,16 @@ on:
 permissions:
   contents: read
 
-# schedule and workflow_dispatch are the only events that run sanitizers-nightly.
-# They use their own group and are not cancelled. A job-level group would not
-# survive cancellation of this workflow run. Push and pull_request stay in the
-# ci group and still cancel an older run of the same ref.
+# A pull request is grouped by its number, and a newer run of that pull
+# request cancels the older one. A push to main is grouped by the ref and
+# is not cancelled. Schedule and workflow_dispatch use their own nightly
+# group, so a push to main does not replace a waiting nightly and does not
+# wait behind one. Those runs are not cancelled. Pull-request branches do
+# not also trigger this workflow on push, so those two events do not share
+# a group.
 concurrency:
-  group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('sanitizers-nightly-{0}', github.ref) || format('ci-{0}-{1}', github.workflow, github.ref) }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('nightly-{0}', github.ref) || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-test:
@@ -297,7 +300,11 @@ jobs:
           #   parallel_windows: the Phase Gamma group (about 47 s in Release). On
           #     adac29f the coverage job's Test step timed it out at the 600 s cap
           #     (run 49171007403, job 151261605454). Same exclusion as streaming_uf.
-          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows)$"
+          #   cz_spectator_followups: the #85 spectator follow-ups (about 17 s in Release,
+          #     single-threaded pulse propagation); at -O0 --coverage its first section
+          #     alone took over 400 s locally, so it would hit the 600 s cap. The PR
+          #     sanitizer jobs still run it (reduced mode).
+          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups)$"
         run: |
           # Per-test TIMEOUT properties beat `ctest --timeout`, so rewrite them to the
           # 600 s cap. parallel_windows is in COVERAGE_EXCLUDE: it exceeded this cap at -O0.
@@ -350,7 +357,7 @@ jobs:
             echo "- ctest labels \`smoke\` and \`slow\` (same as the PR sanitizer jobs; \`slow\` from #69)"
             echo "- gate_lines fixture cluster: gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1"
             echo "- fill-proof strip gates: gate_ground_strip, gate_strip_measure"
-            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows"
+            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows, cz_spectator_followups"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
@@ -369,8 +376,9 @@ jobs:
   # unchanged and still skip the schedule. Timeout stays 90 minutes (already enough
   # for the full set on main 9b3b54d, ~54 min wall for asan-gcc with -j2); raise only
   # this job if a later slow test needs more room. gate_lines_measure, gate_drive_crosstalk
-  # and gate_coupler_t1 are registered but DISABLED under -fsanitize (label
-  # sanitizer_disabled: no sanitizer-safe reduced fixture), so they do not run here.
+  # and gate_coupler_t1 stay DISABLED under -fsanitize. The reduced fixture
+  # (gate_lines_measure_reduced and the two hard gates, label slow) runs here
+  # because this job does not exclude slow. The PR asan job does.
   sanitizers-nightly:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: asan+ubsan nightly (${{ matrix.compiler }})
@@ -431,10 +439,11 @@ jobs:
         working-directory: build
         run: ctest -j2 -LE smoke --output-on-failure --timeout 2400
 
+      # --require-reduced-run: fail unless the reduced gate trio actually ran under ASan/UBSan.
       - name: Expected-fail gate summary
         if: success()
         working-directory: build
-        run: python3 ../tools/expected_fail_summary.py .
+        run: python3 ../tools/expected_fail_summary.py --require-reduced-run .
 
   # End-to-end review programs (alpha1_v11_review, beta1_review --smoke) against the committed CZ cache.
   # Scheduled / manual only: with a stale cache they re-calibrate (minutes).

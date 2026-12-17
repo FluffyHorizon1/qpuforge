@@ -1,7 +1,8 @@
 # Design note: lattice surgery
 
 Status: implemented in `include/qpuforge/surgery.hpp` and merged into `main` in PR #21 (Phase Gamma, ROADMAP.md).
-Joint and correlated decoding, routing strips and the chip account were added in PR #30.
+Joint and correlated decoding, routing strips and the chip account were added in PR #30. Correlated union-find
+decoding with a hardware cost model, the circuit-level fault distance and routes with bends were added in PR #95.
 Study: `examples/surgery_study.cpp`, results in `results/surgery_study.{txt,json}`.
 
 ## Goal
@@ -47,7 +48,98 @@ strip is merged with both patches for the rounds of the measurement, and it is r
 - Each strip row adds d data qubits and d measure qubits (d = 5: a strip of 3 has 20 more qubits than adjacent
   patches). It adds no rounds: the measurement still takes d merged rounds, whatever the strip length.
 
-Strips are straight. A route with a bend, or one that passes other patches, is not built (see Limitations).
+**Routes with bends.** A region can be the union of several rectangles (`SurgeryRegion::more`, `SurgeryRect`). Each
+rectangle has the boundary type of its outer edges: by orientation for a patch (top and bottom X, sides Z), or the
+merge's type along every outer edge of a routing rectangle (Z for a ZZ merge, X for XX), whatever its direction.
+`region_faces` takes every face next to the region and decides by how many of its four data are inside:
+
+| Data inside | Face | Rule |
+|---|---|---|
+| 4 | bulk | kept |
+| 2, side by side | on a straight edge | kept if it is of the edge's type |
+| 1 | convex corner | dropped; refused when both edges are of one type T and the face is T, because the corner data qubit would then be in one T face and in no face of the other type, so that a single T error there is a logical |
+| 3 | concave corner | kept with weight 3 when both edges are of the face's type, dropped when they are of the other; refused when the two edges differ |
+| 2, diagonal | a pinch | refused |
+
+A rectangle gets the faces it always had (the test compares 432 rectangles, any origin, sizes 1 to 6, with the rule of
+PR #21). `make_surgery_lattice` also refuses a merged region with a hole, which would hold one logical qubit more, and
+a route that meets a patch across a side of the wrong type, where the seam faces would be of the other type. Two
+builders use this:
+
+- **S route.** `surgery_parity(d, type, a, b, rounds, gap, shift)` moves B sideways by `shift` (even) data columns for
+  ZZ, rows for XX, so that the route bends twice: A's seam side opens into a band `gap` deep that spans both patches
+  and enters B. `shift = 0` is the straight strip, circuit for circuit. The study uses shift d + 1: B one patch width
+  and one column across.
+- **U route.** `surgery_parity_bus(d, type, a, b, rounds, apart, depth)` places A and B side by side `apart` columns
+  apart for ZZ (stacked for XX) and merges them through a bus `depth` deep along their bottom sides (right sides). With
+  the straight strip between them as well, the same two patches have both parity measurements on one lattice.
+- Corners that the rule refuses are notched: `notch_corners` leaves the corner data qubit out, which leaves two convex
+  corners with faces of the other type and a concave corner with a weight-3 face. With even patch origins and odd
+  sizes the ZZ S needs no notch and the XX S two. Each U needs one: its bus is 2d + `apart` wide, an odd number, so
+  one of its two far corners always has the wrong parity.
+- The conserved product (X_A X_B through a ZZ route, Z_A Z_B through XX) needs the route qubits that close the patches'
+  logical strings. `route_path` finds the shortest path of route data qubits, through faces of the other type, between
+  the two faces on which the patches' logicals end, and checks that the closed string commutes with every face.
+
+At d = 3 with a band or bus 3 deep: the ZZ S has 39 data and 77 qubits, no weight-3 face and no notch; the XX S 37 data,
+four weight-3 faces and two notches; the ZZ and XX U 38 data, two weight-3 faces and one notch. Every shape has
+commuting faces and one logical qubit, and the product of its new faces of the merge's type is, as an operator, the
+product of the two patch logicals next to the seam (tests at d = 3 and 5).
+
+**CZ order in a route.** Every face keeps the patches' CZ order unless changed here (X faces NW NE SW SE, Z faces
+NW SW NE SE). A hook error, an ancilla fault after the second CZ, spreads to the data of the last two: horizontal X
+pairs and vertical Z pairs, which in a patch lie across its logical of the same type. In a horizontal ZZ band with B
+moved d + 1 or more across (the study's S), some columns of the band have both its top and its bottom edge open, so the
+merged region's Z logical can run straight down across the band and a Z hook covers two of its qubits at once. With
+the patches' order the conserved product X_A X_B, which crosses the band, then has fault distance (g + 1)/2 for a band
+g deep instead of d (see Results); an XX band is the same with X and Z exchanged. With a smaller shift no column
+crosses the band straight, and the distance with the patches' order is larger (XX at d = 3, a band 3 deep shifted 2:
+3).
+
+`orient_route_hooks` (`SurgerySchedule::hook_aware_routes`, on by default; a straight region is never changed) can
+give the faces of the merge's type in a route the other order (Z faces of a ZZ route NW NE SW SE, X faces of an XX
+route NW SW NE SE) where the CZ steps allow it:
+
+- Every order used starts NW and ends SE. Two neighbouring faces of different types then meet both shared qubits in the
+  same order and at different steps, so the stabilisers are measured as before.
+- The one constraint left: two faces of one type on an anti-diagonal, (A+1, B) and (A, B+1), share the data qubit (A, B)
+  and must have the same shape, or they reach it at the same step.
+- Faces linked along anti-diagonals through data of the region form chains (`route_free_chains`). A chain can change
+  only if none of its faces is a patch's own face, whose order is fixed.
+
+Turning a chain's hooks lengthens the crossing of a band, but where the route is narrow the other way the turned hooks
+shorten that crossing instead. Beside a patch, from the corner between the patches to the far side of a bus, the merged
+region is only d wide, and with every free chain of an XX U bus 5 deep turned, the conserved product at d = 3 had
+fault distance 2 instead of 3. So the free chains are turned only if that raises the merged region's distance in a
+model with hooks (`hook_distance`), and otherwise every face keeps the patches' order:
+
+- A fault of the model is an error of the merge's type on one data qubit of the merged region, or the hook of one
+  weight-4 face of that type (errors on the data of its last two CZ steps; the hooks of smaller faces equal a single
+  data error times the face). The faces of the other type see them.
+- The distance is the fewest faults that flip a logical of the merged code and no face: the shortest odd cycle of
+  `surgery_fault_distance`, against each logical in turn (a basis from the GF(2) kernel of the faces). Time plays no
+  part: it is a model of the merged rounds only, and only errors of the merge's type have hooks that change.
+- For the conserved product of every chip case in the tests (d = 3: straight strip, S and U, ZZ and XX, both orders)
+  the model gives the circuit-level fault distance, and so it does for every route of the study's section 5d(b), which
+  prints both (see Results).
+
+Whether the free chains are turned depends on the route's shape and depth:
+
+- In the study's S (B moved d + 1 across) a band d deep takes the turned orders, which raise the distance of the
+  conserved product from (d + 1)/2 to d. A band 2d − 1 deep already reaches d with the patches' orders and keeps them.
+- The study's U buses, d and 2d − 1 deep, keep the patches' orders: turning their free chains does not raise the model
+  distance (equal with a bus d deep; with 2d − 1, equal for the ZZ U at d = 3 and lower in the other three cases). Their
+  conserved product then has fault distance (g + 1)/2 for a bus g deep, and a bus 2d − 1 deep gives the full distance.
+- At some even depths turning a U does raise it: an XX bus d + 1 = 6 deep at d = 5 goes from 3 to 4, and takes the
+  turned orders.
+- Over every subset of the free chains of every S and U route at d = 3 and 5 (U every depth from 3 to 2d + 1, S every
+  odd depth in that range and every shift from 2 to 2d), none gives a larger model distance than the choice made
+  (study, section 5d(a)).
+
+An exhaustive search over every 4-step order of every route face, with the patches' faces fixed, finds no valid
+assignment that turns the hooks of the U's bus between the patches (test `surgery_bends`, d = 3, a bus 3 deep); the
+same search finds one for the S. `surgery_patch_orders` rebuilds an experiment with the patches' order everywhere, for comparison;
+only the order of the CZ steps differs, so the classical record is the same.
 
 ## Schedules
 
@@ -145,7 +237,7 @@ twirled T1/T_phi with state-aware decoherence, coherent-ZZ windows, control erro
 and enumerates every single fault once with `enumerate_faults` (`surgery_faults`). To get everything from one
 enumeration, each observable is appended to the detector list as an extra detector and split off again, so a fault
 carries the decoded detectors it flips and a mask of the observables it flips. A run decodes the detectors of one Pauli
-type, the type of its observables. There are five decoders (`SurgeryDecoder`, `qpuforge surgery --decoder`):
+type, the type of its observables. There are six decoders (`SurgeryDecoder`, `qpuforge surgery --decoder`):
 
 - **Separate matching** (`Separate`, the default). One detector error model (`build_dem`) and one exact matching
   decoder (`MatchingDecoder`) per observable. The graphs have the same detectors; parallel edges merge differently
@@ -165,10 +257,22 @@ type, the type of its observables. There are five decoders (`SurgeryDecoder`, `q
   edge e that shares mechanisms with o is lowered to log((1 − p)/p) with p = p(e and o) / p(o), the probability of e
   given that o fired. Pass 2 is exact matching on the joint graph with those weights (`decode_scaled`, the routine
   that re-weights edges for heralds). Weights are only lowered, never raised, and the edge masks are not changed.
+- **Correlated union-find** (`CorrelatedUF`, the same setup). The same two passes with union-find in the second as well:
+  the lowered weights become the edge lengths of that call (`decode_scaled` with `DecodeMethod::UnionFind`), each
+  edge once with its smallest factor. No shortest paths or matching are left, so both passes are the algorithm of the
+  real-time candidate (`union-find-decoder.md`).
 
 **Mechanisms that flip more than two decoded detectors** (hyperedges) are handled as before in every decoder: they are
-left out of the graph and their total probability is reported (`hyperedge_p`). The correlated decoder does use
+left out of the graph and their total probability is reported (`hyperedge_p`). The correlated decoders do use
 mechanisms that flip up to two detectors of each type, which the single-type graphs see only as two unrelated edges.
+
+**Fault distance.** `surgery_fault_distance(faults, n_det, k)` is the smallest number of single-fault mechanisms of
+the noise model that together flip observable k and no decoded detector. In the decoders' graph (detectors and one
+boundary vertex, each mechanism its own edge, so that parallel edges with different masks stay apart) such a set is a
+cycle with odd observable parity. The distance is the length of the shortest one, found by a breadth-first search over
+(vertex, parity) from every vertex, and the function returns the mechanisms of one shortest cycle. Hyperedges are left
+out and counted, as in every graph; with the qubits that join at a merge prepared just in time the study has none. A
+uniform-weight decoding test shows only that single faults are corrected; this gives the distance itself.
 
 ## Monte Carlo
 
@@ -184,6 +288,23 @@ the list the shots whose prediction differs, the shots it fixes and the shots it
 the list the shots whose prediction differs (`differ_with`). It also returns the mean decode time per shot, which is
 wall time and the only field that is not reproducible. `run_surgery_frame(M, shots,
 seed, decoder)` is the same run with one decoder; its default is separate matching.
+
+`run_surgery_uf_profile` decodes the shots of `run_surgery_decoders` again, with the operation counters of
+`unionfind.hpp` on, for joint union-find and correlated union-find. It turns the counts into clock cycles with the two
+hardware models of `streaming-union-find-fpga.md` (`UFCostModel`: serial block RAM, and parallel cluster growth, both at
+250 MHz):
+
+- Each shot is one window, decoded after its last round (the final data readout).
+- A pass without defects costs the model's `empty` cycle.
+- The re-weighting between the passes costs one cycle per correlation-table entry applied (one write of an edge
+  length).
+
+The result holds histograms of the cycles per shot. With an idle decoder these are the reaction time of
+`parallel-window-union-find.md`: from the arrival of the last round until the corrections are known. It also holds the
+decision time of the final round when the shots of a block of `kFrameBlock` follow each other, one operation's duration
+apart, with the decoder starting idle at each block. The counts and cycles are integers, and the stream of each block
+runs in order on one thread from an idle decoder (its latencies rounded to whole cycles), so the result does not depend
+on the thread count. It is a model of a design, not a measurement of one.
 
 ## Chips
 
@@ -264,12 +385,63 @@ placement of control lines, no cell layout and no mask for these chips.
   Z_T is wrong in 5.80 % ± 0.07 of runs just in time against 6.44 % ± 0.08 as soon as possible.
 - Chip account (`surgery_routing`): two adjacent d = 5 patches on Beta-1 physics have 109 qubits (55 data), 188
   couplers, 13 feedlines and 432 lines, 8 design frequencies and 16 CZ frequency pairs, and no collision.
-- The thread-count determinism digest covers every decoder on the same shots and their pairwise differences, a routed
-  XX measurement, and the setups (fault count, ops delayed just in time, the as-soon-as-possible margin, the compiled
-  length and the joint graph).
-- Command line (CTest): `qpuforge surgery --decoder` with each decoder and with `all` decodes shots and prints every
-  decoder it ran; inputs it cannot run (`--input 0`, `--input 0+`, a CNOT on |++⟩ read out in Z) are usage errors
-  (exit 1).
+- Correlated union-find and its cost profile (`surgery_joint`). In the shot-by-shot recount the decoder is called
+  directly on the joint graph's union-find decoder, with the lowered weights merged there (each edge once, its smallest
+  factor below 1); every tally of `run_surgery_decoders` matches. For the d = 3 ZZ measurement and CNOT in both bases it
+  is wrong less often than joint union-find on the same 10,000 shots and differs from both joint union-find and
+  correlated matching in some shots. `run_surgery_uf_profile` on the same shots has as many shots wrong as the two
+  union-find decoders of `run_surgery_decoders`, every histogram counts every shot once, and the correlated decoder
+  costs more cycles than joint union-find on average. A second shot-by-shot recount, outside the profile, gives every
+  cycle and stream histogram of both cost models, with a re-weighting charge of 3 cycles an entry (so that the charge
+  shows), and in every shot its counted decodes predict what those decoders predict; the serial decoder falls behind
+  on some shots, so the stream's queue is exercised.
+  Without noise every pass costs the model's one `empty` cycle, nothing is re-weighted and the stream equals the
+  cycles. Without the correlation tables the decoder and the profile refuse to run.
+- Fault distance (`surgery_joint`, `surgery_bends`). On hand-made graphs: a three-edge cycle through the boundary
+  gives 3 and its three mechanisms; a parallel edge without the observable gives 2; a mechanism that flips the
+  observable and no detector gives 1; no odd cycle gives −1; a hyperedge is left out and counted; an odd triangle away
+  from the boundary gives 3, and a pentagon not connected to it 5 (2 with a parallel edge of the other parity). On
+  the Beta-1 chip every observable of the d = 3 ZZ measurement and CNOT, in both bases, has distance 3, and each path
+  returned in the route cases is that many mechanisms that flip no decoded detector and the observable.
+- Routes with bends (`surgery_bends`, 35 checks).
+  - The faces of 432 rectangles (origins 0 to 3 and 0 to 2, sizes 1 to 6) equal those of the rule of PR #21, written
+    out in the test. The straight XX region written as a union of A, strip and B has the faces of the rectangle.
+  - Refused, each with its reason: a pinch; a convex corner between two Z boundaries with a Z face (notched, it is
+    accepted, with the weight-3 Z face at the notch); a concave corner between a Z and an X boundary; a type change
+    along a straight edge; a ring with a hole; a ZZ route on the sides of two stacked patches; an XX route below a
+    patch. A cell of a patch cannot be notched.
+  - For the S (ZZ and XX) and the U (ZZ and XX) at d = 3 and 5, including a bus 9 deep: X and Z faces commute, the
+    merged region encodes one logical qubit (GF(2) rank), every data qubit is in a face of each type, the product of
+    the new faces of the merge's type equals the two seam logicals as an operator, and the number of notches is the
+    expected one (0, 2, 1, 1).
+  - Tableau check: 104 experiments. At d = 3, every input of ZZ and XX through an S (band 3, shift 4; band 5, shift 2)
+    and a U (bus 3 between adjacent-column patches; bus 4 between patches 3 apart), and through the first S and U
+    merging from the first round; at d = 5, two inputs per shape. m_ZZ on |01⟩ through an S is 1 and X_A X_B on |+−⟩
+    through a U is 1. Dropping any route qubit from X_A X_B through an S or a U is caught.
+  - Hook-aware orders change only faces of the merge's type in a route (in the S band 3 deep at d = 3, none in the U
+    bus 3 deep), keep each face's first and last CZ (NW, SE), change nothing in a straight region, keep the classical
+    record (`surgery_patch_orders`), and the circuits pass the tableau check with and without them. For 36 routes (at
+    d = 3 the U 3 to 7 deep and the S 3, 5 and 7 deep shifted 2, 4 and 6; at d = 5 the U 6 and 9 deep, the S 5 deep
+    shifted 6 and 9 deep shifted 2; ZZ and XX) the orders used have the largest hook-model distance over every subset
+    of the free chains, never below the patches' orders, and above them in 8 routes, one a U (XX, d = 5, a bus 6
+    deep). The exhaustive search finds no valid hook-turning order for the U bus and one for the S band (d = 3).
+  - Fault distance on the Beta-1 chip at d = 3: straight strip 3 for every observable; S with hook-aware orders 3
+    (|00⟩: m_ZZ, Z_A, Z_B; |++⟩: X_A X_B; XX on |00⟩: Z_A Z_B); S with the patches' orders 2 for X_A X_B; U, bus 3 deep,
+    2 and bus 5 deep 3, for ZZ and XX. For each conserved product the hook model gives the same number.
+  - Shift and bus arguments that cannot be built are refused (odd or negative shift, a bent route through a band 1 deep,
+    a bus 2 deep, an even distance between the patches, a shift or bus on the CNOT, both at once). Straight strips 3
+    and 5 deep (shift 0) give the circuits of `main` before routes with bends, bit for bit: a frozen digest of 112
+    circuits (ZZ and XX on every input, the CNOT on every input and the reference CNOT; d = 3 and 5). The by-name call
+    builds the same bent route as `surgery_parity`.
+- The thread-count determinism digest covers every decoder on the same shots and their pairwise differences, the
+  union-find cost profile (every histogram, value by value), a routed XX measurement, a ZZ measurement through a bus,
+  and the setups (fault count, ops delayed just in time, the as-soon-as-possible margin, the compiled length and the
+  joint graph).
+- Command line (CTest): `qpuforge surgery --decoder` with each decoder (now with `correlated-uf`) and with `all`
+  decodes shots and prints every decoder it ran; inputs it cannot run (`--input 0`, `--input 0+`, a CNOT on |++⟩ read
+  out in Z) are usage errors (exit 1). `--shift 4 --gap 3` (ZZ) and `--bus 3` (XX on |00⟩) pass the tableau check;
+  an odd shift, a bus 2 deep, a shift with a bus, either on the CNOT, and a bent route through a band 1 deep are usage
+  errors.
 
 ## Results
 
@@ -325,6 +497,40 @@ mean decode time per shot on one thread (wall time, indicative only):
   against 14.5 µs; with Alpha-1 v1.1 physics 509 µs against 37 µs). The second pass rebuilds shortest paths over the
   defects and the ends of every re-weighted edge for each shot. As it stands it is an offline reference, not a
   real-time candidate: a 12-round CNOT lasts 9 µs.
+
+### Union-find decoders on a hardware cost model
+
+Section 4b decodes the shots of section 2 again with joint union-find and correlated union-find, with the operation
+counters on (`run_surgery_uf_profile`), and turns the counts into cycles at 250 MHz with the two models of
+`streaming-union-find-fpga.md`: serial (block RAM, one operation at a time) and parallel growth (one cell per vertex
+and edge). Each shot is one window, decoded after its last round; its cycles are the reaction time of
+`parallel-window-union-find.md` (from the arrival of the final data readout until the corrections are known, with an
+idle decoder). The stream is the decision time of the final round when the shots of a block of 1024 follow each other,
+one operation per duration. Correlated union-find at d = 5, in cycles:
+
+| d = 5 | Rounds | Operation | Parallel growth: mean / p99.9 / max | Serial: mean / p99.9 / max | Serial, stream mean | Table entries per shot |
+|---|---|---|---|---|---|---|
+| Alpha-1 v1.1, ZZ on \|00⟩ | 7 | 1701 | 184 / 507 / 789 | 2632 / 16,294 / 40,252 | 476,680 | 34.4 |
+| Alpha-1 v1.1, CNOT on \|00⟩ | 12 | 2885 | 430 / 894 / 1211 | 10,877 / 38,107 / 84,796 | 4,089,830 | 78.8 |
+| Beta-1, ZZ on \|00⟩ | 7 | 1351 | 114 / 385 / 621 | 1165 / 9485 / 41,344 | 3749 | 21.0 |
+| Beta-1, XX on \|++⟩ | 7 | 1347 | 115 / 384 / 620 | 1170 / 9672 / 27,578 | 3844 | 21.1 |
+| Beta-1, CNOT on \|00⟩ | 12 | 2285 | 256 / 647 / 1164 | 4028 / 21,160 / 72,705 | 893,990 | 48.0 |
+| Beta-1, CNOT on \|++⟩ | 12 | 2285 | 256 / 633 / 1017 | 3998 / 20,039 / 62,467 | 874,769 | 48.5 |
+
+- **On the parallel-growth model correlated union-find keeps up with room to spare.** Every shot of every point
+  (d = 3 and 5, both chips, 1,600,000 shots) is decoded within 1211 cycles (4.84 µs), and the mean is at most 0.15 of
+  the operation's duration. A d = 5 CNOT with Beta-1 physics (12 rounds, 9.14 µs) takes 256 cycles (1.02 µs) on
+  average and 1164 (4.66 µs) at most. The stream adds nothing: the decoder is idle again before the next operation.
+- It costs 1.9–2.6 times the cycles of joint union-find on that model (Beta-1, d = 5 CNOT: 256 against 108): two
+  passes, and the re-weighting, 21–79 correlation-table entries per shot at d = 5 (one cycle each).
+- **On the serial model it does not keep up at d = 5.** Its mean is 0.18–3.77 of the operation's duration over the 16
+  points, above 1 for every Alpha-1 v1.1 point at d = 5 and for the Beta-1 CNOT at d = 5 (4028 cycles against 2285).
+  In a stream the queue then grows through the block (mean decision time 894,000 cycles, 3.6 ms, for the Beta-1
+  CNOT). The Beta-1 ZZ and XX at d = 5 keep up on average (1165 against 1351 cycles), but their tail makes the stream
+  mean about three times the cycle mean (3749 and 3844 cycles).
+- The whole operation is decoded at once after its last round. A windowed decoder that starts while the rounds
+  arrive would have less left to do at the end; that is not modelled here. It is a model of a design: the counts are
+  those of the software decoder, the cycle costs are the two models' stated assumptions, and nothing was synthesised.
 
 ### Routing strips
 
@@ -436,10 +642,23 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
 
 ## Limitations
 
-- The patches are placed on a fixed lattice per protocol (stacked for ZZ, side by side for XX, an L for the CNOT).
-  Routing strips are straight and as wide as the patches, and the two strips of the CNOT have the same length; there
-  is no route with a bend or around other patches, and no general router.
-- Corrections are applied in post-processing; real-time feed-forward is not modelled.
+- The patches are placed on a fixed lattice per protocol (stacked for ZZ, side by side for XX, an L for the CNOT, and
+  for a bent route an S or a U of two patches). Routes are as wide as the patches. The two strips of the CNOT are
+  straight and have the same length; the CNOT has no bent route. There is no route around other patches, no route
+  with more than two bends and no general router.
+- A U bus of odd depth keeps the patches' CZ orders, and no 4-step CZ order turns the hooks of its bus between the
+  patches (exhaustive search at d = 3, a bus 3 deep), so its conserved product has fault distance (g + 1)/2 for a bus
+  g deep: the full distance needs a bus 2d − 1 deep. A schedule with more CZ steps per round, or a different order
+  inside the patches during the merge, was not tried. The choice of orders rests on a model of the merged rounds with single data errors
+  and hooks; the circuit-level fault distance agreed with it wherever both were computed, and the orders are checked by
+  the tableau and in the Monte Carlo, not on hardware.
+- The rules for bent regions are those that the protocol builders need. A region with more than two patches, a route
+  along a patch's whole side and beyond in both directions, or a route of rectangles that overlap with different edge
+  types is not covered by a test.
+- Corrections are applied in post-processing; real-time feed-forward is not modelled. Section 4b gives, for one
+  decoder unit on a cost model, the time after the last round until a whole operation's corrections are known (its
+  reaction time); the operation is decoded as one batch, not in windows, and the time from that decision to a gate
+  that uses it is not modelled.
 - The merge runs for d rounds by default whatever the strip length, so the error of the merge outcome grows with the
   strip (see Results). More merged rounds protect the outcome but expose the logical that crosses the strip for longer
   (5c: at d = 5 through a strip of 5, 9 merged rounds lower the ZZ outcome's error from 0.32 % to 0.09 % and raise
@@ -449,9 +668,10 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   observables it keeps the most likely class. No edge of the study's graphs has mixed masks (d = 3 and 5, every strip;
   with the joining qubits prepared as soon as possible at most 3 edges per graph did, with a probability below 1e-7),
   so only the hand-made test exercises this.
-- The correlated decoder's first pass is union-find, not matching; weights are lowered and never raised; the edge
-  masks are not updated; and it is 7–15 times slower than joint matching (see Results). It has not been tried with a
-  union-find second pass.
+- The correlated decoders' first pass is union-find, not matching; weights are lowered and never raised; the edge
+  masks are not updated. Correlated matching is 7–15 times slower than joint matching (see Results). The cycle counts
+  of correlated union-find are those of the software decoder under the two stated cost models: nothing was synthesised,
+  and the re-weighting cost (one cycle per table entry) is an assumption.
 - Mechanisms that flip more than two decoded detectors stay out of every graph. With the joining qubits prepared just
   in time the study has none (`hyperedge_p` and `routing[].hyperedge_p` in its JSON are 0); prepared as soon as
   possible, the CNOT's coherent-ZZ twirls left a few in the Z-basis model, of total probability 1.2e-6 at d = 3 and

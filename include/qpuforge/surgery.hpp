@@ -274,8 +274,10 @@ struct SurgerySchedule {
     // Routes with bends: give the faces of the merge's type in the route the other CZ order (Z faces of a ZZ route
     // NW NE SW SE, X faces of an XX route NW SW NE SE) wherever the CZ steps allow it, so that their hook errors run
     // along the band instead of across it, if that raises the merged region's fault distance in a model with hooks
-    // (surgery_detail::orient_route_hooks; it does for an S band, not for a U bus). Off, or where it does not: every
-    // face keeps the patches' order. Straight merged regions (no route rectangles) are never changed.
+    // (surgery_detail::orient_route_hooks). Whether it does depends on the route's shape and depth: it does for an S
+    // band d deep with B moved d + 1 across, not for one 2d - 1 deep (the patches' orders already give d), nor for a
+    // U bus d or 2d - 1 deep, but for some buses of even depth (XX, d = 5, a bus 6 deep). Off, or where it does not:
+    // every face keeps the patches' order. Straight merged regions (no route rectangles) are never changed.
     bool hook_aware_routes{true};
 };
 
@@ -1964,8 +1966,9 @@ inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::u
 // length, the smaller factor kept when an edge comes twice). Latency: the time from the arrival of the last round to
 // the end of the decode, with the decoder idle when the shot starts (latency = cycles), and in a continuous stream
 // where the shots of one block (kFrameBlock) follow each other, one operation every Compiled::duration_ns, the
-// decoder's queue carried from shot to shot (as run_stream_profile's stream). Everything is an integer count, so the
-// result does not depend on the thread count. Needs prepare_surgery(..., correlated = true).
+// decoder's queue carried from shot to shot (as run_stream_profile's stream). The counts and cycles are integers, and
+// the stream of each block runs in order on one thread from an idle decoder (its latencies rounded to whole cycles),
+// so the result does not depend on the thread count. Needs prepare_surgery(..., correlated = true).
 struct SurgeryUFProfile {
     using Hist = StreamProfile::Hist;                 // value -> number of shots
     long shots{0};

@@ -296,7 +296,7 @@ SURGERY_SECTIONS = (
                                                              'hook_model_patch_orders', 'hook_model_used', 'experiments', 'failed')),
     ('bends_hook_model', ('op', 'd', 'route', 'depth', 'shift'), ('free_chains', 'patch_orders', 'all_turned', 'best_subset', 'used')),
     ('bends', ('op', 'inputs', 'd', 'route', 'depth'), ('seed', 'qubits', 'rounds', 'duration_ns', 'detectors', 'fault_mechanisms', 'hyperedge_faults',
-                                                        'hyperedge_p', 'fault_distance')),
+                                                        'hyperedge_p', 'fault_distance', 'hook_model')),
 )
 
 

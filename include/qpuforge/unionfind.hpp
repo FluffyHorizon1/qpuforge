@@ -406,8 +406,8 @@ private:
 // already committed are dropped). The correction edges that touch the first `commit` rounds of the window are
 // committed: their logical bits enter the prediction and their far ends are toggled in the carried syndrome. The
 // rest is discarded and the window moves on by `commit` rounds. The last window commits everything. The decoder
-// needs window > commit, so that a committed edge never reaches past the window (edges span at most one round).
-// See docs/design/streaming-union-find.md.
+// needs window - commit at least the longest edge span (one round in the memory experiments here), so that a
+// committed edge never reaches past the window. See docs/design/streaming-union-find.md.
 struct StreamScratch {
     std::vector<UFScratch> uf;                     // one per window: a scratch caches its graph's edge lengths
     std::vector<std::uint8_t> syn, lsyn, orig;    // carried syndrome; scratch; the syndrome as measured (parallel layout)
@@ -419,6 +419,7 @@ struct StreamScratch {
     std::vector<std::uint8_t> cleared;             // per window: 0 no defects, 1 cleared by the pre-decoder alone, 2 union-find ran
     double window_s_max{0}, window_s_sum{0};       // wall-clock time per window decode, this call
     int windows{0};
+    int residual{0};                               // detectors the last decode left uncleared (0: the correction clears the syndrome)
 };
 
 // Layout of a parallel-window ("sandwich") streaming decoder (Skoric et al., Nature Communications 14, 7040 (2023);
@@ -428,7 +429,10 @@ struct StreamScratch {
 // depend on each other and can be decoded at the same time. Seam windows hold the G rounds between two consecutive
 // commit regions (and the rounds after the last one); both of their time boundaries are closed (edges into the
 // committed regions are dropped), they decode the syndrome left by the first layer's commits, and they commit
-// everything. A seam depends only on the two first-layer windows beside it.
+// everything. A seam depends only on the two first-layer windows beside it. The constructor refuses a buffer or gap
+// shorter than the longest edge span (one round here), and a seam in which a detector that lost an edge at the seam's
+// closed time boundary reaches no boundary vertex: its share of a chain crossing that boundary could not be cleared.
+// That happens when the detector graph has no spatial boundary in the seam's rounds, e.g. with measurement errors only.
 struct ParallelWindows {
     int commit{0}, buffer{0}, gap{0};
 };
@@ -461,6 +465,10 @@ public:
         if (int(det_round.size()) != n_det) throw std::runtime_error("StreamingUnionFind: det_round size");
         R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
         span_ = longest_span(edges, det_round);
+        // a committed edge (it touches the first `commit` rounds) must end inside the window
+        if (window - commit < span_)
+            throw std::runtime_error("StreamingUnionFind: an edge spans " + std::to_string(span_) + " rounds, so the window needs window - commit >= " +
+                                     std::to_string(span_) + " (got window " + std::to_string(window) + ", commit " + std::to_string(commit) + ")");
         std::vector<Spec> specs;
         for (int t = 0;; t += C_) {
             const bool last = t + W_ > R_;
@@ -475,7 +483,7 @@ public:
     // seams, in time order.
     template <class EdgeList>
     StreamingUnionFind(int n_det, const EdgeList& edges, const std::vector<int>& det_round, const ParallelWindows& p)
-        : N_(n_det), W_(p.commit + 2 * p.buffer), C_(p.commit), B_(p.buffer), G_(p.gap), parallel_(true), round_(det_round), glob_(n_det, edges) {
+        : N_(n_det), W_(0), C_(p.commit), B_(p.buffer), G_(p.gap), parallel_(true), round_(det_round), glob_(n_det, edges) {
         // buffer >= 1: an edge committed by a first-layer window (it touches the commit region) stays inside that window;
         // gap >= 1: seams are not empty. Both must also be at least the longest edge span S (edge-span check below): an
         // edge that touches a commit region reaches at most S rounds out of it, so it stays inside the window's buffer
@@ -487,13 +495,15 @@ public:
             throw std::runtime_error("StreamingUnionFind: an edge spans " + std::to_string(span_) + " rounds, so parallel windows need buffer and gap >= " + std::to_string(span_) +
                                      " (got buffer " + std::to_string(p.buffer) + ", gap " + std::to_string(p.gap) + ")");
         R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
+        W_ = int(std::min<long long>(std::numeric_limits<int>::max(), (long long)p.commit + 2LL * p.buffer));
+        // a commit, buffer or gap longer than the shot gives the same windows as one of R + 1 rounds: lay out with those,
+        // so that no sum below can overflow
+        const int C = std::min(p.commit, R_ + 1), B = std::min(p.buffer, R_ + 1), G = std::min(p.gap, R_ + 1);
         std::vector<Spec> a, specs;
-        for (int k = 0;; ++k) {
-            const int c0 = k * (p.commit + p.gap);
-            if (c0 > R_) break;
-            const int c1 = std::min(c0 + p.commit, R_ + 1);
+        for (int c0 = 0; c0 <= R_; c0 += C + G) {
+            const int c1 = std::min(c0 + C, R_ + 1);
             // both time boundaries open; the syndrome as measured; no dependency
-            a.push_back({std::max(0, c0 - p.buffer), std::min(R_ + 1, c1 + p.buffer), c0, c1, true, true, true, -1, -1});
+            a.push_back({std::max(0, c0 - B), std::min(R_ + 1, c1 + B), c0, c1, true, true, true, -1, -1});
             if (c1 > R_) break;
         }
         specs = a;
@@ -621,6 +631,7 @@ public:
             const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             ws.window_s_max = std::max(ws.window_s_max, dt); ws.window_s_sum += dt; ++ws.windows;
         }
+        ws.residual = int(std::count(ws.syn.begin(), ws.syn.end(), std::uint8_t(1)));
         return parity;
     }
 
@@ -669,17 +680,18 @@ private:
         const int n_det = N_;
         struct E { int a, b; bool obs; double p; };
         std::vector<std::vector<std::pair<int, int>>> in_window(glob_.edge.size());   // global edge -> (window, local edge)
-        // local end of an edge (a, b; b < 0 the boundary) in window s: (la, lb) with -1 the boundary vertex, or dropped
+        // an edge (a, b; b < 0 the boundary) in window s: 1 kept, with local ends (la, lb), -1 the boundary vertex; 0 no
+        // end in the window; 2 cut: one end inside (la), the other in a closed region, so the edge is dropped
         auto map_edge = [&](const Spec& s, const std::vector<int>& local, int a, int b, int& la, int& lb) {
             bool ina = false, inb = false;
             const int pa = place(round_[std::size_t(a)], s, ina);
             const int pb = b < 0 ? 1 : place(round_[std::size_t(b)], s, inb);
-            if (pa == 2 || pb == 2) return false;     // an end in a closed region
-            if (pa != 0 && pb != 0) return false;     // neither end in the window
+            if (pa != 0 && pb != 0) return 0;
+            if (pa == 2 || pb == 2) { la = pa == 0 ? local[std::size_t(a)] : local[std::size_t(b)]; return 2; }
             la = pa == 0 ? local[std::size_t(a)] : -1;
             lb = pb == 0 ? local[std::size_t(b)] : -1;
             if (la < 0) std::swap(la, lb);
-            return true;
+            return 1;
         };
         for (const Spec& s : specs) {
             Win w; w.t = s.t; w.e = s.e; w.c0 = s.c0; w.c1 = s.c1; w.dep0 = s.dep0; w.dep1 = s.dep1; w.original = s.original;
@@ -687,29 +699,35 @@ private:
             std::vector<int> local(std::size_t(n_det), -1);
             for (int d = 0; d < n_det; ++d) if (round_[std::size_t(d)] >= s.t && round_[std::size_t(d)] < s.e) { local[std::size_t(d)] = int(w.glob.size()); w.glob.push_back(d); }
             std::vector<E> le;
+            const int nl = int(w.glob.size());
+            std::vector<std::uint8_t> cut(std::size_t(nl), 0);   // lost an edge to a closed side
             for (const auto& e : edges) {
                 int la = -1, lb = -1;
-                if (map_edge(s, local, e.a, e.b, la, lb)) le.push_back({la, lb, e.obs, e.p});
+                const int m = map_edge(s, local, e.a, e.b, la, lb);
+                if (m == 1) le.push_back({la, lb, e.obs, e.p});
+                else if (m == 2) cut[std::size_t(la)] = 1;
             }
-            w.uf = UnionFindDecoder(int(w.glob.size()), le);
-            const int nl = int(w.glob.size());
-            // seam-connectivity check: a window whose time boundaries are both closed must be able to clear any syndrome
-            // left in it, and a part of its graph with no edge to the boundary can clear only an even number of defects
+            w.uf = UnionFindDecoder(nl, le);
+            // seam-connectivity check: in a window with both time boundaries closed, a detector cut off at a closed
+            // boundary can be left an odd share of a chain that crosses it (a first-layer window's commit toggles it), so
+            // its part of the graph must reach the boundary vertex: union-find cannot clear an odd cluster that reaches no
+            // boundary. A part without such a detector is a whole component of the detector graph, whose parity is even.
             if (!s.past_open && !s.future_open) {
                 std::vector<int> up(std::size_t(nl) + 1);
                 for (int v = 0; v <= nl; ++v) up[std::size_t(v)] = v;
                 auto root = [&](int v) { while (up[std::size_t(v)] != v) { up[std::size_t(v)] = up[std::size_t(up[std::size_t(v)])]; v = up[std::size_t(v)]; } return v; };
                 for (const auto& e : w.uf.edge) up[std::size_t(root(e.u))] = root(e.v);
                 for (int v = 0; v < nl; ++v)
-                    if (root(v) != root(nl))
+                    if (cut[std::size_t(v)] && root(v) != root(nl))
                         throw std::runtime_error("StreamingUnionFind: the seam window of rounds " + std::to_string(s.t) + " to " + std::to_string(s.e - 1) +
-                                                 " has a part of its graph with no edge to the boundary (detector " + std::to_string(w.glob[std::size_t(v)]) + "), so a syndrome left there could not be cleared");
+                                                 " has a part of its graph with no edge to the boundary (detector " + std::to_string(w.glob[std::size_t(v)]) +
+                                                 ", cut off at the seam's closed time boundary), so a syndrome left there could not be cleared");
             }
             // the window's edge of each global edge (heralds), and each vertex's boundary edge (pre-decoder)
             for (std::size_t g = 0; g < glob_.edge.size(); ++g) {
                 const auto& ge = glob_.edge[g];
                 int la = -1, lb = -1;
-                if (!map_edge(s, local, ge.u, ge.v == N_ ? -1 : ge.v, la, lb)) continue;
+                if (map_edge(s, local, ge.u, ge.v == N_ ? -1 : ge.v, la, lb) != 1) continue;
                 const int k = w.uf.edge_index(la, lb);
                 if (k >= 0) in_window[g].push_back({int(win_.size()), k});
             }

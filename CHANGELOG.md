@@ -72,6 +72,17 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- Tests for the q36 follow-ups (#85, refs #36), label `pulse`, on the Alpha-1 v1.1 pair 5-1 from the committed cache:
+  group `cz_spectator_followups` (simultaneous CZ on the neighbouring pair 4-7, with spectator 4 following its own
+  interaction flux; the flux-tail spectator effect on spectator 8, with the step error of a 1e-3 / 200 ns tail from
+  `flux_line_eps_eff`; in both the decoupled limit reproduces `simulate_cz`) and group `cz_spectator_ls4` (the opt-in
+  term's recipe at Ls = 4, checked against `cz_spectator_term` at Ls = 3 and against
+  `results/cz_spectator_level_convergence.txt`; also labelled `slow`). Both have the sanitizer reduced mode of
+  `cz_spectators`. Runtimes (g++ 14.2, Release, 8 threads): 17 s and 13 s; reduced mode 14 s and 16 s.
+  The coverage job excludes `cz_spectator_followups` (COVERAGE_EXCLUDE): at -O0 it would pass the 600 s cap.
+- `spectator.hpp`: `SpectatorQubit::flux_q_move` (default 0, parked): the spectator qubit's extra flux at the flat top,
+  following the pair pulse's ramps, to model a simultaneous CZ on the spectator's own pair. With 0 every result is
+  the same bits; `spectra` and the internal `diagonalise` take the ramp fraction as a defaulted argument.
 - CI: a report-only `coverage (gcc)` job in `.github/workflows/ci.yml`. It is a separate gcc Debug
   build with `--coverage` at `-O0` (no sanitizers), runs `ctest -LE 'smoke|slow' -j$(nproc)` (the
   same exclusion as the PR sanitizer jobs; the `slow` label is from #69; ubuntu-24.04 runners

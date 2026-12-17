@@ -4356,6 +4356,201 @@ static void test_cz_spectators() {
     std::error_code ec; std::filesystem::remove(cache, ec);
 }
 
+// q36 follow-ups (issue #85, docs/design/cz-spectators.md "Follow-ups"): what test_cz_spectators leaves out. Pulses come
+// from the committed cache; nothing is calibrated here. Both groups have the reduced mode of test_cz_spectators
+// (QPUFORGE_SANITIZER_REDUCED, set by CMake for sanitizer builds): the same checks on fewer points.
+struct SpectatorFixture {
+    ChipDesign D0;
+    ChipReport R0;
+    std::vector<CZCalibration> c0;
+    explicit SpectatorFixture(const std::string& tag)
+        : D0(load_design(std::string(QPUFORGE_SOURCE_DIR) + "/designs/alpha1-v11/alpha1_v11.json")), R0(analyze(D0)) {
+        const std::string cache = temp_path(tag + "_cz_cache.json");
+        std::filesystem::copy_file(std::string(QPUFORGE_SOURCE_DIR) + "/results/cz_cache.json", cache, std::filesystem::copy_options::overwrite_existing);
+        c0 = calibrate_chip_cz(D0, R0, false, cache);
+        std::error_code ec; std::filesystem::remove(cache, ec);
+    }
+    const auto& qr(int id) const { return R0.q[std::size_t(D0.index_of(id))]; }
+    double g12_of(int a, int b) const { for (const auto& c : c0) if ((c.a == a && c.b == b) || (c.a == b && c.b == a)) return c.g12_MHz * 1e-3; return 0.0; }
+    const CZCalibration* calib(int mover, int target) const { for (const auto& c : c0) if (c.mover == mover && c.target == target) return &c; return nullptr; }
+    // spectator id behind its own coupler next to the mover (anchor 0, qubit 5) or the target (anchor 1, qubit 1) of the pair 5-1
+    SpectatorQubit spec(int id, int anchor) const {
+        const int a = anchor == 0 ? 5 : 1;
+        return make_spectator(id, anchor, qr(a).f01, qr(a).alpha, qr(id).f01, qr(id).alpha, D0.coupler, g12_of(a, id));
+    }
+};
+
+// (A) a simultaneous CZ on a neighbouring pair: the neighbour's qubit follows the pair pulse's ramps to its own calibrated
+//     interaction flux (SpectatorQubit::flux_q_move; its partner and CZ coupler are not simulated);
+// (B) the flux-tail spectator effect: the mover's and coupler's flux steps carry the fractional error that flux_line_eps_eff
+//     gives for a tail (the q18 quasi-static model), and the spectator sees the distorted pulse.
+// In both the decoupled limit has to reproduce simulate_cz, and the defaults stay as they were.
+static void test_cz_spectator_followups() {
+    std::puts("[pulse] q36 follow-ups (#85): simultaneous neighbouring CZ, flux-tail spectator effect");
+    const bool reduced = std::getenv("QPUFORGE_SANITIZER_REDUCED") != nullptr;
+    const double dt = reduced ? 0.4 : 0.1;
+    if (reduced) std::puts("  reduced mode (sanitizer build): ramp step 0.4 ns, quarter flat top in the decoupled limits");
+    auto t_lap = std::chrono::steady_clock::now();
+    auto lap = [&](const char* what) {
+        const auto t = std::chrono::steady_clock::now();
+        std::printf("  (%s: %.1f s)\n", what, std::chrono::duration<double>(t - t_lap).count());
+        t_lap = t;
+    };
+    const SpectatorFixture F("spectator_followups");
+    // pair 5-1 (mover 5.99, target 5.11 GHz) is the gate. Pair 4-7 (mover 4 at 5.93 GHz) shares no qubit with it, and 4 is the
+    // target-side neighbour of qubit 1, so the two CZs can run at the same time; spectator 8 (5.29 GHz) is the strongest mover-side one.
+    const CZCalibration* C = F.calib(5, 1);
+    const CZCalibration* Cn = F.calib(4, 7);
+    CHECK(C != nullptr && Cn != nullptr, "Alpha-1 v1.1 has the pairs 5-1 and 4-7");
+    if (!C || !Cn) return;
+    const CZSystem Sp = cz_system_of(*C, F.qr(5).alpha, F.qr(1).alpha, F.D0.coupler);
+    const CZPulse P = C->pulse;
+    CZPulse P1 = P;                                          // the pulse of the decoupled limits
+    if (reduced) P1.t_flat = 0.25 * P.t_flat;
+    const auto r1 = simulate_cz(Sp, P1, dt);
+    // One spectator in the opt-in term's truncation (Ls = 3, Lsc = 4, levels summing to at most 7).
+    auto term_system = [&](const SpectatorQubit& s) {
+        SpectatorCZSystem S; S.pair = Sp; S.spec = {s}; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7;
+        return S;
+    };
+
+    // (A) simultaneous CZ on the neighbouring pair 4-7: spectator 4 (anchor: the target, qubit 1) goes to its interaction flux
+    {
+        const double move = Cn->pulse.flux1_int;
+        // (A1) decoupled limit: wherever the neighbour goes, the pair block is simulate_cz's, in both spectator states
+        {
+            SpectatorCZSystem S; S.pair = Sp; S.spec = {F.spec(4, 1)}; S.spec[0].flux_q_move = move; S.Ls = 2; S.Lsc = 2; S.spectator_coupling = 0;
+            S.propagator = SpectatorPropagator::dense;
+            const auto r = simulate_cz_spectators(S, P1, dt);
+            double dF = 0, dL = 0, dP = 0;
+            for (std::size_t s = 0; s < r.fid_sigma.size(); ++s) {
+                dF = std::max(dF, std::abs(r.fid_sigma[s] - r1.fidelity)); dL = std::max(dL, std::abs(r.leak_sigma[s] - r1.leakage));
+                dP = std::max(dP, std::abs(r.cphase_sigma[s] - r1.cphase));
+            }
+            std::printf("  neighbour CZ, decoupled: dim %d, |dF| %.1e |dleak| %.1e |dphase| %.1e rad\n", S.dim(), dF, dL, dP);
+            CHECK(dF < 1e-10 && dL < 1e-10 && dP < 1e-8, "decoupled spectator moving by %.4f Phi0 vs simulate_cz: %.1e %.1e %.1e", move, dF, dL, dP);
+        }
+        // (A2) the deviation falls with the coupling scale (the designed exchange null kept), with the neighbour moving; the pulse
+        // is carried over with the crossing shift of each scale (without it the deviation is a static detuning, 1e-1 at 0.1)
+        {
+            double prev = 1, first = 0; bool mono = true;
+            for (double lam : {0.1, 0.001}) {
+                auto S = term_system(F.spec(4, 1)); S.spec[0].flux_q_move = move; S.spectator_coupling = lam;
+                const auto rl = simulate_cz_spectators(S, carry_pulse(S, P1), dt);
+                const double dev = std::max({std::abs(rl.fid_sigma[0] - r1.fidelity), std::abs(rl.fid_sigma[1] - r1.fidelity), std::abs(rl.cphase_sigma[1] - r1.cphase)});
+                std::printf("  neighbour CZ, couplings x %.3f: largest deviation from simulate_cz %.2e\n", lam, dev);
+                mono = mono && dev < prev; prev = dev; if (first == 0) first = dev;
+            }
+            CHECK(mono && prev < 2e-5 && prev < 0.05 * first, "deviation must fall with the coupling scale with the neighbour moving (first %.2e, last %.2e)", first, prev);
+        }
+        // (A3) the physical chip: the neighbour parked, moving by half its excursion, and moving by all of it (its own CZ). The pulse
+        // is carried over once, with the crossing shift of the parked system (the shift is the same to 5 digits with the neighbour at its
+        // excursion: spectator 4 sits behind the target, not next to the mover).
+        {
+            const CZPulse Pc = carry_pulse(term_system(F.spec(4, 1)), P);
+            auto run = [&](double f) {
+                auto sq = F.spec(4, 1); sq.flux_q_move = f * move;
+                return simulate_cz_spectators(term_system(sq), Pc, dt);
+            };
+            const auto rp = run(0), rh = run(0.5), rm = run(1);
+            auto show = [](const char* tag, const SpectatorCZResult& r) {
+                std::printf("  spectator 4 %-12s register error %.4e, leakage %.4e, pair-block leakage %.4e / %.4e (spectator in 0 / 1), ZZ-phase excess %+.3e rad\n",
+                            tag, r.err_2q_equiv, r.leak_full, r.leak_sigma[0], r.leak_sigma[1], r.zz_phase_excess[0]);
+            };
+            show("parked", rp); show("half-moved", rh); show("moving (CZ)", rm);
+            CHECK(rp.err_2q_equiv < 2e-3 && rm.err_2q_equiv < 2e-3 && rm.leak_full < 2e-3, "register error with the neighbour parked / moving %.2e / %.2e", rp.err_2q_equiv, rm.err_2q_equiv);
+            CHECK(std::abs(rm.err_2q_equiv - rp.err_2q_equiv) < 0.1 * rp.err_2q_equiv, "a simultaneous neighbouring CZ changes the register error by %.2e (under 10 %% of %.2e)",
+                  rm.err_2q_equiv - rp.err_2q_equiv, rp.err_2q_equiv);
+            const double d1 = std::abs(rh.zz_phase_excess[0] - rp.zz_phase_excess[0]), d2 = std::abs(rm.zz_phase_excess[0] - rp.zz_phase_excess[0]);
+            std::printf("  conditional-phase change with the neighbour moving: half %.2e, full %.2e rad\n", d1, d2);
+            CHECK(d2 > 1e-6 && d2 > d1, "the neighbour's motion shows in the mover-spectator conditional phase and grows with the excursion (%.2e, %.2e)", d1, d2);
+        }
+    }
+    lap("A");
+
+    // (B) flux-tail spectator effect on spectator 8 (the strongest mover-side one), both flux steps scaled by 1 + eps
+    {
+        FluxLineSpec tail; tail.enabled = true; tail.tails.push_back({1e-3, 200.0});
+        const double eps_tail = flux_line_eps_eff(tail, P.t_flat);
+        std::printf("  tail 1e-3 * exp(-t / 200 ns): effective step error %.3e over the %.1f ns hold\n", eps_tail, P.t_flat);
+        FluxLineSpec none; none.enabled = true;
+        CHECK(flux_line_eps_eff(none, P.t_flat) == 0, "no tail, no offset: no step error");
+        auto distort = [](CZPulse p, double eps) { p.flux1_int *= 1 + eps; p.fluxc_on *= 1 + eps; return p; };
+        // (B1) decoupled spectator: the tailed pulse gives the single-CZ result at the same tail
+        {
+            SpectatorCZSystem S; S.pair = Sp; S.spec = {F.spec(8, 0)}; S.Ls = 2; S.Lsc = 2; S.spectator_coupling = 0; S.propagator = SpectatorPropagator::dense;
+            const CZPulse Pt = distort(P1, eps_tail);
+            const auto rt = simulate_cz_spectators(S, Pt, dt);
+            const auto rs = simulate_cz(Sp, Pt, dt);
+            double dF = 0, dL = 0;
+            for (std::size_t s = 0; s < rt.fid_sigma.size(); ++s) { dF = std::max(dF, std::abs(rt.fid_sigma[s] - rs.fidelity)); dL = std::max(dL, std::abs(rt.leak_sigma[s] - rs.leakage)); }
+            std::printf("  tail, decoupled spectator: |dF| %.1e |dleak| %.1e (single-CZ error with the tail %.2e)\n", dF, dL, 1 - rs.fidelity);
+            CHECK(dF < 1e-10 && dL < 1e-10, "decoupled limit with a flux tail vs simulate_cz: %.1e %.1e", dF, dL);
+            const auto r0 = simulate_cz(Sp, P, dt), r0t = simulate_cz(Sp, distort(P, eps_tail), dt);   // the full calibrated pulse
+            CHECK(1 - r0t.fidelity > 1 - r0.fidelity, "the tail costs the single CZ fidelity (%.2e vs %.2e)", 1 - r0t.fidelity, 1 - r0.fidelity);
+        }
+        // (B2) coupled spectator: what the tail adds on top of the pair-only tail error
+        {
+            const auto S = term_system(F.spec(8, 0));
+            const CZPulse Pc = carry_pulse(S, P);
+            auto run = [&](double eps) { return simulate_cz_spectators(S, distort(Pc, eps), dt); };
+            const auto r_none = run(0.0), r_tail = run(eps_tail);
+            auto show = [](double eps, const SpectatorCZResult& r) {
+                std::printf("  spectator 8, eps %.1e: register error %.3e, spectator share (error - pair block) %.3e, leakage share %.3e, ZZ-phase excess %+.4e rad\n", eps,
+                            r.err_2q_equiv, r.err_2q_equiv - r.err_2q_sigma[0], r.leak_full - r.leak_sigma[0], r.zz_phase_excess[0]);
+            };
+            show(0.0, r_none); show(eps_tail, r_tail);
+            const double share0 = r_none.leak_full - r_none.leak_sigma[0], share1 = r_tail.leak_full - r_tail.leak_sigma[0];
+            CHECK(share0 > CZModel::leak_limit, "spectator 8 leaks %.2e per CZ without a tail (the channel of cz-spectators.md finding 4)", share0);
+            CHECK(std::abs(share1 - share0) < 0.25 * share0, "the tail leaves the spectator leakage share where it was: %.2e -> %.2e", share0, share1);
+            CHECK(r_tail.err_2q_equiv > r_none.err_2q_equiv, "the tail raises the register error (%.2e -> %.2e)", r_none.err_2q_equiv, r_tail.err_2q_equiv);
+            const double dzz = std::abs(r_tail.zz_phase_excess[0] - r_none.zz_phase_excess[0]);
+            CHECK(dzz < 1e-4, "the tail moves the mover-spectator conditional phase by %.2e rad only", dzz);
+        }
+    }
+    lap("B");
+    // defaults: a spectator built by make_spectator is parked (flux_q_move = 0), so every system of test_cz_spectators is unchanged
+    CHECK(F.spec(8, 0).flux_q_move == 0 && F.spec(4, 1).flux_q_move == 0 && SpectatorQubit{}.flux_q_move == 0, "spectators are parked by default");
+}
+
+// (C) the opt-in budget term at Ls = 4, against the level-convergence study (results/cz_spectator_level_convergence.txt):
+// cz_spectator_term's own recipe (anchor 0, Lsc = 4, levels summing to at most Ls + 4) with the spectator level count as a parameter.
+static void test_cz_spectator_ls4() {
+    std::puts("[pulse] q36 follow-ups (#85): opt-in spectator term at Ls = 4");
+    const bool reduced = std::getenv("QPUFORGE_SANITIZER_REDUCED") != nullptr;
+    const double dt_ls4 = reduced ? 0.4 : CZModel::dt_ns;
+    if (reduced) std::puts("  reduced mode (sanitizer build): the Ls = 3 / Ls = 4 comparison at 0.4 ns, committed reference values not compared");
+    const SpectatorFixture F("spectator_ls4");
+    const CZCalibration* C = F.calib(5, 1);
+    CHECK(C != nullptr, "Alpha-1 v1.1 has the pair 5-1");
+    if (!C) return;
+    const double am = F.qr(5).alpha;
+    const CZSystem Sp = cz_system_of(*C, am, F.qr(1).alpha, F.D0.coupler);
+    const CZPulse P = C->pulse;
+    auto term_at = [&](int Ls, double step, double* err_ctrl) {
+        SpectatorCZSystem S; S.pair = Sp; S.Ls = Ls; S.Lsc = 4; S.max_excitations = Ls + 4;
+        S.spec.push_back(F.spec(8, 0));
+        const auto r = simulate_cz_spectators(S, carry_pulse(S, P), step);
+        const double leak = std::max(0.0, r.leak_full - r.leak_sigma[0]), err2 = std::max(0.0, r.err_2q_equiv - r.err_2q_sigma[0]);
+        if (err_ctrl) *err_ctrl = std::max(0.0, err2 - leak);
+        return leak;
+    };
+    const auto ref = cz_spectator_term(Sp, P, 0, F.qr(5).f01, am, F.qr(8).f01, F.qr(8).alpha, F.D0.coupler, F.g12_of(5, 8));
+    double e3 = 0, e4 = 0;
+    const double l3 = term_at(3, CZModel::dt_ns, &e3);
+    CHECK(std::abs(l3 - ref.leak) < 1e-12 && std::abs(e3 - ref.err_ctrl) < 1e-12, "the recipe at Ls = 3 is cz_spectator_term (%.6e vs %.6e)", l3, ref.leak);
+    const double l4 = term_at(4, dt_ls4, &e4), l3s = reduced ? term_at(3, dt_ls4, nullptr) : l3;
+    std::printf("  opt-in term per CZ, spectator 8: leakage Ls=3 %.4e -> Ls=4 %.4e (%.2fx), err_ctrl Ls=4 %.3e%s\n", l3, l4, l3s / l4, e4, reduced ? " (both Ls at 0.4 ns)" : "");
+    CHECK(l4 > 0 && l4 < l3s && l3s / l4 > 2 && l3s / l4 < 3.2, "going from Ls = 3 to Ls = 4 lowers the term's leakage 2.6x (ratio %.2f)", l3s / l4);
+    CHECK(e4 >= 0 && e4 < 1e-5, "the non-leakage part of the term stays negligible at Ls = 4 (%.2e)", e4);
+    if (!reduced) {
+        // results/cz_spectator_level_convergence.txt: term leak 4.130258e-04 (Ls=3), 1.594692e-04 (Ls=4); term err 6.140e-07 (Ls=4)
+        CHECK(std::abs(l3 / 4.130258e-4 - 1) < 2e-3, "Ls=3 term leakage %.6e vs the committed study 4.130258e-04", l3);
+        CHECK(std::abs(l4 / 1.594692e-4 - 1) < 2e-3, "Ls=4 term leakage %.6e vs the committed study 1.594692e-04", l4);
+        CHECK(std::abs(e4 / 6.140e-7 - 1) < 0.02, "Ls=4 term error %.4e vs the committed study 6.140e-07", e4);
+    }
+}
+
 // q17 (docs/design/q17-q18-feasibility.md): FEM reference cross-check scaffold. Importers for Elmer and Palace
 // exports, the qpuforge.fem_crosscheck.v0 format, and the model-vs-reference deviation, which is reported against the
 // stated tolerance and never enforced. Fixtures in tests/data/fem are SYNTHETIC (no solver run); no solver is needed.
@@ -4505,6 +4700,8 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"surgery_routing", test_surgery_routing},
     {"flux_line", test_flux_line},
     {"cz_spectators", test_cz_spectators},
+    {"cz_spectator_followups", test_cz_spectator_followups},
+    {"cz_spectator_ls4", test_cz_spectator_ls4},
     {"fem", test_fem},
 };
 

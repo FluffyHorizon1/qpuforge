@@ -277,9 +277,10 @@ def regen(root, build, tier):
 # The lattice-surgery study at its committed 100000 shots takes over an hour (results/PROVENANCE.md has the command).
 # The full tier runs it in smoke mode (d = 3, strips 1 and 3, 200 shots) and compares, for every entry present in both
 # runs, everything the shot count does not change: the noiseless checks; for each Monte Carlo point (sections 2, 5b and
-# 5c) its circuit, schedule, seed and detector-error-model figures; and the d = 5 chip account of section 6. A listed
-# field missing from either entry fails. Not compared: the logical errors, the decode times and the fabrication Monte
-# Carlo (10 samples in the smoke run, 100 in the committed one).
+# 5c) its circuit, schedule, seed and detector-error-model figures; the seed and schedule of each point of 4b; the
+# geometry, noiseless check, hook-model sweep and fault distances of the routes with bends (5d); and the d = 3 chip
+# account of section 6. A listed field missing from either entry fails. Not compared: the logical errors, the decode
+# times, the cycle counts of 4b and the fabrication Monte Carlo (10 samples in the smoke run, 100 in the committed one).
 SURGERY_POINT_FIELDS = ('rounds', 'duration_ns', 'detectors', 'fault_mechanisms', 'hyperedge_faults', 'hyperedge_p', 'undetectable_logical',
                         'decoded_basis', 'seed', 'qubits', 'data_qubits', 'couplers', 'other_type_detectors', 'joint_edges', 'joint_mixed_edges',
                         'joint_minority_p', 'correlated_edge_pairs', 'joining_qubits', 'joining_ahead_asap_ns', 'duration_asap_ns')

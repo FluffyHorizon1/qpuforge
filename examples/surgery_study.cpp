@@ -10,13 +10,18 @@
 //      observable, for ZZ on |00>, XX on |++>, CNOT on |00> (Z-basis readout) and on |++> (X-basis readout)
 //   3. distance scaling of 2
 //   4. the shots of 2 decoded again with one joint decoder for all observables (matching and union-find) and with the
-//      two-pass correlated decoder: per-observable error, any observable wrong, decode time
+//      two-pass correlated decoder (second pass matching or union-find): per-observable error, any observable wrong,
+//      decode time; 4b: the union-find decoders' operation counts on the same shots, in clock cycles of the two hardware
+//      models of the streaming decoder's FPGA note, against the operation's duration (and the latency of the corrections)
 //   5. routing: the same operations between patches joined through a routing strip of length 3, 5 and 7 (Beta-1
 //      physics): noiseless check, logical error, rounds, duration and qubit footprint against the strip length, also for
 //      the logical that crosses the strip (X_A X_B through a ZZ merge on |++>, Z_A Z_B through an XX merge on |00>);
-//      and the merge outcome against the crossing logical as the number of merged rounds changes (5c)
+//      and the merge outcome against the crossing logical as the number of merged rounds changes (5c); routes with bends
+//      (5d): S-shaped routes between offset patches and a bus below two side-by-side patches, their geometry, noiseless
+//      check, circuit-level fault distance per observable and logical error, against straight strips of the same depth
 //   6. chip account for two or three d = 5 patches and their routing region (qubits, couplers, feedlines, lines,
-//      frequency collisions, fabrication yield on every lattice)
+//      frequency collisions, fabrication yield on every lattice), including two side-by-side patches with the strip
+//      between them and a bus below them (both parity measurements on one lattice)
 // Qubits that join at a merge (strip and gap data, new seam faces) are prepared just in time (SurgerySchedule::
 // just_in_time): the program is otherwise scheduled as soon as possible, as in the memory experiments.
 #include "qpuforge/qpuforge.hpp"
@@ -39,11 +44,12 @@ static void out(const char* fmt, ...) {
 struct Point {
     std::string chip, op, input; int d{0}, gap{1}; char basis{'Z'}; std::uint64_t seed{0}; SurgeryResult r; std::size_t faults{0};
     std::vector<SurgeryResult> dec;      // every decoder on the same shots (dec[0] = r)
+    SurgeryUFProfile prof; bool profiled{false};   // section 4b: the union-find decoders' operation counts on the same shots
     int qubits{0}, data{0}, couplers{0}, other_detectors{0}, joint_edges{0}, mixed_edges{0}, correlated_pairs{0}, joining{0};
     double minority_p{0}, ahead_asap{0}, duration_asap{0};   // as soon as possible: how early the joining qubits would be ready, and the duration
 };
 static const std::vector<SurgeryDecoder> kDecoders = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF,
-                                                      SurgeryDecoder::Correlated};
+                                                      SurgeryDecoder::Correlated, SurgeryDecoder::CorrelatedUF};
 static std::string op_label(const std::string& op, const std::string& in) { return (op == "zz" ? "ZZ |" : op == "xx" ? "XX |" : "CNOT |") + in + ">"; }
 static Json decoder_json(const SurgeryResult& q) {
     Json j = Json::object();
@@ -146,8 +152,11 @@ int main(int argc, char** argv) {
         }
         return chips.at(key);
     };
-    // one point: every decoder on the same shots; r is the separate-decoder result
-    auto run_point = [&](const std::string& chip, const Job& jb, int d, int gap, std::uint64_t seed, Point& p) {
+    // the two hardware models of docs/design/streaming-union-find-fpga.md (section 4b)
+    const std::vector<UFCostModel> models = {UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
+    // one point: every decoder on the same shots; r is the separate-decoder result; profile: also the union-find
+    // decoders' operation counts on the same shots (section 4b)
+    auto run_point = [&](const std::string& chip, const Job& jb, int d, int gap, std::uint64_t seed, Point& p, bool profile = false) {
         const auto E = surgery_experiment(jb.op, d, jb.in, 0, {}, gap);
         const auto& [D, R] = chip_of(chip, jb.op, d, gap, E.sched.lat);
         const auto nm = noise_model(D, R);
@@ -158,6 +167,7 @@ int main(int argc, char** argv) {
         p.chip = chip; p.op = jb.op; p.input = jb.in; p.d = d; p.gap = gap; p.basis = jb.basis; p.seed = seed;
         p.dec = run_surgery_decoders(M, opt.shots, seed, kDecoders);
         p.r = p.dec[0];
+        if (profile) { p.prof = run_surgery_uf_profile(M, opt.shots, seed, models); p.profiled = true; }
         p.faults = M.n_faults;
         p.qubits = E.circuit.n; p.couplers = int(D.couplings.size());
         for (const auto& st : E.sched.lat.sites) p.data += st.data;
@@ -171,7 +181,7 @@ int main(int argc, char** argv) {
             out("   operation          qubits  rounds  dur_us  detectors  det_rate  defects  hyperedge_p   logical error per observable                                       any wrong\n");
             for (const auto& jb : jobs) {
                 Point p;
-                run_point(chip, jb, d, 1, std::uint64_t(1000 + 100 * d + 10 * jb.kind + (chip == "beta1" ? 5 : 0)), p);
+                run_point(chip, jb, d, 1, std::uint64_t(1000 + 100 * d + 10 * jb.kind + (chip == "beta1" ? 5 : 0)), p, true);
                 std::string obs;
                 for (std::size_t k = 0; k < p.r.names.size(); ++k) {
                     char b[96]; std::snprintf(b, sizeof b, "%s%s %.5f+-%.5f", k ? ", " : "", p.r.names[k].c_str(), p.r.p[k], p.r.p_sem[k]);
@@ -227,10 +237,12 @@ int main(int argc, char** argv) {
     out("   union-find           the weighted union-find decoder on the same graphs, separate and joint\n");
     out("   correlated           two passes: union-find on the detectors of the other Pauli type, then joint matching with the weights of the edges that share\n");
     out("                        mechanisms with that correction lowered to their conditional probability\n");
+    out("   correlated union-find the same two passes with joint union-find in the second (the same lowered weights, as edge lengths): no matching anywhere\n");
     out("   differs / fixed / broken: shots whose prediction differs from separate matching; shots with some observable wrong under separate matching and none\n");
     out("   under this decoder, and the reverse. decode: mean wall time per shot on one thread (informational, not reproducible)\n");
     long joint_differs = 0, uf_differs = 0, shots_total = 0;
     double t_ratio_lo = 1e300, t_ratio_hi = 0, corr_lo = 1e300, corr_hi = 0, uf_lo = 1e300, uf_hi = 0;
+    double cuf_lo = 1e300, cuf_hi = 0, cufm_lo = 1e300, cufm_hi = 0, tc_lo = 1e300, tc_hi = 0, tm_lo = 1e300, tm_hi = 0;
     for (const auto& p : pts) {
         out("\n   %s physics, d = %d, %s: %d %c-type detectors + %d of the other type; joint graph %d edges, %d with mixed masks (minority p %.1e); %d correlated edge pairs;\n"
             "     joint and separate union-find differ in %ld shots\n",
@@ -246,10 +258,63 @@ int main(int argc, char** argv) {
         const double tr = p.dec[0].decode_ns / std::max(p.dec[1].decode_ns, 1e-9), cr = p.dec[4].p_any / std::max(p.dec[1].p_any, 1e-12), ur = p.dec[3].p_any / std::max(p.dec[1].p_any, 1e-12);
         t_ratio_lo = std::min(t_ratio_lo, tr); t_ratio_hi = std::max(t_ratio_hi, tr);
         corr_lo = std::min(corr_lo, cr); corr_hi = std::max(corr_hi, cr); uf_lo = std::min(uf_lo, ur); uf_hi = std::max(uf_hi, ur);
+        // correlated union-find against joint union-find (the gain) and against correlated matching (what union-find in the
+        // second pass gives up); decode time against joint union-find and against correlated matching
+        const double cu = p.dec[5].p_any / std::max(p.dec[3].p_any, 1e-12), cm = p.dec[5].p_any / std::max(p.dec[4].p_any, 1e-12);
+        const double tcu = p.dec[5].decode_ns / std::max(p.dec[3].decode_ns, 1e-9), tcm = p.dec[4].decode_ns / std::max(p.dec[5].decode_ns, 1e-9);
+        cuf_lo = std::min(cuf_lo, cu); cuf_hi = std::max(cuf_hi, cu); cufm_lo = std::min(cufm_lo, cm); cufm_hi = std::max(cufm_hi, cm);
+        tc_lo = std::min(tc_lo, tcu); tc_hi = std::max(tc_hi, tcu); tm_lo = std::min(tm_lo, tcm); tm_hi = std::max(tm_hi, tcm);
     }
     out("\n   summary over the %zu points (%ld shots): joint matching differs from separate matching in %ld shots, joint from separate union-find in %ld;\n"
         "   separate / joint decode time %.1f-%.1fx;\n", pts.size(), shots_total, joint_differs, uf_differs, t_ratio_lo, t_ratio_hi);
     out("   any wrong, joint union-find / joint matching %.2f-%.2f; correlated / joint matching %.2f-%.2f\n", uf_lo, uf_hi, corr_lo, corr_hi);
+    out("   any wrong, correlated union-find / joint union-find %.2f-%.2f; correlated union-find / correlated matching %.2f-%.2f\n", cuf_lo, cuf_hi, cufm_lo, cufm_hi);
+    out("   correlated union-find / joint union-find decode time %.1f-%.1fx; correlated matching / correlated union-find decode time %.1f-%.1fx\n", tc_lo, tc_hi, tm_lo, tm_hi);
+
+    // ---------------------------------------------------------------- 4b. union-find decoders on the hardware cost model
+    out("\n4b. The union-find decoders on the hardware cost model of docs/design/streaming-union-find-fpga.md (a model of a design, not a measurement of one)\n");
+    out("   the shots of section 2 again (same syndromes); every shot decoded as one batch after its last round, the whole operation as one window; operation\n");
+    out("   counts of the software decoder (UFOpCounts) in clock cycles at 250 MHz: S = serial, block RAM; P = parallel growth (one cell per vertex and edge).\n");
+    out("   joint UF: one union-find pass on the joint graph; corr UF: union-find on the other Pauli type, one cycle per correlation-table entry applied, then union-find\n");
+    out("   with the lowered lengths. op: the operation's duration in cycles. Cycles per shot: mean / 99.9th percentile / maximum; that is also the reaction time of\n");
+    out("   docs/design/parallel-window-union-find.md (from the arrival of the last round, the final data readout, until the corrections are known; decoder idle at\n");
+    out("   the start of the shot). stream: the decision time of the final round when the shots of a block of %ld follow each other, one operation per duration,\n", long(kFrameBlock));
+    out("   the decoder starting idle at each block. keeps up: mean cycles below the operation's\n");
+    out("   chip          d  operation          rounds  op_cycles  model  joint UF mean / p99.9 / max   corr UF mean / p99.9 / max   corr UF stream mean / max  keeps up  reweights\n");
+    Json jcost = Json::array();
+    long max_p_cycles = 0; double max_p_mean_ratio = 0, s_ratio_lo = 1e300, s_ratio_hi = 0;
+    for (const auto& p : pts) {
+        if (!p.profiled) continue;
+        const auto& P = p.prof;
+        const double op_cycles = P.duration_ns * 0.25;
+        Json j = Json::object();
+        j.set("chip", p.chip); j.set("op", p.op); j.set("inputs", p.input); j.set("d", p.d); j.set("seed", double(p.seed)); j.set("shots", double(P.shots));
+        j.set("rounds", P.rounds); j.set("duration_ns", P.duration_ns); j.set("joint_uf_any_errors", double(P.joint_any_errors)); j.set("correlated_uf_any_errors", double(P.corr_any_errors));
+        j.set("reweights_mean", StreamProfile::mean(P.reweights)); j.set("reweights_max", double(StreamProfile::max(P.reweights)));
+        Json jm = Json::array();
+        for (std::size_t mi = 0; mi < models.size(); ++mi) {
+            using SP = StreamProfile;
+            const auto& hj = P.joint_cycles[mi]; const auto& hc = P.corr_cycles[mi]; const auto& hs = P.corr_stream[mi];
+            const bool keeps = SP::mean(hc) < op_cycles;
+            out("   %-12s %2d  %-17s %6d  %9.0f  %-5s  %6.0f / %6ld / %6ld          %6.0f / %6ld / %6ld          %8.0f / %8ld       %-3s  %9.1f\n", mi == 0 ? (p.chip == "beta1" ? "Beta-1" : "Alpha-1 v1.1") : "",
+                p.d, mi == 0 ? op_label(p.op, p.input).c_str() : "", P.rounds, op_cycles, mi == 0 ? "S" : "P", SP::mean(hj), SP::quantile(hj, 0.999), SP::max(hj), SP::mean(hc),
+                SP::quantile(hc, 0.999), SP::max(hc), SP::mean(hs), SP::max(hs), keeps ? "yes" : "no", SP::mean(P.reweights));
+            if (mi == 1) { max_p_cycles = std::max(max_p_cycles, SP::max(hc)); max_p_mean_ratio = std::max(max_p_mean_ratio, SP::mean(hc) / op_cycles); }
+            if (mi == 0) { s_ratio_lo = std::min(s_ratio_lo, SP::mean(hc) / op_cycles); s_ratio_hi = std::max(s_ratio_hi, SP::mean(hc) / op_cycles); }
+            Json e = Json::object();
+            e.set("model", models[mi].name);
+            auto stats = [&](const StreamProfile::Hist& h) { Json x = Json::object(); x.set("mean", SP::mean(h)); x.set("p99", double(SP::quantile(h, 0.99))); x.set("p999", double(SP::quantile(h, 0.999))); x.set("max", double(SP::max(h))); return x; };
+            e.set("joint_uf_cycles", stats(hj)); e.set("correlated_uf_cycles", stats(hc));
+            e.set("joint_uf_stream_latency_cycles", stats(P.joint_stream[mi])); e.set("correlated_uf_stream_latency_cycles", stats(hs));
+            e.set("operation_cycles", op_cycles); e.set("keeps_up", keeps);
+            jm.push(e);
+        }
+        j.set("models", jm);
+        jcost.push(j);
+    }
+    out("   correlated union-find, parallel growth: every shot of every point within %ld cycles (%.2f us); mean at most %.2f of the operation\n", max_p_cycles, max_p_cycles / 250.0,
+        max_p_mean_ratio);
+    out("   correlated union-find, serial: mean %.2f-%.2f of the operation\n", s_ratio_lo, s_ratio_hi);
 
     // ---------------------------------------------------------------- 5. routing strips
     const std::vector<int> gaps = opt.smoke ? std::vector<int>{1, 3} : std::vector<int>{1, 3, 5, 7};
@@ -364,6 +429,183 @@ int main(int argc, char** argv) {
                 }
     }
 
+    // ---------------------------------------------------------------- 5d. routes with bends
+    out("\n5d. Routes with bends (Beta-1 physics, %ld shots per point)\n", opt.shots);
+    out("   S: B below A and moved d + 1 columns to the right (ZZ; for XX to the right of A and moved d + 1 rows down), joined by a band `depth` deep that runs\n");
+    out("   across both patches; the route bends twice. U: A and B side by side one column apart (ZZ; stacked one row apart for XX), merged through a bus `depth`\n");
+    out("   deep along their bottom (right) sides. strip: the straight strip of section 5 with the same depth. The route's boundaries are all of the merge's type;\n");
+    out("   corners that would leave a data qubit in no face of one type are notched (the data qubit left out). CZ order: hook-aware in the route: the faces of\n");
+    out("   the merge's type whose anti-diagonal chain reaches no patch take the other order (their hook errors then run along the band) if that raises the\n");
+    out("   merged region's distance in a model with hooks, else every face keeps the patches' order (surgery_detail::orient_route_hooks); \"patch orders\":\n");
+    out("   every face in the patches' order (surgery_patch_orders), for comparison\n");
+    out("   fault distance: the fewest single-fault mechanisms of the noise model that flip the observable and no detector (shortest odd cycle in the decoder's graph)\n");
+    struct Route { std::string kind; int depth; bool patch_orders{false}; };
+    auto bent = [&](const std::string& op, int d, const std::string& in, const Route& rt) {
+        const char type = op == "zz" ? 'Z' : 'X';
+        SurgeryExperiment E = rt.kind == "S" ? surgery_parity(d, type, in[0], in[1], {}, rt.depth, d + 1)
+                            : rt.kind == "U" ? surgery_parity_bus(d, type, in[0], in[1], {}, 1, rt.depth) : surgery_parity(d, type, in[0], in[1], {}, rt.depth);
+        return rt.patch_orders ? surgery_patch_orders(E) : E;
+    };
+    // faces whose CZ order differs from the patches' (the hook-aware orders that build_surgery used)
+    auto reoriented_faces = [](const SurgeryExperiment& E) {
+        const auto P = surgery_patch_orders(E);
+        int n = 0;
+        for (std::size_t k = 0; k < E.phase_faces[1].size(); ++k) n += E.phase_faces[1][k].order != P.phase_faces[1][k].order;
+        return n;
+    };
+    auto route_name = [](const Route& rt) {
+        return (rt.kind == "strip" ? std::string("strip ") : rt.kind == "S" ? std::string("S, band ") : std::string("U, bus ")) + std::to_string(rt.depth) +
+               (rt.patch_orders ? ", patch orders" : "");
+    };
+    // (a) geometry and noiseless check of the bent routes (depth d and 2d - 1), every input of a parity measurement in four classes
+    out("\n5d(a). Geometry and noiseless check (stabiliser tableau, 4 random measurement branches; inputs 00, 01, ++, +-). hook model: the merged region's\n");
+    out("   distance for errors of the merge's type, each a data error or one face's hook (surgery_detail::hook_distance), with the patches' orders and with\n");
+    out("   the orders used\n");
+    out("   route        op   d  qubits  data  faces (weight 3)  notched  reoriented  hook model (patch / used)  experiments  failed\n");
+    Json jbcheck = Json::array();
+    int bchecked = 0, bfailed = 0;
+    for (int d : dists)
+        for (const std::string kind : {"S", "U"})
+            for (int depth : {d, 2 * d - 1})
+            for (const std::string op : {"zz", "xx"}) {
+                const Route rt{kind, depth};
+                int n = 0, f = 0;
+                SurgeryExperiment E0;
+                for (const char* in : {"00", "01", "++", "+-"}) {
+                    const auto E = bent(op, d, in, rt);
+                    const auto c = check_surgery_noiseless(E, 4, 77);
+                    const bool ok = !(c.fired || c.wrong_observables || c.wrong_reference || c.random_reference);
+                    ++n; f += !ok;
+                    if (n == 1) E0 = E;
+                }
+                int data = 0; for (const auto& st : E0.sched.lat.sites) data += st.data;
+                const auto& R = E0.sched.phases[1].regions[0];
+                int w3 = 0; for (const auto& fc : E0.phase_faces[1]) w3 += fc.support.size() == 3;
+                // the notched cells: the route's rectangles cover the cells they had before notch_corners cut them
+                int cells = 0; { std::set<std::pair<int, int>> c; for (const auto& r : R.more) for (int j = r.j0; j < r.j0 + r.h; ++j) for (int i = r.i0; i < r.i0 + r.w; ++i) c.insert({i, j}); cells = int(c.size()); }
+                const int notched = (2 * d + 1) * depth + d * d - cells;   // the route's rectangles (band or bus, and B) before the notches
+                // faces of the merge's type that the hook-aware order changed (against the patches' orders), and the hook model
+                const int reoriented = reoriented_faces(E0);
+                const int model_p = surgery_detail::hook_distance(E0.sched.lat, R, surgery_patch_orders(E0).phase_faces[1], R.merge);
+                const int model_u = surgery_detail::hook_distance(E0.sched.lat, R, E0.phase_faces[1], R.merge);
+                bchecked += n; bfailed += f;
+                out("   %-11s  %-3s %2d  %6d  %4d  %12zu (%d)  %7d  %10d  %17d / %-4d   %11d  %6d\n", route_name(rt).c_str(), op.c_str(), d, E0.circuit.n, data, E0.phase_faces[1].size(), w3,
+                    notched, reoriented, model_p, model_u, n, f);
+                Json j = Json::object();
+                j.set("route", kind); j.set("op", op); j.set("d", d); j.set("depth", depth); j.set("qubits", E0.circuit.n); j.set("data", data);
+                j.set("merged_faces", int(E0.phase_faces[1].size())); j.set("weight3_faces", w3); j.set("notched_cells", notched); j.set("reoriented_faces", reoriented);
+                j.set("hook_model_patch_orders", model_p); j.set("hook_model_used", model_u);
+                j.set("experiments", n); j.set("failed", f);
+                jbcheck.push(j);
+            }
+    out("   %d experiments, %d failed\n", bchecked, bfailed);
+    failed += bfailed;
+    // the choice of CZ orders against every other in the hook model: for each route (U: every depth from 3 to 2d + 1;
+    // S: every odd depth in that range, a band's depth being odd, and every shift from 2 to 2d), the model distance with
+    // the patches' orders, with every free chain turned, the largest over every subset of the free chains, and with the
+    // orders build_surgery uses
+    Json jhook = Json::array();
+    int hook_not_best = 0;
+    {
+        int shapes = 0, at_best = 0, raised = 0, turned_lower = 0, u_raised = 0;
+        long subsets = 0;
+        for (int d : dists)
+            for (const std::string op : {"zz", "xx"}) {
+                const char type = op == "zz" ? 'Z' : 'X', a = type == 'Z' ? '+' : '0';
+                for (int g = 3; g <= 2 * d + 1; ++g)
+                    for (int sh = 0; sh <= (g % 2 ? 2 * d : 0); sh += 2) {   // shift 0: the U bus; even depths: the U only
+                        const auto E = sh == 0 ? surgery_parity_bus(d, type, a, a, {}, 1, g) : surgery_parity(d, type, a, a, {}, g, sh);
+                        const auto P = surgery_patch_orders(E);
+                        const auto& L = E.sched.lat; const auto& R = E.sched.phases[1].regions[0];
+                        const auto& faces = P.phase_faces[1];
+                        const auto ch = surgery_detail::route_free_chains(L, R, faces);
+                        const int po = surgery_detail::hook_distance(L, R, faces, type), used = surgery_detail::hook_distance(L, R, E.phase_faces[1], type);
+                        int best = po, all = po;
+                        for (unsigned long m = 1; m < (1UL << ch.size()); ++m) {
+                            auto fs = faces;
+                            for (std::size_t c = 0; c < ch.size(); ++c) if ((m >> c) & 1) for (int k : ch[c]) surgery_detail::turn_face(L, R, fs[std::size_t(k)]);
+                            const int v = surgery_detail::hook_distance(L, R, fs, type);
+                            best = std::max(best, v);
+                            if (m + 1 == (1UL << ch.size())) all = v;
+                            ++subsets;
+                        }
+                        ++shapes; at_best += used == best; raised += used > po; turned_lower += all < po; u_raised += sh == 0 && used > po;
+                        Json j = Json::object();
+                        j.set("op", op); j.set("d", d); j.set("route", std::string(sh == 0 ? "U" : "S")); j.set("depth", g); j.set("shift", sh);
+                        j.set("free_chains", int(ch.size())); j.set("patch_orders", po); j.set("all_turned", all); j.set("best_subset", best); j.set("used", used);
+                        jhook.push(j);
+                    }
+            }
+        out("   hook model over every subset of the free chains (%d routes, ZZ and XX: U every depth from 3 to 2d + 1, S every odd depth in that range and every\n", shapes);
+        out("   shift from 2 to 2d; %ld subsets): the orders used are the best of them in %d; they raise the distance over the patches' orders in %d (in a U: %d);\n",
+            subsets, at_best, raised, u_raised);
+        out("   turning every free chain would lower it in %d\n", turned_lower);
+        hook_not_best = shapes - at_best;
+    }
+    // (b) fault distance and logical error: straight strip, S and U of the same depth, depth d and 2d - 1, and a U d + 1
+    // deep (an even bus), with the patches' orders as well where its orders are turned
+    out("\n5d(b). Fault distance and logical error per operation: joint matching, and the correlated union-find decoder on the same shots\n");
+    out("   ZZ on |00> decodes the merge outcome and the patch logicals; ZZ on |++> and XX on |00> the conserved product that crosses the route (X_A X_B, Z_A Z_B),\n");
+    out("   with the hook model's distance for it in brackets (as in 5d(a)). U, bus d + 1 with the patches' orders: only where the orders used differ from them\n");
+    out("   d  operation     route                    qubits  rounds  dur_us  fault distance           logical error per observable (joint matching)                      any wrong (joint)  any wrong (corr UF)\n");
+    Json jbend = Json::array();
+    std::map<std::string, std::pair<ChipDesign, ChipReport>> bchips;
+    struct BJob { std::string op, in; char basis; int kind, kind5b; };
+    const std::vector<BJob> bjobs = {{"zz", "00", 'Z', 0, 0}, {"zz", "++", 'X', 1, 4}, {"xx", "00", 'Z', 2, 5}};
+    for (int d : dists)
+        for (const auto& bj : bjobs)
+            for (const Route& rt : {Route{"strip", d}, Route{"S", d}, Route{"S", d, true}, Route{"U", d}, Route{"U", d + 1}, Route{"U", d + 1, true}, Route{"U", 2 * d - 1},
+                                    Route{"strip", 2 * d - 1}}) {
+                    const std::string& kind = rt.kind;
+                    const int depth = rt.depth;
+                    if (kind == "U" && rt.patch_orders && reoriented_faces(bent(bj.op, d, bj.in, Route{kind, depth})) == 0) continue;
+                    const int ri = kind == "strip" ? 0 : kind == "S" ? (rt.patch_orders ? 3 : 1) : (rt.patch_orders ? 4 : 2);
+                    const auto E = bent(bj.op, d, bj.in, rt);
+                    const std::string key = kind + "/" + bj.op + "/" + std::to_string(d) + "/" + std::to_string(depth);
+                    if (!bchips.count(key)) {
+                        auto D = surgery_chip(E.sched.lat, "beta1"); auto R = analyze(D);
+                        if (D.coupler.physical) calibrate_chip_cz(D, R, false, opt.cache);
+                        bchips.emplace(key, std::make_pair(std::move(D), std::move(R)));
+                    }
+                    const auto& [D, R] = bchips.at(key);
+                    auto M = prepare_surgery(D, R, noise_model(D, R), E, bj.basis, true);
+                    // a straight strip takes section 5b's seed rule, so that where 5b has the same strip joint matching gives 5b's numbers
+                    const std::uint64_t seed = kind == "strip" ? std::uint64_t(3000 + 100 * d + 10 * bj.kind5b + depth)
+                                                               : std::uint64_t(7000 + 1000 * ri + 100 * d + 10 * bj.kind + depth);
+                    const auto faults = surgery_faults(M);
+                    std::vector<int> fd;
+                    std::string fds;
+                    for (std::size_t k = 0; k < M.obs.size(); ++k) {
+                        fd.push_back(surgery_fault_distance(faults, int(M.view.detectors.size()), int(k)).distance);
+                        fds += (k ? ", " : "") + E.observables[std::size_t(M.obs[k])].name + " " + std::to_string(fd.back());
+                    }
+                    // the hook model of the merged rounds, for the conserved product (the one decoded observable of a ZZ on
+                    // |++> or an XX on |00>, flipped by errors of the merge's type)
+                    int model = -1;
+                    if (M.obs.size() == 1) {
+                        const auto& MR = E.sched.phases[1].regions[0];
+                        model = surgery_detail::hook_distance(E.sched.lat, MR, E.phase_faces[1], MR.merge);
+                        fds += " (" + std::to_string(model) + ")";
+                    }
+                    const auto rs = run_surgery_decoders(M, opt.shots, seed, {SurgeryDecoder::Joint, SurgeryDecoder::CorrelatedUF});
+                    const auto& q = rs[0];
+                    std::string obs;
+                    for (std::size_t k = 0; k < q.names.size(); ++k) { char b[96]; std::snprintf(b, sizeof b, "%s%s %.5f+-%.5f", k ? ", " : "", q.names[k].c_str(), q.p[k], q.p_sem[k]); obs += b; }
+                    out("   %d  %-12s  %-23s  %6d  %6d  %6.2f  %-23s  %-66s %.5f+-%.5f  %.5f+-%.5f\n", d, op_label(bj.op, bj.in).c_str(), route_name(rt).c_str(), E.circuit.n, q.rounds,
+                        q.total_ns / 1e3, fds.c_str(), obs.c_str(), q.p_any, q.p_any_sem, rs[1].p_any, rs[1].p_any_sem);
+                    Json j = Json::object();
+                    j.set("op", bj.op); j.set("inputs", bj.in); j.set("d", d); j.set("route", kind + (rt.patch_orders ? " patch orders" : "")); j.set("depth", depth);
+                    j.set("decoded_basis", std::string(1, bj.basis));
+                    j.set("seed", double(seed)); j.set("qubits", E.circuit.n); j.set("rounds", q.rounds); j.set("duration_ns", q.total_ns); j.set("detectors", q.n_detectors);
+                    j.set("fault_mechanisms", double(faults.size())); j.set("hyperedge_faults", q.hyperedge_faults); j.set("hyperedge_p", q.hyperedge_p);
+                    Json jf = Json::object();
+                    for (std::size_t k = 0; k < fd.size(); ++k) jf.set(E.observables[std::size_t(M.obs[k])].name, fd[k]);
+                    j.set("fault_distance", jf);
+                    j.set("hook_model", model);
+                    j.set("joint_matching", logical_json(rs[0])); j.set("correlated_union_find", logical_json(rs[1]));
+                    jbend.push(j);
+                }
+
     // ---------------------------------------------------------------- 6. chip account
     // every distance of the run (the chips are those of 5b), so that the smoke run's d = 3 account can be compared with the
     // committed one; the fabrication Monte Carlo at the largest distance only
@@ -373,11 +615,25 @@ int main(int argc, char** argv) {
     out("   frequencies: distinct design frequencies of the qubits (the 8-frequency plan: 4 data + 4 measure colours); collisions: pairs flagged by the collision rules;\n");
     out("   CZ combinations: distinct (measure, data) frequency pairs among the couplers\n");
     Json jchip = Json::array();
-    struct Lay { std::string name, op; int gap; };
+    // lattice: 0 the operation's own (surgery_experiment); 1 two side-by-side patches one column apart with a bus d deep
+    // below them (ZZ through the bus); 2 the same patches with the straight strip between them as well, so that XX
+    // (across the strip) and ZZ (through the bus) both run on one lattice; 3 two offset patches joined by an S (ZZ)
+    struct Lay { std::string name, op; int gap; int kind{0}; };
     std::vector<Lay> lays;
     for (int gap : gaps) lays.push_back({"2 patches, ZZ" + std::string(gap == 1 ? " (adjacent)" : ", strip " + std::to_string(gap)), "zz", gap});
     for (int gap : gaps) lays.push_back({"2 patches, XX" + std::string(gap == 1 ? " (adjacent)" : ", strip " + std::to_string(gap)), "xx", gap});
     for (int gap : gaps) lays.push_back({"3 patches, CNOT" + std::string(gap == 1 ? " (adjacent)" : ", strips " + std::to_string(gap)), "cnot", gap});
+    lays.push_back({"2 patches, ZZ, bus d (U)", "zz-bus", 1, 1});
+    lays.push_back({"2 patches, XX strip + ZZ bus d", "xx+zz-bus", 1, 2});
+    lays.push_back({"2 patches, ZZ, S band d", "zz-S", 1, 3});
+    auto lay_lattice = [&](const Lay& l, int d) {
+        if (l.kind == 0) return surgery_experiment(l.op, d, l.op == "xx" ? "++" : "00", 0, {}, l.gap).sched.lat;
+        if (l.kind == 1) return surgery_parity_bus(d, 'Z', '0', '0', {}, 1, d).sched.lat;
+        if (l.kind == 3) return surgery_parity(d, 'Z', '0', '0', {}, d, d + 1).sched.lat;
+        const auto U = surgery_parity_bus(d, 'Z', '0', '0', {}, 1, d);
+        const auto X = surgery_parity(d, 'X', '+', '+', {}, 1);
+        return make_surgery_lattice(d, U.sched.lat.patches, {U.sched.phases[1].regions[0], X.sched.phases[1].regions[0]});
+    };
     auto account = [&](const std::string& name, const ChipDesign& D, const ChipReport& R, int d, int strip) {
         int nd = 0; for (const auto& q : D.qubits) nd += q.role == "data";
         std::set<int> feeds, freqs; std::set<std::pair<int, int>> combos;
@@ -407,8 +663,7 @@ int main(int argc, char** argv) {
             if (d == 5) { const auto G7 = gamma1(); jchip.push(account("Gamma-1 (d = 7 memory, reference)", G7, analyze(G7), 7, 0)); }
         }
         for (const auto& l : lays) {
-            const auto E = surgery_experiment(l.op, d, l.op == "xx" ? "++" : "00", 0, {}, l.gap);
-            const auto& [D, R] = chip_of("beta1", l.op, d, l.gap, E.sched.lat);
+            const auto& [D, R] = chip_of("beta1", l.op, d, l.gap, lay_lattice(l, d));
             jchip.push(account(l.name, D, R, d, l.gap));
         }
     }
@@ -420,8 +675,7 @@ int main(int argc, char** argv) {
         struct FabJob { const Lay* l; const ChipDesign* D; double spread; FabResult F; };
         std::vector<FabJob> fj;
         for (const auto& l : lays) {
-            const auto E = surgery_experiment(l.op, dc, l.op == "xx" ? "++" : "00", 0, {}, l.gap);
-            const auto& c = chip_of("beta1", l.op, dc, l.gap, E.sched.lat);
+            const auto& c = chip_of("beta1", l.op, dc, l.gap, lay_lattice(l, dc));
             for (double spread : {0.5, 2.0}) fj.push_back({&l, &c.first, spread, {}});
         }
 #pragma omp parallel for schedule(dynamic, 1)
@@ -449,7 +703,7 @@ int main(int argc, char** argv) {
 
     Json J = Json::object();
     J.set("schema", "qpuforge-surgery-study");
-    J.set("provenance", review::provenance(opt, "frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X; tableau check seed 77; routing strips: 3000 + 100 d + 10 k + strip length, k = 4 ZZ |++>, 5 XX |00>; merged rounds: 5000 + 100 d + 10 k + merged rounds (d merged rounds: the routing seed); fabrication Monte Carlo seed 7"));
+    J.set("provenance", review::provenance(opt, "frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X; tableau check seed 77; routing strips: 3000 + 100 d + 10 k + strip length, k = 4 ZZ |++>, 5 XX |00>; merged rounds: 5000 + 100 d + 10 k + merged rounds (d merged rounds: the routing seed); routes with bends: 7000 + 1000 r + 100 d + 10 k + depth, r = 1 S, 2 U, 3 S with the patches' CZ orders, 4 U with the patches' CZ orders, k = 0 ZZ |00>, 1 ZZ |++>, 2 XX |00> (straight strips: the routing seed); fabrication Monte Carlo seed 7"));
     J.set("shots", double(opt.shots));
     J.set("schedule", "1 separate round, d merged rounds per merge, 1 round after the split; qubits joining at a merge prepared just in time");
     J.set("noiseless_check", jcheck);
@@ -476,6 +730,7 @@ int main(int argc, char** argv) {
         jr.push(j);
     }
     J.set("runs", jr);
+    J.set("uf_cost", jcost);
     Json jrt = Json::array();
     for (const auto& p : rpts) {
         Json j = Json::object();
@@ -492,6 +747,10 @@ int main(int argc, char** argv) {
     J.set("routing", jrt);
     J.set("routing_noiseless_check", jrcheck);
     J.set("merged_rounds", jmr);
+    J.set("bends_noiseless_check", jbcheck);
+    J.set("bends_hook_model", jhook);
+    J.set("bends_hook_model_not_best", hook_not_best);
+    J.set("bends", jbend);
     J.set("routing_noiseless_check_failed", rfailed);
     J.set("chip_account", jchip);
     J.set("chip_account_fab_yield", jfab);
@@ -499,5 +758,5 @@ int main(int argc, char** argv) {
     std::ofstream f(json_path);
     J.dump(f); f << "\n";
     std::printf("wrote %s and %s\n", txt_path.c_str(), json_path.c_str());
-    return failed ? 1 : 0;
+    return failed || hook_not_best ? 1 : 0;
 }

@@ -40,8 +40,8 @@ bend (an S between offset patches, a U bus below side-by-side patches), with CZ 
 of hook errors. At d = 5 with Beta-1 physics correlated union-find gets some output of a CNOT wrong in 0.41 % of runs,
 against 0.66 % for joint union-find and 0.40 % for correlated matching, and on the parallel-growth model every shot of
 the study is decoded within 4.84 µs of its last round. An S band only d deep keeps the full distance; a U bus must be
-2d − 1 deep for it (d = 3 and 5). `surgery_study` sections 4, 4b, 5d and 6 (`results/surgery_study.{txt,json}` regenerated; the numbers of the
-earlier sections are unchanged).
+2d − 1 deep for it (d = 3 and 5). New and changed in `surgery_study`: sections 4, 4b, 5d and 6
+(`results/surgery_study.{txt,json}` regenerated; every number of the other sections is unchanged).
 
 The next decoding items of Phase Gamma: herald weights derived from the leakage model, as an option beside the fixed
 factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never

@@ -177,14 +177,14 @@ the chip in the same data file.
   d = 3 and 5, with the qubits that join at a merge prepared just in time. With Beta-1 physics at d = 5 the ZZ outcome
   is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets some output wrong in 0.62 % of runs
   (`results/surgery_study.txt`). Also simulated: one joint decoder for all observables (same predictions as the
-  separate decoders on 1,600,000 shots, 1.9–3.7× less decode time); a two-pass correlated decoder (CNOT at d = 5:
-  0.62 % to 0.40 %, but 164 µs per shot against 14.5 µs, so not a real-time candidate); and operations through a
+  separate decoders on 1,600,000 shots, 1.9–3.3× less decode time); a two-pass correlated decoder (CNOT at d = 5:
+  0.62 % to 0.40 %, but 154 µs per shot against 13.1 µs, so not a real-time candidate); and operations through a
   straight routing strip (CNOT at d = 5 with strips of 7: 1.09 %, same 12 rounds, 289 qubits against 169), where the
   merge outcome and the logical that crosses the strip pay for its length. Chip account for "2×d5 + routing": two
   adjacent d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines, and 169 qubits with a strip of 7; a
   CNOT needs a third patch, 169 to 289 qubits and 672 to 1156 lines. The 8-frequency plan and the existing 16 CZ
   calibrations cover every lattice with no frequency collision. In the fabrication Monte Carlo 96–100 % of the chips
-  are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 66–91 % at 2 % (as fabricated), the
+  are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 58–91 % at 2 % (as fabricated), the
   larger lattices lower. Also simulated: correlated union-find, the correlated decoder with no matching (CNOT at d = 5:
   0.41 %, within 1.02–1.09× of correlated matching), which on the parallel-growth cost model of the streaming decoder
   decodes every shot of the study within 4.84 µs of its last round (a model of a design; nothing synthesised); the

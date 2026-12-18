@@ -93,9 +93,10 @@ moved d + 1 or more across (the study's S), some columns of the band have both i
 merged region's Z logical can run straight down across the band and a Z hook covers two of its qubits at once. With
 the patches' order the conserved product X_A X_B, which crosses the band, then has fault distance (g + 1)/2 for a band
 g deep instead of d (see Results); an XX band is the same with X and Z exchanged. With a smaller shift no column
-of the band has both its top and its bottom edge open, and the distance with the patches' order can be larger (XX at
-d = 3, a band 3 deep shifted 2: 3), but not always: a ZZ band with B moved d − 1 across still has (g + 1)/2 (d = 3, a
-band 3 deep shifted 2: 2; d = 5, bands 3, 5 and 7 deep shifted 4: 2, 3 and 4).
+of the band has both its top and its bottom edge open, and the hook model's distance with the patches' order
+(`hook_distance` below; study, section 5d(a); the study computes no circuit-level fault distance for these shifts) can
+be larger (XX at d = 3, a band 3 deep shifted 2: 3), but not always: for a ZZ band with B moved d − 1 across it is
+still (g + 1)/2 (d = 3, a band 3 deep shifted 2: 2; d = 5, bands 3, 5 and 7 deep shifted 4: 2, 3 and 4).
 
 `orient_route_hooks` (`SurgerySchedule::hook_aware_routes`, on by default; a straight region is never changed) can
 give the faces of the merge's type in a route the other order (Z faces of a ZZ route NW NE SW SE, X faces of an XX
@@ -603,7 +604,7 @@ matching, 100,000 shots per point; the d-round points are those of the table abo
 |---|---|---|---|---|---|
 | 3 | 3 | 3.87 µs | 1.56 % | 2.11 % | 1.92 % |
 | | 5 | 5.37 µs | 0.48 % | 1.03 % | 2.77 % |
-| | 7 | 6.82 µs | 0.46 % | 1.03 % | 3.45 % |
+| | 7 | 6.82 µs | 0.47 % | 1.03 % | 3.45 % |
 | 5 | 5 | 5.44 µs | 0.32 % ± 0.02 | 0.45 % | 0.43 % ± 0.02 |
 | | 7 | 6.95 µs | 0.11 % ± 0.01 | 0.22 % | 0.56 % ± 0.02 |
 | | 9 | 8.41 µs | 0.09 % ± 0.01 | 0.19 % | 0.70 % ± 0.03 |

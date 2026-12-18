@@ -657,8 +657,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `docs/design/lattice-surgery.md`, README, ROADMAP and the Gamma-1 spec. With Beta-1 physics at d = 5 the CNOT on
   |00⟩ gets some output wrong in 0.62 % of runs instead of 0.71 % (0.40 % instead of 0.42 % with correlated matching),
   and in 1.09 % instead of 1.82 % through strips of 7, where 142 qubits used to wait up to 4.6 µs; the ZZ outcome stays
-  within the Monte Carlo error (0.15 % against 0.14 %). The study's graphs have no hyperedge and no edge with mixed
-  observable masks any more, and the operations take up to 0.9 % longer (4.4 % through a strip of 7 at d = 3).
+  within the Monte Carlo error (0.15 % against 0.14 %). The study's graphs have no hyperedge any more, and those of
+  sections 4 and 5b no edge with mixed observable masks; the operations take up to 0.9 % longer (4.4 % through a strip
+  of 7 at d = 3).
 
 ### Breaking CLI changes
 

@@ -38,10 +38,11 @@ union-find in both passes, which needs no matching; an operation-count model of 
 designs; the circuit-level fault distance of every decoded observable; and parity measurements through routes that
 bend (an S between offset patches, a U bus below side-by-side patches), with CZ orders in the route chosen by a model
 of hook errors. At d = 5 with Beta-1 physics correlated union-find gets some output of a CNOT wrong in 0.41 % of runs,
-against 0.66 % for joint union-find and 0.40 % for correlated matching, and on the parallel-growth model every shot of
-the study is decoded within 4.84 µs of its last round. An S band only d deep keeps the full distance; a U bus must be
-2d − 1 deep for it (d = 3 and 5). New and changed in `surgery_study`: sections 4, 4b, 5d and 6
-(`results/surgery_study.{txt,json}` regenerated; every number of the other sections is unchanged).
+against 0.66 % for joint union-find and 0.40 % for correlated matching, and on the parallel-growth model each of the
+1,600,000 shots of the study's decoder comparison is decoded within 4.84 µs of its last round. An S band only d deep
+keeps the full distance; a U bus must be 2d − 1 deep for it (d = 3 and 5). New and changed in `surgery_study`:
+sections 4, 4b, 5d and 6 (`results/surgery_study.{txt,json}` regenerated; every number of the other sections is
+unchanged).
 
 The next decoding items of Phase Gamma: herald weights derived from the leakage model, as an option beside the fixed
 factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never
@@ -421,11 +422,12 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - `examples/surgery_study.cpp`: correlated union-find in section 4; section 4b, the union-find decoders on the hardware
   cost model (cycles per shot, reaction time and stream decision time against the operation's duration); section 5d,
   routes with bends: (a) geometry, noiseless check and the hook model's distance with each order, and the choice
-  against every subset of the free chains for every S and U route at d = 3 and 5; (b) the fault distance of every
-  decoded observable (with the hook model's for the conserved product) and the logical error, for S routes with
+  against every subset of the free chains for 96 S and U routes at d = 3 and 5 (U every depth from 3 to 2d + 1 with
+  the patches one apart, S every odd depth in that range and every even shift from 2 to 2d); (b) the fault distance of
+  every decoded observable (with the hook model's for the conserved product) and the logical error, for S routes with
   hook-aware and patch orders and U routes d, d + 1 and 2d - 1 deep, against straight strips of the same depth; in
-  section 6 three lattices more (a bus below two side-by-side patches, the same patches with the straight strip as
-  well, an S). New JSON sections `uf_cost`, `bends_noiseless_check`, `bends_hook_model` and `bends`, compared by
+  section 6 three lattices more (a bus below two side-by-side patches, the same patches with the straight strip as well,
+  an S). New JSON sections `uf_cost`, `bends_noiseless_check`, `bends_hook_model` and `bends`, compared by
   `check_reproducibility.py` on their shot-independent fields.
 - Tests: group `surgery_bends` (35 checks, labels `qec` and `slow`), with straight strips 3 and 5 frozen by a digest
   of 112 circuits computed on `main` before routes with bends; in `surgery_joint` (91 checks, 20 more) the new decoder

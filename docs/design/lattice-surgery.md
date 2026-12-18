@@ -93,8 +93,9 @@ moved d + 1 or more across (the study's S), some columns of the band have both i
 merged region's Z logical can run straight down across the band and a Z hook covers two of its qubits at once. With
 the patches' order the conserved product X_A X_B, which crosses the band, then has fault distance (g + 1)/2 for a band
 g deep instead of d (see Results); an XX band is the same with X and Z exchanged. With a smaller shift no column
-crosses the band straight, and the distance with the patches' order is larger (XX at d = 3, a band 3 deep shifted 2:
-3).
+of the band has both its top and its bottom edge open, and the distance with the patches' order can be larger (XX at
+d = 3, a band 3 deep shifted 2: 3), but not always: a ZZ band with B moved d − 1 across still has (g + 1)/2 (d = 3, a
+band 3 deep shifted 2: 2; d = 5, bands 3, 5 and 7 deep shifted 4: 2, 3 and 4).
 
 `orient_route_hooks` (`SurgerySchedule::hook_aware_routes`, on by default; a straight region is never changed) can
 give the faces of the merge's type in a route the other order (Z faces of a ZZ route NW NE SW SE, X faces of an XX
@@ -130,11 +131,11 @@ Whether the free chains are turned depends on the route's shape and depth:
 - The study's U buses, d and 2d − 1 deep, keep the patches' orders: turning their free chains does not raise the model
   distance (equal with a bus d deep; with 2d − 1, equal for the ZZ U at d = 3 and lower in the other three cases). Their
   conserved product then has fault distance (g + 1)/2 for a bus g deep, and a bus 2d − 1 deep gives the full distance.
-- At some even depths turning a U does raise it: an XX bus d + 1 = 6 deep at d = 5 goes from 3 to 4, and takes the
-  turned orders.
-- Over every subset of the free chains of every S and U route at d = 3 and 5 (U every depth from 3 to 2d + 1, S every
-  odd depth in that range and every shift from 2 to 2d), none gives a larger model distance than the choice made
-  (study, section 5d(a)).
+- Of the 28 U routes of the sweep below, turning raises the distance in one: an XX bus d + 1 = 6 deep at d = 5 goes
+  from 3 to 4, and takes the turned orders.
+- Over every subset of the free chains of 96 S and U routes at d = 3 and 5 (U every depth from 3 to 2d + 1 with the
+  patches one apart, S every odd depth in that range and every even shift from 2 to 2d), none gives a larger model
+  distance than the choice made (study, section 5d(a)).
 
 An exhaustive search over every 4-step order of every route face, with the patches' faces fixed, finds no valid
 assignment that turns the hooks of the U's bus between the patches (test `surgery_bends`, d = 3, a bus 3 deep); the
@@ -480,10 +481,10 @@ mean decode time per shot on one thread (wall time, indicative only):
 | Beta-1, ZZ on \|00⟩ | 0.27 % (11 µs) | 0.27 % (4 µs) | 0.29 % (4 µs) | 0.20 % (30 µs) | 0.21 % (7 µs) |
 | Beta-1, XX on \|++⟩ | 0.28 % (10 µs) | 0.28 % (4 µs) | 0.30 % (4 µs) | 0.15 % (29 µs) | 0.17 % (6 µs) |
 | Beta-1, CNOT on \|00⟩ | 0.62 % (33 µs) | 0.62 % (13 µs) | 0.66 % (11 µs) | 0.40 % (154 µs) | 0.41 % (19 µs) |
-| Beta-1, CNOT on \|++⟩ | 0.63 % (31 µs) | 0.63 % (12 µs) | 0.69 % (11 µs) | 0.36 % (153 µs) | 0.39 % (18 µs) |
+| Beta-1, CNOT on \|++⟩ | 0.63 % (31 µs) | 0.63 % (12 µs) | 0.69 % (11 µs) | 0.37 % (153 µs) | 0.39 % (18 µs) |
 
 - **Joint matching gives the same prediction as the separate decoders in every one of the 1,600,000 shots** (16
-  points, both chips, d = 3 and 5). The reason is in the model: no edge of any joint graph has mechanisms with
+  points, both chips, d = 3 and 5). The reason is in the model: no edge of these 16 joint graphs has mechanisms with
   different observable masks (with the joining qubits prepared as soon as possible, one or two edges at d = 3 had, with
   a total probability below 1e-7). The disagreement on ties that the PR #21 note expected does not occur at these
   sizes. What joint decoding buys here is consistency by construction and time: one matching instead of two or three,
@@ -526,10 +527,11 @@ one operation per duration. Correlated union-find at d = 5, in cycles:
   (d = 3 and 5, both chips, 1,600,000 shots) is decoded within 1211 cycles (4.84 µs), and the mean is at most 0.15 of
   the operation's duration. A d = 5 CNOT with Beta-1 physics (12 rounds, 9.14 µs) takes 256 cycles (1.02 µs) on
   average and 1164 (4.66 µs) at most. The stream adds nothing: the decoder is idle again before the next operation.
-- It costs 1.9–2.6 times the cycles of joint union-find on that model (Beta-1, d = 5 CNOT: 256 against 108): two
-  passes, and the re-weighting, 21–79 correlation-table entries per shot at d = 5 (one cycle each).
-- **On the serial model it does not keep up at d = 5.** Its mean is 0.18–3.77 of the operation's duration over the 16
-  points, above 1 for every Alpha-1 v1.1 point at d = 5 and for the Beta-1 CNOT at d = 5 (4028 cycles against 2285).
+- It costs 2.0–2.5 times the cycles of joint union-find on that model (Beta-1, d = 5 CNOT: 256 against 108): two
+  passes, and the re-weighting, 21–80 correlation-table entries per shot at d = 5 (one cycle each).
+- **On the serial model it does not keep up at d = 5, except for the Beta-1 ZZ and XX.** Its mean is 0.18–3.77 of
+  the operation's duration over the 16 points, above 1 for every Alpha-1 v1.1 point at d = 5 and for the Beta-1 CNOT
+  at d = 5 (4028 cycles against 2285).
   In a stream the queue then grows through the block (mean decision time 894,000 cycles, 3.6 ms, for the Beta-1
   CNOT). The Beta-1 ZZ and XX at d = 5 keep up on average (1165 against 1351 cycles), but their tail makes the stream
   mean about three times the cycle mean (3749 and 3844 cycles).
@@ -565,7 +567,7 @@ per operation, and the footprint:
 | | | any observable wrong | 0.62 % | 0.79 % | 0.94 % | 1.09 % |
 | | | any wrong, correlated matching | 0.40 % | 0.49 % | 0.57 % | 0.62 % |
 | | | qubits | 169 | 209 | 249 | 289 |
-| 5 | CNOT on \|++⟩ | X_C / X_T | 0.59 % / 0.15 % | 0.74 % / 0.15 % | 0.85 % / 0.14 % | 1.08 % / 0.17 % |
+| 5 | CNOT on \|++⟩ | X_C / X_T | 0.59 % / 0.15 % | 0.74 % / 0.15 % | 0.86 % / 0.14 % | 1.08 % / 0.17 % |
 | | | any observable wrong | 0.63 % | 0.77 % | 0.90 % | 1.11 % |
 
 - **The strip costs error in the merge outcome and in the logical that crosses it, about linearly in its length.** At
@@ -615,9 +617,10 @@ matching, 100,000 shots per point; the d-round points are those of the table abo
 
 Section 5d of the study, Beta-1 physics, joint matching, 100,000 shots per point. The S moves B d + 1 across, with a
 band d deep; the U puts the patches one column (ZZ) or one row (XX) apart and merges them through a bus d, d + 1 or
-2d − 1 deep; the straight strips are those of section 5b. The conserved product that crosses the route (X_A X_B for a
-ZZ on |++⟩, Z_A Z_B for an XX on |00⟩): circuit-level fault distance, with the hook model's in brackets, and the logical
-error per operation (± 0.04–0.05 % at d = 3, ± 0.02 % at d = 5):
+2d − 1 deep; the straight strips 3 and 5 long are the points of section 5b, and the strip 9 long at d = 5 is run only
+here. The conserved product that crosses the route (X_A X_B for a ZZ on |++⟩, Z_A Z_B for an XX on |00⟩): circuit-level
+fault distance, with the hook model's in brackets, and the logical error per operation (± 0.04–0.05 % at d = 3,
+± 0.02–0.03 % at d = 5):
 
 | d | Route | Qubits (ZZ / XX) | X_A X_B through a ZZ | Z_A Z_B through an XX |
 |---|---|---|---|---|
@@ -645,9 +648,9 @@ error per operation (± 0.04–0.05 % at d = 3, ± 0.02 % at d = 5):
 - **A U bus must be 2d − 1 deep for the full distance.** With the patches' orders its conserved product has fault
   distance (g + 1)/2 for a bus g deep (2 and 3 with buses 3 and 5 at d = 3; 3 and 5 with buses 5 and 9 at d = 5), and
   its error falls as the bus deepens (d = 5: 0.62 %, 0.48 % and 0.39 % for buses 5, 6 and 9). At d = 5 the bus 2d − 1
-  deep gives the lowest error of the conserved product of any route here, 0.39 % against 0.43–0.44 % for a straight
-  strip 5 long and 0.52–0.54 % for one 9 long; at d = 3 the straight strip 3 long is lower (1.66–1.68 % against
-  1.70–1.78 %).
+  deep gives the lowest error of the conserved product of any route here, 0.39 %, but less than 2 standard errors
+  below the 0.43–0.44 % of a straight strip 5 long (and 4–5 below the 0.52–0.54 % of one 9 long); at d = 3 the
+  straight strip 3 long (1.66–1.68 %) and the bus 5 deep (1.70–1.78 %) agree within 2 standard errors.
 - **The one turned U (XX, d = 5, a bus 6 deep) has fault distance 4 instead of 3, and the same error**: 0.48 % ± 0.02
   with the orders used against 0.47 % ± 0.02 with the patches' orders. The higher distance does not show at this
   error rate; the ZZ U with a bus 6 deep keeps the patches' orders and has 0.48 % too.
@@ -657,8 +660,9 @@ error per operation (± 0.04–0.05 % at d = 3, ± 0.02 % at d = 5):
   through a bus 9 deep (strip 9: 0.57 %). Every observable of a ZZ on |00⟩ keeps fault distance d on every route.
 - The hook model's distance equals the circuit-level fault distance of the conserved product in every row. Over every
   subset of the free chains of 96 routes (d = 3 and 5, ZZ and XX; U every depth from 3 to 2d + 1, S every odd depth
-  and every shift from 2 to 2d; 3677 subsets) the orders used are the best; they raise the distance over the patches'
-  orders in 29 routes (one of them a U, the XX bus 6 deep at d = 5), and turning every free chain would lower it in 14.
+  and every even shift from 2 to 2d; 3677 subsets) the orders used are the best; they raise the distance over the
+  patches' orders in 29 routes (one of them a U, the XX bus 6 deep at d = 5), and turning every free chain would lower
+  it in 14.
 - Correlated union-find on the same shots is wrong less often than joint matching in every row (the S at d = 5, ZZ on
   |++⟩: 0.32 % against 0.50 %).
 - The 64 tableau experiments of section 5d(a) (S and U at depth d and 2d − 1, d = 3 and 5, four inputs each) pass.
@@ -693,15 +697,18 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   rules): with 0.5 % junction spread (after trimming) 96–100 of 100 chips are collision-free (99 for two adjacent ZZ
   patches, 98 with a strip of 3, 99 for the three adjacent patches of the CNOT, 96 for the CNOT with strips of 7, for
   two XX patches with a strip of 7 and for the U bus), against the 80 % of the Gamma gate. At 2 % spread (as
-  fabricated) 58–91 are: 91, 86 and 82 for the first three of those lattices, and fewer on the larger ones: 75 and 78 for two patches with a strip of 7 (ZZ,
-  XX), 66 for the CNOT with strips of 7, 75 for the U bus and for the S band, and 58 for the XX strip with the ZZ bus.
-  With 100 samples each count has a binomial standard error of about 5.
+  fabricated) 58–91 are: 91, 86 and 82 for the first three of those lattices, 75 and 78 for two patches with a strip
+  of 7 (ZZ, XX), 66 for the CNOT with strips of 7, 75 for the U bus and for the S band, and 58 for the XX strip with
+  the ZZ bus. With 100 samples the binomial standard error of a count is at most 5: 2 or less at 0.5 % spread, 3–5
+  at 2 %.
 - **The smallest "2 × d5 + routing" chip is larger than Gamma-1.** Two adjacent patches (one ZZ or one XX
   measurement, no CNOT) need 109 qubits and 432 lines, against 97 and 384 for Gamma-1. A CNOT needs the third patch:
   169 qubits and 672 lines at least. Wiring, already the open item for Gamma-1, is the constraint here too.
-- This is a count on the lattice. No design file, cell layout or mask is made for these chips, and one lattice serves
-  one operation: a ZZ and an XX measurement between the same two patches need different lattices (stacked or side by
-  side), or the L of the CNOT.
+- This is a count on the lattice. No design file, cell layout or mask is made for these chips, and every lattice but
+  one serves one operation: with straight strips a ZZ and an XX measurement between the same two patches need
+  different lattices (stacked or side by side), or the L of the CNOT; side by side, with the straight strip between
+  them and a U bus 5 deep below them, the same two patches have both on one lattice (218 qubits and 880 lines, against
+  109 and 432 for two adjacent patches).
 
 ## Limitations
 
@@ -728,9 +735,11 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   X_A X_B's from 0.43 % to 0.70 %). Which number of rounds is best depends on the logical the computation needs most;
   the study does not choose one.
 - The joint decoder gives each edge one observable mask. Where mechanisms of one detector pair flip different
-  observables it keeps the most likely class. No edge of the study's graphs has mixed masks (d = 3 and 5, every strip;
-  with the joining qubits prepared as soon as possible at most 3 edges per graph did, with a probability below 1e-7),
-  so only the hand-made test exercises this.
+  observables it keeps the most likely class. No edge of the graphs of sections 4 and 5b has mixed masks (d = 3 and 5,
+  every strip; with the joining qubits prepared as soon as possible at most 3 edges per graph did, with a probability
+  below 1e-7). Each route of 5d whose conserved product has fault distance 2 (d = 3, ZZ on |++⟩ and XX on |00⟩: the S
+  with the patches' orders and the U buses 3 and 4 deep) has at least one, since the two faults of a cycle of length 2
+  flip the same detectors and different observables; the study does not count mixed edges in 5c and 5d.
 - The correlated decoders' first pass is union-find, not matching; weights are lowered and never raised; the edge
   masks are not updated. Correlated matching is 6–16 times slower than joint matching (see Results). The cycle counts
   of correlated union-find are those of the software decoder under the two stated cost models: nothing was synthesised,

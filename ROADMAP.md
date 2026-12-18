@@ -187,12 +187,13 @@ the chip in the same data file.
   are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 58–91 % at 2 % (as fabricated), the
   larger lattices lower. Also simulated: correlated union-find, the correlated decoder with no matching (CNOT at d = 5:
   0.41 %, within 1.02–1.09× of correlated matching), which on the parallel-growth cost model of the streaming decoder
-  decodes every shot of the study within 4.84 µs of its last round (a model of a design; nothing synthesised); the
-  circuit-level fault distance of every decoded observable; and routes with bends, an S between offset patches and a U
-  bus along two patches, with the CZ orders in the route chosen by a model of hook errors: an S band only d deep keeps
-  the full distance, a U bus must be 2d − 1 deep. Still open: a layout and control-line routing for these chips (none
-  exists), the CNOT through bent routes and a router for more patches, a U at full distance with a bus d deep,
-  windowed decoding of surgery operations, a synthesis of the decoder, and real-time feed-forward of the corrections.
+  decodes each of the 1,600,000 shots of the study's decoder comparison within 4.84 µs of its last round (a model of a
+  design; nothing synthesised); the circuit-level fault distance of every decoded observable; and routes with bends, an
+  S between offset patches and a U bus along two patches, with the CZ orders in the route chosen by a model of hook
+  errors: an S band only d deep keeps the full distance, a U bus must be 2d − 1 deep. Still open: a layout and
+  control-line routing for these chips (none exists), the CNOT through bent routes and a router for more patches, a U at
+  full distance with a bus d deep, windowed decoding of surgery operations, a synthesis of the decoder, and real-time
+  feed-forward of the corrections.
 - Real-time decoding at < 1 µs per round: FPGA first, then an ASIC. The exact software decoder is the reference.
   Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)

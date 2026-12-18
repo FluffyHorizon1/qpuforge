@@ -473,30 +473,35 @@ operation:
 Section 4 of the study decodes the shots of the table above again with every decoder. Any observable wrong, and the
 mean decode time per shot on one thread (wall time, indicative only):
 
-| Operation (d = 5) | Separate matching | Joint matching | Joint union-find | Correlated matching |
-|---|---|---|---|---|
-| Alpha-1 v1.1, ZZ on \|00⟩ | 1.32 % (23 µs) | 1.32 % (6 µs) | 1.47 % (6 µs) | 0.93 % (79 µs) |
-| Alpha-1 v1.1, CNOT on \|00⟩ | 4.43 % (88 µs) | 4.43 % (37 µs) | 4.77 % (21 µs) | 2.59 % (509 µs) |
-| Beta-1, ZZ on \|00⟩ | 0.27 % (11 µs) | 0.27 % (4 µs) | 0.29 % (4 µs) | 0.20 % (30 µs) |
-| Beta-1, XX on \|++⟩ | 0.28 % (11 µs) | 0.28 % (4 µs) | 0.30 % (4 µs) | 0.15 % (31 µs) |
-| Beta-1, CNOT on \|00⟩ | 0.62 % (34 µs) | 0.62 % (14 µs) | 0.66 % (14 µs) | 0.40 % (164 µs) |
-| Beta-1, CNOT on \|++⟩ | 0.63 % (33 µs) | 0.63 % (14 µs) | 0.69 % (14 µs) | 0.36 % (162 µs) |
+| Operation (d = 5) | Separate matching | Joint matching | Joint union-find | Correlated matching | Correlated union-find |
+|---|---|---|---|---|---|
+| Alpha-1 v1.1, ZZ on \|00⟩ | 1.32 % (20 µs) | 1.32 % (6 µs) | 1.47 % (6 µs) | 0.93 % (73 µs) | 1.00 % (11 µs) |
+| Alpha-1 v1.1, CNOT on \|00⟩ | 4.43 % (85 µs) | 4.43 % (34 µs) | 4.77 % (19 µs) | 2.59 % (490 µs) | 2.80 % (40 µs) |
+| Beta-1, ZZ on \|00⟩ | 0.27 % (11 µs) | 0.27 % (4 µs) | 0.29 % (4 µs) | 0.20 % (30 µs) | 0.21 % (7 µs) |
+| Beta-1, XX on \|++⟩ | 0.28 % (10 µs) | 0.28 % (4 µs) | 0.30 % (4 µs) | 0.15 % (29 µs) | 0.17 % (6 µs) |
+| Beta-1, CNOT on \|00⟩ | 0.62 % (33 µs) | 0.62 % (13 µs) | 0.66 % (11 µs) | 0.40 % (154 µs) | 0.41 % (19 µs) |
+| Beta-1, CNOT on \|++⟩ | 0.63 % (31 µs) | 0.63 % (12 µs) | 0.69 % (11 µs) | 0.36 % (153 µs) | 0.39 % (18 µs) |
 
 - **Joint matching gives the same prediction as the separate decoders in every one of the 1,600,000 shots** (16
   points, both chips, d = 3 and 5). The reason is in the model: no edge of any joint graph has mechanisms with
   different observable masks (with the joining qubits prepared as soon as possible, one or two edges at d = 3 had, with
   a total probability below 1e-7). The disagreement on ties that the PR #21 note expected does not occur at these
   sizes. What joint decoding buys here is consistency by construction and time: one matching instead of two or three,
-  1.9–3.7× less decode time.
+  1.9–3.3× less decode time.
 - Joint and separate union-find also agree shot for shot. Union-find gets some observable wrong 1.01–1.12 times as
   often as matching.
 - **Correlated matching lowers "any observable wrong" to 0.54–0.86 of joint matching**: 0.79–0.86 at d = 3 and
   0.54–0.74 at d = 5. With Beta-1 physics at d = 5 a CNOT on |00⟩ goes from 0.62 % to 0.40 % (341 shots fixed, 120
   broken, of 100,000). The gain grows with distance, as expected when the decoder uses more of the information.
-- **Its cost: 7–15 times the decode time of joint matching** (d = 5 CNOT with Beta-1 physics: 164 µs per shot
-  against 14.5 µs; with Alpha-1 v1.1 physics 509 µs against 37 µs). The second pass rebuilds shortest paths over the
-  defects and the ends of every re-weighted edge for each shot. As it stands it is an offline reference, not a
-  real-time candidate: a 12-round CNOT lasts 9 µs.
+- **Its cost: 6–16 times the decode time of joint matching** (d = 5 CNOT with Beta-1 physics: 154 µs per shot against
+  13.1 µs; with Alpha-1 v1.1 physics 490 µs against 34 µs). The second pass rebuilds shortest paths over the defects and
+  the ends of every re-weighted edge for each shot. As it stands it is an offline reference, not a real-time
+  candidate: a 12-round CNOT lasts 9 µs.
+- **Correlated union-find keeps most of that gain with no matching at all.** It gets some observable wrong 0.56–0.86
+  times as often as joint union-find, and 1.02–1.09 times as often as correlated matching (d = 5 CNOT on |00⟩ with
+  Beta-1 physics: 0.41 %, against 0.66 % for joint union-find and 0.40 % for correlated matching). In software it
+  takes 1.5–2.2 times the time of joint union-find and is 2.1–12.8 times faster than correlated matching (Beta-1,
+  d = 5 CNOT: 19 µs against 154 µs). What it would cost in hardware is in the next subsection.
 
 ### Union-find decoders on a hardware cost model
 
@@ -606,6 +611,60 @@ matching, 100,000 shots per point; the d-round points are those of the table abo
   logicals dominate "any observable wrong". The crossing logical is exposed for every merged round, and its error grows
   by about 0.4 % per extra round at d = 3 and 0.07 % at d = 5. Each round costs about 0.75 µs.
 
+### Routes with bends
+
+Section 5d of the study, Beta-1 physics, joint matching, 100,000 shots per point. The S moves B d + 1 across, with a
+band d deep; the U puts the patches one column (ZZ) or one row (XX) apart and merges them through a bus d, d + 1 or
+2d − 1 deep; the straight strips are those of section 5b. The conserved product that crosses the route (X_A X_B for a
+ZZ on |++⟩, Z_A Z_B for an XX on |00⟩): circuit-level fault distance, with the hook model's in brackets, and the logical
+error per operation (± 0.04–0.05 % at d = 3, ± 0.02 % at d = 5):
+
+| d | Route | Qubits (ZZ / XX) | X_A X_B through a ZZ | Z_A Z_B through an XX |
+|---|---|---|---|---|
+| 3 | strip 3 | 53 | 3 (3): 1.68 % | 3 (3): 1.66 % |
+| 3 | S, band 3 | 77 / 73 | 3 (3): 2.17 % | 3 (3): 1.89 % |
+| 3 | S, band 3, the patches' orders | 77 / 73 | 2 (2): 2.66 % | 2 (2): 2.12 % |
+| 3 | U, bus 3 | 75 | 2 (2): 2.50 % | 2 (2): 2.35 % |
+| 3 | U, bus 4 | 89 | 2 (2): 1.95 % | 2 (2): 1.86 % |
+| 3 | U, bus 5 | 103 | 3 (3): 1.78 % | 3 (3): 1.70 % |
+| 3 | strip 5 | 65 | 3 (3): 1.92 % | 3 (3): 1.95 % |
+| 5 | strip 5 | 149 | 5 (5): 0.43 % | 5 (5): 0.44 % |
+| 5 | S, band 5 | 209 / 205 | 5 (5): 0.50 % | 5 (5): 0.47 % |
+| 5 | S, band 5, the patches' orders | 209 / 205 | 3 (3): 0.66 % | 3 (3): 0.53 % |
+| 5 | U, bus 5 | 207 | 3 (3): 0.62 % | 3 (3): 0.59 % |
+| 5 | U, bus 6 | 229 | 3 (3): 0.48 % | 4 (4): 0.48 % |
+| 5 | U, bus 6, the patches' orders | 229 | (the orders used) | 3 (3): 0.47 % |
+| 5 | U, bus 9 | 295 | 5 (5): 0.39 % | 5 (5): 0.39 % |
+| 5 | strip 9 | 189 | 5 (5): 0.54 % | 5 (5): 0.52 % |
+
+- **The hook-aware orders give the S its full distance and lower its error.** With the patches' orders the conserved
+  product through the S band d deep has fault distance 2 at d = 3 and 3 at d = 5; with the orders used, 3 and 5. Its
+  error falls from 2.66 % to 2.17 % (ZZ, d = 3) and from 0.66 % to 0.50 % (ZZ, d = 5; XX 0.53 % to 0.47 %). The merge
+  outcome and the patch logicals keep distance d either way (m_ZZ wrong in 0.60 % of measurements through the S at
+  d = 5, both ways).
+- **A U bus must be 2d − 1 deep for the full distance.** With the patches' orders its conserved product has fault
+  distance (g + 1)/2 for a bus g deep (2 and 3 with buses 3 and 5 at d = 3; 3 and 5 with buses 5 and 9 at d = 5), and
+  its error falls as the bus deepens (d = 5: 0.62 %, 0.48 % and 0.39 % for buses 5, 6 and 9). At d = 5 the bus 2d − 1
+  deep gives the lowest error of the conserved product of any route here, 0.39 % against 0.43–0.44 % for a straight
+  strip 5 long and 0.52–0.54 % for one 9 long; at d = 3 the straight strip 3 long is lower (1.66–1.68 % against
+  1.70–1.78 %).
+- **The one turned U (XX, d = 5, a bus 6 deep) has fault distance 4 instead of 3, and the same error**: 0.48 % ± 0.02
+  with the orders used against 0.47 % ± 0.02 with the patches' orders. The higher distance does not show at this
+  error rate; the ZZ U with a bus 6 deep keeps the patches' orders and has 0.48 % too.
+- **The merge outcome pays for the route's area.** The product of the seam faces of the first merged round covers more
+  faces, each of which can flip it, while the d merged rounds stay the same: at d = 5 the ZZ outcome is wrong in 0.32 %
+  of measurements through a straight strip 5 long, 0.60 % through the S, 0.55 % through a U bus 5 deep and 0.99 %
+  through a bus 9 deep (strip 9: 0.57 %). Every observable of a ZZ on |00⟩ keeps fault distance d on every route.
+- The hook model's distance equals the circuit-level fault distance of the conserved product in every row. Over every
+  subset of the free chains of 96 routes (d = 3 and 5, ZZ and XX; U every depth from 3 to 2d + 1, S every odd depth
+  and every shift from 2 to 2d; 3677 subsets) the orders used are the best; they raise the distance over the patches'
+  orders in 29 routes (one of them a U, the XX bus 6 deep at d = 5), and turning every free chain would lower it in 14.
+- Correlated union-find on the same shots is wrong less often than joint matching in every row (the S at d = 5, ZZ on
+  |++⟩: 0.32 % against 0.50 %).
+- The 64 tableau experiments of section 5d(a) (S and U at depth d and 2d − 1, d = 3 and 5, four inputs each) pass.
+  Footprint at d = 5: the S needs 209 qubits, a U with a bus 5 deep 207 and with a bus 9 deep 295, against 149 and
+  189 for straight strips 5 and 9 long.
+
 ### Chip account for two and three d = 5 patches
 
 Section 6 of the study: `surgery_chip` with Beta-1 physics for each lattice. Lines are counted as in the design
@@ -623,16 +682,20 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
 | 3 patches, CNOT, strips 3 | 209 (105 + 104) | 368 | 24 | 834 |
 | 3 patches, CNOT, strips 5 | 249 (125 + 124) | 440 | 28 | 994 |
 | 3 patches, CNOT, strips 7 | 289 (145 + 144) | 512 | 33 | 1156 |
+| 2 patches, ZZ through a U bus 5 deep | 207 (104 + 103) | 366 | 23 | 826 |
+| 2 patches, XX through the strip and ZZ through a U bus 5 deep | 218 (109 + 109) | 394 | 25 | 880 |
+| 2 patches, ZZ through an S band 5 deep | 209 (105 + 104) | 368 | 24 | 834 |
 
 - **The 8-frequency plan fits.** Every lattice uses the same 8 design frequencies and the same 16 (measure, data)
   frequency pairs as Beta-1 and Gamma-1, so no new CZ calibration is needed; the collision rules flag no pair, and the
   largest residual ZZ is 5.0 kHz, as on Beta-1.
-- Fabrication Monte Carlo on each of the twelve two- and three-patch lattices (100 samples each, static collision
+- Fabrication Monte Carlo on each of the fifteen two- and three-patch lattices (100 samples each, static collision
   rules): with 0.5 % junction spread (after trimming) 96–100 of 100 chips are collision-free (99 for two adjacent ZZ
-  patches, 98 with a strip of 3, 99 for the three adjacent patches of the CNOT, 96 for the CNOT with strips of 7),
-  against the 80 % of the Gamma gate. At 2 % spread (as fabricated) 66–91 are: 91, 86 and 82 for those three
-  lattices, and fewer on the larger lattices, 75 and 78 for two patches with a strip of 7 (ZZ, XX) and 66 for the CNOT
-  with strips of 7.
+  patches, 98 with a strip of 3, 99 for the three adjacent patches of the CNOT, 96 for the CNOT with strips of 7, for
+  two XX patches with a strip of 7 and for the U bus), against the 80 % of the Gamma gate. At 2 % spread (as
+  fabricated) 58–91 are: 91, 86 and 82 for the first three of those lattices, and fewer on the larger ones: 75 and 78 for two patches with a strip of 7 (ZZ,
+  XX), 66 for the CNOT with strips of 7, 75 for the U bus and for the S band, and 58 for the XX strip with the ZZ bus.
+  With 100 samples each count has a binomial standard error of about 5.
 - **The smallest "2 × d5 + routing" chip is larger than Gamma-1.** Two adjacent patches (one ZZ or one XX
   measurement, no CNOT) need 109 qubits and 432 lines, against 97 and 384 for Gamma-1. A CNOT needs the third patch:
   169 qubits and 672 lines at least. Wiring, already the open item for Gamma-1, is the constraint here too.
@@ -669,7 +732,7 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   with the joining qubits prepared as soon as possible at most 3 edges per graph did, with a probability below 1e-7),
   so only the hand-made test exercises this.
 - The correlated decoders' first pass is union-find, not matching; weights are lowered and never raised; the edge
-  masks are not updated. Correlated matching is 7–15 times slower than joint matching (see Results). The cycle counts
+  masks are not updated. Correlated matching is 6–16 times slower than joint matching (see Results). The cycle counts
   of correlated union-find are those of the software decoder under the two stated cost models: nothing was synthesised,
   and the re-weighting cost (one cycle per table entry) is an assumption.
 - Mechanisms that flip more than two decoded detectors stay out of every graph. With the joining qubits prepared just

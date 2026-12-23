@@ -85,6 +85,8 @@ expect_status(1 qec "${MISSING}" --decoder uf-parallel --window 4)
 expect_status(1 qec "${MISSING}" --decoder uf-parallel --commit 0)
 expect_status(1 qec "${MISSING}" --decoder uf-parallel --buffer 0)
 expect_status(1 qec "${MISSING}" --decoder uf-parallel --gap 0)
+expect_status(1 qec "${MISSING}" --decoder uf-parallel --buffer 1000001)
+expect_status(1 qec "${MISSING}" --decoder uf-parallel --gap 2147483647)
 # surgery (no chip file): the noiseless check alone passes; bad values are usage errors
 expect_status(0 surgery --op cnot --d 3 --shots 0 --samples 1)
 expect_status(1 surgery --op yy)

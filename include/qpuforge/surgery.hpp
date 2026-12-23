@@ -327,9 +327,12 @@ struct SurgeryFault {
 // shortest odd cycle: a breadth-first search over (vertex, parity) from every vertex. Every mechanism is its own
 // edge (parallel edges with different masks are kept apart, unlike the decoders' graphs, which keep one mask per
 // pair). Mechanisms that flip more than two decoded detectors are left out, as they are of every graph
-// (`hyperedges` counts them): with none, the result is exact for the graph-like errors. A mechanism that flips the
-// observable and no detector gives distance 1. `path` lists the mechanisms of one shortest cycle (indices into the
-// fault list).
+// (`hyperedges` counts all of them, whatever the distance): with none, the result is exact for the graph-like errors.
+// A mechanism that flips the observable and no detector gives distance 1 (`path`: the first such mechanism of the
+// list). `path` lists the mechanisms of one shortest cycle (indices into the fault list); which cycle, and which of
+// several mechanisms on one edge, depends on the order of the list. The distance, the hyperedge count and whether
+// the range check throws do not: the count and the check cover the whole list (the check: the detectors of the
+// mechanisms with one or two; a mechanism with more is counted, its detectors are not checked).
 struct SurgeryFaultDistance { int distance{-1}; std::vector<int> path; int hyperedges{0}; };
 inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFault>& faults, int n_det, int bit) {
     SurgeryFaultDistance R;
@@ -341,10 +344,11 @@ inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFaul
         for (int i = 0; i < int(faults.size()); ++i) {
             const auto& f = faults[std::size_t(i)];
             const int par = (f.mask >> bit) & 1;
-            if (f.dets.empty()) { if (par) { R.distance = 1; R.path = {i}; return R; } continue; }
+            if (f.dets.empty()) { if (par && R.distance < 0) { R.distance = 1; R.path = {i}; } continue; }
             if (f.dets.size() > 2) { ++R.hyperedges; continue; }
             int a = f.dets[0], b = f.dets.size() == 2 ? f.dets[1] : B;
             if (a < 0 || a >= n_det || b < 0 || b > n_det) throw std::runtime_error("surgery_fault_distance: detector index out of range");
+            if (R.distance == 1) continue;             // an undetectable flip was found: no graph is needed, only the rest of the list
             if (a > b) std::swap(a, b);
             if (a == b) continue;
             if (!seen.insert({a, b, par}).second) continue;
@@ -352,6 +356,7 @@ inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFaul
             adj[std::size_t(b)].push_back({a, par, i});
         }
     }
+    if (R.distance == 1) return R;                     // after the whole list: 1 is the smallest distance there is
     // shortest closed walk from (s, 0) to (s, 1); the shortest over all s is an odd cycle (a shorter odd closed walk
     // would contain a shorter odd cycle)
     const std::size_t V2 = static_cast<std::size_t>(2 * V);

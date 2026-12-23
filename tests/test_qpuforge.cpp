@@ -4488,8 +4488,20 @@ static void test_surgery_bends() {
         auto hyper = chain; hyper.push_back(fault({0, 1, 2}, 1));
         const auto ch = surgery_fault_distance(hyper, 3, 0);
         const bool path_ok = c3.path.size() == 3 && std::set<int>(c3.path.begin(), c3.path.end()) == std::set<int>{0, 1, 2};
-        CHECK(c3.distance == 3 && path_ok && c2.distance == 2 && c1.distance == 1 && c0.distance == -1 && ch.distance == 3 && ch.hyperedges == 1,
-              "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges)", c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges);
+        // with distance 1 the count of hyperedges and the range check still cover the whole list, in either order: an
+        // undetectable flip before and after a three-detector mechanism (and a second flip: the path is the first), and
+        // a detector out of range before and after the flip
+        const auto u_first = surgery_fault_distance({fault({}, 1), fault({0, 1, 2}, 0), fault({}, 1)}, 3, 0);
+        const auto u_last = surgery_fault_distance({fault({0, 1, 2}, 0), fault({}, 1), fault({}, 1)}, 3, 0);
+        const bool order_ok = u_first.distance == 1 && u_first.hyperedges == 1 && u_first.path == std::vector<int>{0}
+                           && u_last.distance == 1 && u_last.hyperedges == 1 && u_last.path == std::vector<int>{1};
+        int range_thrown = 0;
+        for (const auto& bad : {std::vector<SurgeryFault>{fault({7}, 0), fault({}, 1)}, std::vector<SurgeryFault>{fault({}, 1), fault({7}, 0)}})
+            try { (void)surgery_fault_distance(bad, 3, 0); } catch (const std::runtime_error&) { ++range_thrown; }
+        CHECK(c3.distance == 3 && path_ok && c2.distance == 2 && c1.distance == 1 && c0.distance == -1 && ch.distance == 3 && ch.hyperedges == 1
+              && order_ok && range_thrown == 2,
+              "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges); distance 1 in either order: %d and %d hyperedges, %d of 2 range errors",
+              c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges, u_first.hyperedges, u_last.hyperedges, range_thrown);
         // cycles away from the boundary (the search starts from every vertex): an odd triangle d0 d1 d2 beside an even
         // path to the boundary (3), and a pentagon d4 ... d8 not connected to the boundary at all, with a parallel edge of
         // the same parity (5); with the pentagon's observable edge doubled by one of even parity it closes a 2-cycle

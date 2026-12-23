@@ -1461,7 +1461,8 @@ inline LeakFaults leak_faults(const FrameProgram& F) {
 //             1/2). The part on b likewise: Z on a (c[1]), or b returns randomised (c[2], c[3]).
 //   End       the fraction p of the part on a ends; the qubit returns randomised (c[0], c[1]) unless c[0] < 0
 //   Move      the fraction p of the part on a moves to b, and a returns randomised (c[0], c[1])
-//   Seep      the fraction p of the part on a ends by seepage; the qubit returns randomised at its next Flush
+//   Seep      the fraction p of the part on a ends by seepage; the qubit returns randomised at its next Flush. One
+//             step holds the seepage of all the time slices since the last step that involved the qubit.
 //   Flush     what has seeped from a since its last operation returns randomised (c[0], c[1])
 // A consequence c is an index into LeakEvents::req (-1: none). The Z on the partner belongs to the staying branch
 // only, as in leak_faults.
@@ -1579,12 +1580,19 @@ inline LeakEvents leak_events(const FrameProgram& F, double cutoff, Visit&& visi
         return it->second;
     };
     std::vector<double> ga(nq, 0.0), seep(nq, 0.0);              // as in leak_chain: they decide where the excitation can be
+    std::vector<double> kept(nq, 1.0);                           // per qubit: survival of seepage over the slices not yet in a Seep step
     std::vector<double> on(nq, 0.0), sp(nq, 0.0);                // the same by replay_leak_steps, for the probabilities of req
     std::vector<int> act;
     std::vector<char> in_act(nq, 0);
     std::vector<LeakStep> steps;
     auto touch = [&](int q) { if (!in_act[std::size_t(q)]) { in_act[std::size_t(q)] = 1; act.push_back(q); } };
+    // the seepage of the slices since the last step on q, as one step: to be called before any other step on q
+    auto settle = [&](int q) {
+        if (kept[std::size_t(q)] < 1) steps.push_back({LeakStep::Seep, q, -1, 1 - kept[std::size_t(q)], {-1, -1, -1, -1}});
+        kept[std::size_t(q)] = 1;
+    };
     auto flush = [&](int m, int q) {                             // seepage since the qubit's last operation
+        settle(q);
         if (seep[std::size_t(q)] > 0 && m > 0) steps.push_back({LeakStep::Flush, q, -1, 0.0, {pauli_req(m - 1, q, 1), pauli_req(m - 1, q, 3), -1, -1}});
         seep[std::size_t(q)] = 0;
     };
@@ -1625,6 +1633,7 @@ inline LeakEvents leak_events(const FrameProgram& F, double cutoff, Visit&& visi
                 flush(m + 1, d);
                 if (F.dqlr_eff <= 0) continue;
                 const int to = F.dqlr_transfer ? fm.dqlr_to[i] : -1;
+                if (to >= 0) settle(to);
                 steps.push_back({to >= 0 ? LeakStep::Move : LeakStep::End, d, to, F.dqlr_eff, {pauli_req(m, d, 1), pauli_req(m, d, 3), -1, -1}});
                 if (to >= 0) { ga[std::size_t(to)] += F.dqlr_eff * xd; touch(to); }
                 ga[std::size_t(d)] = (1 - F.dqlr_eff) * xd < drop ? 0.0 : (1 - F.dqlr_eff) * xd;
@@ -1635,7 +1644,7 @@ inline LeakEvents leak_events(const FrameProgram& F, double cutoff, Visit&& visi
                 if (xq > 0) {
                     const double kq = std::exp(-fm.duration_ns * F.seep_rate[std::size_t(q)]);
                     if (kq < 1) {
-                        steps.push_back({LeakStep::Seep, q, -1, 1 - kq, {-1, -1, -1, -1}});
+                        kept[std::size_t(q)] *= kq;
                         seep[std::size_t(q)] += xq * (1 - kq); ga[std::size_t(q)] = xq * kq < drop ? 0.0 : xq * kq;
                     }
                 }
@@ -1643,7 +1652,7 @@ inline LeakEvents leak_events(const FrameProgram& F, double cutoff, Visit&& visi
             }
         }
         // what is still leaked, and what seeped after a qubit's last operation, has no further consequence here
-        for (int q : act) { ga[std::size_t(q)] = 0; seep[std::size_t(q)] = 0; in_act[std::size_t(q)] = 0; }
+        for (int q : act) { ga[std::size_t(q)] = 0; seep[std::size_t(q)] = 0; kept[std::size_t(q)] = 1; in_act[std::size_t(q)] = 0; }
         act.clear();
         // how often each consequence happens
         double done = 0;
@@ -1795,14 +1804,18 @@ inline double expected_defects(const DetectorErrorModel& dem) {
 // expected_defects() of a model with a leakage prior is larger; the ratio says how far the edge model is from the
 // leakage it describes. `quiet` is the model without leakage: a detector that fires for another reason is un-fired
 // by a flip. Consequences that flip more than two detectors are counted here. by_detector (optional): the extra
-// firing probability of every detector.
+// firing probability of every detector. Two limits keep the work bounded: the course of an excitation is followed
+// down to `cutoff` (leak_events), and a readout is treated as an assignment only where at least assign_min of the
+// excitation is on the qubit (a smaller part flips the bit like any other consequence). On Gamma-1 at d = 5 the
+// defaults move the result by 2e-5 of its value against limits a hundred times smaller, far below what a comparison
+// with a sampler resolves.
 struct LeakageDefects {
     double events{0};                // expected injections per shot
     double defects{0};               // expected extra detection events per shot
     long injections{0};              // places where an excitation can start
 };
-inline LeakageDefects leakage_defects(const FrameProgram& F, const MemoryExperiment& E, const DetectorErrorModel& quiet, double cutoff = 1e-6,
-                                      std::vector<double>* by_detector = nullptr) {
+inline LeakageDefects leakage_defects(const FrameProgram& F, const MemoryExperiment& E, const DetectorErrorModel& quiet, double cutoff = 1e-4,
+                                      std::vector<double>* by_detector = nullptr, double assign_min = 1e-3) {
     LeakageDefects out;
     const int n_det = int(E.detectors.size());
     if (by_detector) by_detector->assign(std::size_t(n_det), 0.0);
@@ -1823,16 +1836,31 @@ inline LeakageDefects leakage_defects(const FrameProgram& F, const MemoryExperim
     std::vector<double> xq(std::size_t(std::max(quiet.n_det, n_det)), 1.0);
     for (const auto& e : quiet.edges) { xq[std::size_t(e.a)] *= 1 - 2 * e.p; if (e.b >= 0) xq[std::size_t(e.b)] *= 1 - 2 * e.p; }
     std::vector<frame_detail::SignedWeight> on(std::size_t(F.n)), seeped(std::size_t(F.n));
+    std::vector<double> on_p(std::size_t(F.n), 0.0), seeped_p(std::size_t(F.n), 0.0);
     // per excitation: the bits it can be read at (K), and for every detector that holds some of them the detector
     // without each subset of them. Such a reduced detector has the index n_det + its place in `reduced`.
     struct Reduced { int det; std::vector<int> without; };
     std::vector<int> K, dets, in_det, id_of;
+    std::vector<char> assigns;                                   // per step: a Read that is treated as an assignment
     std::vector<Reduced> reduced;
     std::vector<std::vector<std::pair<int, int>>> assign;       // per bit of K: (set that holds the bit, the same set without it or -1 if empty)
     frame_detail::leak_events(F, cutoff, [&](std::size_t s, const std::vector<frame_detail::LeakStep>& steps) {
         out.events += LE.weight[s];
         K.clear(); dets.clear(); reduced.clear();
-        for (const auto& st : steps) if (st.kind == frame_detail::LeakStep::Read && st.p != 0.5) K.push_back(st.b);
+        // how much of the excitation is on the qubit at each readout
+        assigns.assign(steps.size(), 0);
+        {
+            double done = 0;
+            on_p[std::size_t(LE.start[s])] = 1;
+            frame_detail::replay_leak_steps(steps, LE.transport, on_p, seeped_p, done, [](double&, int, double) {}, [&](double& part, const frame_detail::LeakStep& st) {
+                if (st.p != 0.5 && part >= assign_min) { assigns[std::size_t(&st - steps.data())] = 1; K.push_back(st.b); }
+            });
+            on_p[std::size_t(LE.start[s])] = 0;
+            for (const auto& st : steps) {
+                on_p[std::size_t(st.a)] = 0; seeped_p[std::size_t(st.a)] = 0;
+                if (st.b >= 0 && st.kind != frame_detail::LeakStep::Read) on_p[std::size_t(st.b)] = 0;
+            }
+        }
         std::sort(K.begin(), K.end()); K.erase(std::unique(K.begin(), K.end()), K.end());
         assign.assign(K.size(), {});
         for (int k : K) for (int d : dets_of[std::size_t(k)]) dets.push_back(d);
@@ -1867,7 +1895,8 @@ inline LeakageDefects leakage_defects(const FrameProgram& F, const MemoryExperim
             }
         };
         auto read = [&](frame_detail::SignedWeight& part, const frame_detail::LeakStep& st) {
-            if (st.p == 0.5) { coin(part, st.c[0], 0.5); return; }       // a random outcome stays random
+            // a random outcome stays random; a part too small for an assignment flips the bit as a consequence
+            if (!assigns[std::size_t(&st - steps.data())]) { coin(part, st.c[0], st.p); return; }
             // the bit is flipped (p = 1) or not (p = 0): every set that holds it takes the sign of the rest of the set
             const std::size_t i = std::size_t(std::lower_bound(K.begin(), K.end(), st.b) - K.begin());
             const double c = 1 - 2 * st.p;

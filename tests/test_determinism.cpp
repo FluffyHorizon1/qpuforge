@@ -10,6 +10,7 @@
 // count that is not a multiple of the block size, in both memory bases and with two decode methods, including the setup
 // (parallel fault enumeration -> DEM) and the 0.4 syndrome statistics; the same memory decoded with union-find (batch and
 // streaming), with heralded leakage (fixed factors, weights derived from the leakage model, DQLR with heralding), with
+// the leakage prior of the detector error model (blind and herald-aware, and the excitation model behind it), with
 // the streaming decoder's operation profile (two of these runs also with their per-shot records), with parallel windows
 // (decoded, and profiled on one and two decoder units), and with per-shot
 // impact injection and a calibrated veto; run_surgery_frame on a d = 3 lattice-surgery ZZ measurement and a d = 3
@@ -81,7 +82,10 @@ static std::string frame_digest() {
             FrameRunOptions hd = h; hd.herald.derived = true;
             FrameRunOptions hs = hd; hs.stream = &S;
             ShotRecord hrec; FrameRunOptions hdr = hd; hdr.record = &hrec;                   // with the per-shot record
-            out += "hder=" + hex(hm) + "/" + std::to_string(run_memory_frame(M, 3000, 29 + unsigned(rounds), hdr).logical_errors) + "/" +
+            // the run in its own statement: the operands of + are evaluated in no fixed order, and record_hex(hrec)
+            // must see the record filled
+            const long hder = run_memory_frame(M, 3000, 29 + unsigned(rounds), hdr).logical_errors;
+            out += "hder=" + hex(hm) + "/" + std::to_string(hder) + "/" +
                    std::to_string(run_memory_frame(M, 3000, 29 + unsigned(rounds), hs).logical_errors) + "/" + record_hex(hrec) + " ";
             {
                 auto nt = nm; nt.reset_removes_leakage = true; nt.dqlr = true; nt.dqlr_eff = 0.98; nt.dqlr_err = 5e-4; nt.dqlr_transfer = true;
@@ -89,6 +93,19 @@ static std::string frame_digest() {
                 prepare_herald_model(Mt);
                 const auto rt = run_memory_frame(Mt, 3000, 41 + unsigned(rounds), hd);
                 out += "dqh=" + std::to_string(rt.logical_errors) + "/" + hex(rt.heralds_per_shot) + "/" + hex(rt.leak_frac_meas) + " ";
+            }
+            // leakage faults in the detector error model (their signatures are computed in parallel): the blind prior
+            // and the herald-aware one, each decoded, and the excitation model's detection events
+            {
+                auto Mp = prepare_memory(D, R, nm, rounds, basis), Ma = prepare_memory(D, R, nm, rounds, basis);
+                apply_leakage_prior(Mp); apply_leakage_prior(Ma, &hd.herald);
+                double pb = 0, pa = 0;
+                for (double v : Mp.leak_prior.held) pb += v;
+                for (double v : Ma.leak_prior.held) pa += v;
+                ShotRecord prec; FrameRunOptions po; po.record = &prec;
+                const long blind = run_memory_frame(Mp, 3000, 47 + unsigned(rounds), po).logical_errors;   // fills prec
+                out += "lp=" + hex(pb) + "/" + hex(pa) + "/" + hex(leakage_defects(M.frame, M.exp, M.dem).defects) + "/" + std::to_string(blind) + "/" +
+                       std::to_string(run_memory_frame(Ma, 3000, 47 + unsigned(rounds), hd).logical_errors) + "/" + record_hex(prec) + " ";
             }
             // operation profile of the streaming decoder (integer histograms merged across threads), with the pre-decoder
             {

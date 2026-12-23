@@ -528,6 +528,16 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- `calibrate_chip_cz` rewrites every calibrated pair's `zz_idle_kHz` but left `ChipReport::max_abs_zz_kHz` at the value
+  `analyze` had formed before the calibration. On Alpha-1 v1.1 the summary read 5.000 kHz, the coupler's typed residual,
+  where the calibrated pairs reach 4.465 kHz. It is now recomputed after the write-back over every pair of the report,
+  as `analyze` forms it. The one program that prints the summary of a calibrated report is the surgery study's chip
+  account (section 6): its max |ZZ| column reads 4.5 kHz in every row (was 5.0), and its two reference rows (one Beta-1
+  patch, Gamma-1) are calibrated like the lattice rows. No error rate, gate or review figure moves: `print_report`,
+  `fab_monte_carlo` and the gates read the summary of `analyze` alone, and the Alpha-1 v1.1 review's "max 4.5" is taken
+  from the calibrations themselves. Two `flux_line` checks (23 in the group; one with a pair that has no coupler, which
+  is not calibrated and still counts), and `surgery_routing`'s chip account for two adjacent d = 5 patches now
+  calibrates as the study does (one check).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -678,6 +688,10 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- **Behaviour change:** after `calibrate_chip_cz(D, R, ...)`, `R.max_abs_zz_kHz` is the largest `|zz_idle_kHz|` over the
+  pairs of `R` as the calibration leaves them: calibrated pairs with their calibrated idle ZZ, pairs without a coupler
+  unchanged. It used to keep the value `analyze` had formed. `analyze` alone gives what it gave before. Code that took
+  the maximum over `R.pairs` itself to avoid the stale summary gets the same value from the summary now.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

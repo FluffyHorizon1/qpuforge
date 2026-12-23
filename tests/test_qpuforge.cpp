@@ -4149,6 +4149,13 @@ static void test_surgery_routing() {
     {
         const auto E = surgery_parity(5, 'Z', '0', '0');
         const auto D = surgery_chip(E.sched.lat, "beta1"); const auto R = analyze(D);
+        // the study's max |ZZ| column: the report after calibrate_chip_cz on the cached pair classes (no simulation), where
+        // analyze alone leaves the typed residual
+        const std::string cache = temp_path("surgery_routing_cz_cache.json");
+        std::filesystem::copy_file(std::string(QPUFORGE_SOURCE_DIR) + "/results/cz_cache.json", cache, std::filesystem::copy_options::overwrite_existing);
+        auto Rc = R; calibrate_chip_cz(D, Rc, false, cache);
+        double zz_pairs = 0; int n_cal = 0;
+        for (const auto& pr : Rc.pairs) { zz_pairs = std::max(zz_pairs, std::abs(pr.zz_idle_kHz)); n_cal += pr.cz_calibrated; }
         const int w = 5, hh = 11, n = int(D.qubits.size());
         int nd = 0; std::set<int> feeds, freqs; std::set<std::pair<int, int>> combos;
         for (const auto& q : D.qubits) { nd += q.role == "data"; feeds.insert(q.feedline); }
@@ -4159,12 +4166,14 @@ static void test_surgery_routing() {
             combos.insert({fa, fb});
         }
         const int couplers = 4 * (w - 1) * (hh - 1) + 2 * (w + hh - 2), lines = 2 * n + int(D.couplings.size()) + 2 * int(feeds.size());
-        std::printf("  chip account, d=5, two adjacent patches: %d qubits (%d data), %zu couplers, %zu feedlines, %d lines, %zu design frequencies, %zu CZ combinations, %d collisions, max |ZZ| %.2f kHz\n",
-                    n, nd, D.couplings.size(), feeds.size(), lines, freqs.size(), combos.size(), R.n_collisions, R.max_abs_zz_kHz);
+        std::printf("  chip account, d=5, two adjacent patches: %d qubits (%d data), %zu couplers, %zu feedlines, %d lines, %zu design frequencies, %zu CZ combinations, %d collisions, max |ZZ| %.2f kHz "
+                    "(%.2f before CZ calibration)\n", n, nd, D.couplings.size(), feeds.size(), lines, freqs.size(), combos.size(), R.n_collisions, Rc.max_abs_zz_kHz, R.max_abs_zz_kHz);
         CHECK(n == 109 && nd == 55 && int(D.couplings.size()) == couplers && couplers == 188 && int(feeds.size()) == (n + 8) / 9 && lines == 432,
               "d=5 chip account: %d qubits, %d data, %zu couplers, %zu feedlines, %d lines", n, nd, D.couplings.size(), feeds.size(), lines);
         CHECK(freqs.size() == 8 && combos.size() == 16 && R.n_collisions == 0 && R.max_abs_zz_kHz < 5.5, "d=5 chip account: %zu frequencies, %zu CZ combinations, %d collisions, "
               "max |ZZ| %.2f kHz", freqs.size(), combos.size(), R.n_collisions, R.max_abs_zz_kHz);
+        CHECK(n_cal == couplers && Rc.max_abs_zz_kHz == zz_pairs && zz_pairs > 4.0 && zz_pairs < R.max_abs_zz_kHz, "d=5 chip account after CZ calibration: %d of %d pairs calibrated, "
+              "max |ZZ| %.3f kHz (the pairs' %.3f, before calibration %.2f)", n_cal, couplers, Rc.max_abs_zz_kHz, zz_pairs, R.max_abs_zz_kHz);
     }
     // d = 3, strips of length 3 on a Beta-1 physics chip: decoded observables, DEM, single-fault distance (separate and
     // joint decoders), and the cost of the strip
@@ -4742,12 +4751,23 @@ static void test_flux_line() {
         auto run = [&](const ChipDesign& D, ChipReport& R) { R = analyze(D); return calibrate_chip_cz(D, R, false, cache); };
         ChipReport R0, Rz, Rd, Ron;
         const auto c0 = run(D0, R0);
-        {   // the chip summary follows the calibration: its largest idle ZZ is the calibrated pairs'
+        {   // the chip summary follows the calibration: its largest idle ZZ is that of the report's pairs after the write-back
             double m = 0;
             for (const auto& p : R0.pairs) m = std::max(m, std::abs(p.zz_idle_kHz));
             const double ma = analyze(D0).max_abs_zz_kHz;
-            CHECK(R0.max_abs_zz_kHz == m && ma != m, "after calibrate_chip_cz the summary's max |idle ZZ| is %.3f kHz, the calibrated pairs' %.3f (analyze alone: %.3f)",
+            CHECK(R0.max_abs_zz_kHz == m && ma != m, "after calibrate_chip_cz the summary's max |idle ZZ| is %.3f kHz, the pairs' %.3f (analyze alone: %.3f)",
                   R0.max_abs_zz_kHz, m, ma);
+            // ... over every pair, as analyze forms it: a pair without a coupler is not calibrated and still counts
+            ChipReport Rp = analyze(D0);
+            PairReport extra;
+            extra.a = Rp.q[0].id; extra.b = Rp.q[1].id; extra.designed = false; extra.zz_idle_kHz = -7;
+            bool fresh = true;
+            for (const auto& p : Rp.pairs) fresh = fresh && !((p.a == extra.a && p.b == extra.b) || (p.a == extra.b && p.b == extra.a));
+            Rp.pairs.push_back(extra);
+            calibrate_chip_cz(D0, Rp, false, cache);
+            const auto& kept = Rp.pairs.back();
+            CHECK(fresh && Rp.max_abs_zz_kHz == 7 && kept.zz_idle_kHz == -7 && !kept.cz_calibrated,
+                  "a pair without a coupler (idle ZZ %.1f kHz, calibrated: %d) sets the summary: %.3f kHz", kept.zz_idle_kHz, int(kept.cz_calibrated), Rp.max_abs_zz_kHz);
         }
         auto Dz = D0; Dz.flux_line.enabled = true;                               // on, zero error
         auto Dd = D0; Dd.flux_line.enabled = false; Dd.flux_line.static_offset = 1e-3;   // configured but off

@@ -8,9 +8,9 @@ need a patched `layout.hpp`; the patches are study code and must not be applied 
 
 | file | what it is |
 |---|---|
-| `patches/01-split-slots.patch` | `layout.hpp`: the flux-pad collar slot per qubit class (`flux_slot_down_open_um`, `launcher_arm_coupled`), the coupler pad's ground bumps moved onto ground metal, the line budget's open-launcher cells. Applies to this branch's `layout.hpp` (unchanged since `1d06250`). Work in progress: no tests, not reviewed. |
+| `patches/01-split-slots.patch` | `layout.hpp`: the flux-pad collar slot per qubit class (`flux_slot_down_open_um`, `launcher_arm_coupled`), the coupler pad's ground bumps moved onto ground metal, the line budget's open-launcher cells. Applies to this branch's `layout.hpp` (unchanged since `13dcdaa`). Work in progress: no tests, not reviewed. |
 | `patches/02-study-route-and-bump-parameters.patch` | Applies after 01. Study-only cell parameters: `flux_slot_squares` (length of the single-slot feed stretch, default 10 squares of 5 µm) and `flux_bump_side` (where the pad's ground bumps sit: 0 default, 1 qubit side, 2 the −x bump alone, 3 the −y bump alone, 4 none). |
-| `patches/series-line-abandoned.patch` | The on-chip series line (meander, fold-back, hairpin), abandoned on 3 Dec 2026: every variant raised the neighbours' pick-up. Reference only; it applies to `3a83871`, not to this branch's head. |
+| `patches/series-line-abandoned.patch` | The on-chip series line (meander, fold-back, hairpin), abandoned on 3 Dec 2026: every variant raised the neighbours' pick-up. Reference only; it applies to `3a600dd`, not to this branch's head. |
 | `lever_probe.cpp` | Own couplings and pick-ups with the grid cell, window margin, slots, route and bump parameters as arguments; prints full precision, both crosstalk normalisations, and both with the asymmetry term in the drive coupling. The probe behind every convergence and sensitivity number. |
 | `full_check.cpp` | One full check of a cell file: 17 own couplings, 48 pick-ups, flux reach, DRC, connectivity, LVS plane-ground and strap gates. About 12 minutes alone on 4 threads. |
 | `coupler_lines_t1.cpp` | A coupler's T1 limit through its own flux line and through the combined lines near it. |

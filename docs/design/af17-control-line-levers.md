@@ -204,9 +204,9 @@ directions, d = 0.1, Z0 = 50 Ω. Where each number comes from (`tools/af17_lever
   which of several equivalent qubits it picks moves its reading (7.3 to 8.7 % in the (c2) case); the coded T1 gate
   takes the channels separately. Say which reading a number is.
 - **`beta1(3)` inherits `alpha1_v11(3)`.** Moving AF-17's pitch in the preset moved Beta-1 at d = 3 and broke the
-  `surgery` test; `alpha1_v11_at_pitch` keeps them apart (183c82d). The lattice follows the cell file's `pitch_um`,
+  `surgery` test; `alpha1_v11_at_pitch` keeps them apart (5b920e4). The lattice follows the cell file's `pitch_um`,
   not the design JSON's positions.
-- **A skipped solve read as a met gate** (crosstalk 0, coupler T1 1e300) until b0e2af0.
+- **A skipped solve read as a met gate** (crosstalk 0, coupler T1 1e300) until e45a38d.
 - **Sanitizer builds**: `gate_flux_reach` takes 450–480 s under ASan + UBSan (timeout 900 s); `gate_lines_measure` is
   disabled there.
 - **Run solves one at a time.** A full check is 12 minutes alone on 4 threads and four to five times that when

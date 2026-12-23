@@ -614,6 +614,7 @@ int main(int argc, char** argv) {
     out("   lines: one XY and one flux line per qubit, one flux line per coupler, two per feedline (as the design reviews count them); feedlines: at most 9 resonators each\n");
     out("   frequencies: distinct design frequencies of the qubits (the 8-frequency plan: 4 data + 4 measure colours); collisions: pairs flagged by the collision rules;\n");
     out("   CZ combinations: distinct (measure, data) frequency pairs among the couplers\n");
+    out("   max |ZZ|: largest idle ZZ over the pairs after the CZ calibration of the cached pair classes (before it, the couplers' typed residual: 5.0)\n");
     Json jchip = Json::array();
     // lattice: 0 the operation's own (surgery_experiment); 1 two side-by-side patches one column apart with a bus d deep
     // below them (ZZ through the bus); 2 the same patches with the straight strip between them as well, so that XX

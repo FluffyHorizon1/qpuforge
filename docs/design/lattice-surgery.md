@@ -693,7 +693,7 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
 
 - **The 8-frequency plan fits.** Every lattice uses the same 8 design frequencies and the same 16 (measure, data)
   frequency pairs as Beta-1 and Gamma-1, so no new CZ calibration is needed; the collision rules flag no pair, and the
-  largest residual ZZ is 5.0 kHz, as on Beta-1.
+  largest idle ZZ after the CZ calibration is 4.5 kHz, as on Beta-1 (the couplers' typed residual is 5 kHz).
 - Fabrication Monte Carlo on each of the fifteen two- and three-patch lattices (100 samples each, static collision
   rules): with 0.5 % junction spread (after trimming) 96–100 of 100 chips are collision-free (99 for two adjacent ZZ
   patches, 98 with a strip of 3, 99 for the three adjacent patches of the CNOT, 96 for the CNOT with strips of 7, for

@@ -4154,6 +4154,7 @@ static void test_surgery_routing() {
         const std::string cache = temp_path("surgery_routing_cz_cache.json");
         std::filesystem::copy_file(std::string(QPUFORGE_SOURCE_DIR) + "/results/cz_cache.json", cache, std::filesystem::copy_options::overwrite_existing);
         auto Rc = R; calibrate_chip_cz(D, Rc, false, cache);
+        { std::error_code ec; std::filesystem::remove(cache, ec); }
         double zz_pairs = 0; int n_cal = 0;
         for (const auto& pr : Rc.pairs) { zz_pairs = std::max(zz_pairs, std::abs(pr.zz_idle_kHz)); n_cal += pr.cz_calibrated; }
         const int w = 5, hh = 11, n = int(D.qubits.size());

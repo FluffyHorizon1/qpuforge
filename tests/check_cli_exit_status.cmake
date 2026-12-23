@@ -54,6 +54,9 @@ expect_status(1 qec "${MISSING}" --herald --herald-weights model)      # unknown
 expect_status(1 qec "${MISSING}" --herald --herald-weights derived --herald-factor 0.3)   # the factor belongs to the fixed rule
 expect_status(1 qec "${MISSING}" --herald --herald-weights derived --herald-rule detector)
 expect_status(2 qec "${MISSING}" --herald --herald-weights derived --leakage-removal lrr+dqlr --dqlr-herald)   # accepted: stops at the missing chip
+expect_status(2 qec "${MISSING}" --leak-prior)                         # accepted, with or without heralds
+expect_status(2 qec "${MISSING}" --herald --leak-prior)
+expect_status(1 qec "${MISSING}" --leak-prior on)                      # a flag: it takes no value
 # qec: value ranges (probabilities and the herald factor in [0, 1], the veto window >= 1, radii and rates >= 0)
 foreach(o --herald-fidelity --herald-false --herald-factor)
   expect_status(1 qec "${MISSING}" --herald ${o} 1.5)

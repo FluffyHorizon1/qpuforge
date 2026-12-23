@@ -130,6 +130,15 @@ qpuforge_cli_test(herald_factor_is_fixed_only "qpuforge qec: --herald-factor app
   qec ${CLI_CHIP} --herald --herald-weights derived --herald-factor 0.3)
 qpuforge_cli_test(dqlr_herald_needs_dqlr "qpuforge qec: --dqlr-herald needs --leakage-removal lrr\\+dqlr" qec ${CLI_CHIP} --herald --dqlr-herald)
 qpuforge_cli_test(bad_herald_weights "qpuforge qec: --herald-weights expects fixed or derived, got 'model'" qec ${CLI_CHIP} --herald --herald-weights model)
+# accepted: the leakage prior alone, with heralds (the run without heralds then has its own model), and on a chip
+# whose leakage is switched off (nothing to add)
+qpuforge_cli_test(leak_prior "leakage prior: [0-9.]+ excitations per shot; fault probability [0-9.]+ added on [0-9]+ edges"
+  qec ${CLI_CHIP} --rounds 2 --shots 500 --leak-prior)
+qpuforge_cli_test(leak_prior_heralds "for a decoder without heralds(.|\n)*same syndromes decoded without heralds"
+  qec ${CLI_CHIP} --rounds 2 --shots 500 --herald --herald-weights derived --leak-prior)
+qpuforge_cli_test(leak_prior_stream "leakage prior: [0-9.]+ excitations per shot(.|\n)*same syndromes decoded without heralds \\(streaming union-find\\)"
+  qec ${CLI_CHIP} --rounds 4 --shots 500 --herald --leak-prior --decoder uf-stream --window 3 --commit 1)
+qpuforge_cli_test(leak_prior_no_leakage "leakage prior: .*leakage is not simulated: nothing to add" qec ${CLI_CHIP} --rounds 2 --shots 500 --off leakage --leak-prior)
 qpuforge_cli_test(window_needs_stream "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --window 4)
 qpuforge_cli_test(commit_below_window "qpuforge qec: --commit \\(4\\) must be smaller than --window \\(4\\)"
   qec ${CLI_CHIP} --decoder uf-stream --window 4 --commit 4)

@@ -53,6 +53,7 @@ static const UsageBlock kUsageCommands[] = {
      "                [--leakage-removal lrr|dqlr|lrr+dqlr|none]\n"
      "                [--cache file] [--herald [--herald-fidelity F] [--herald-false P] [--herald-factor X]\n"
      "                [--herald-rule footprint|detector] [--herald-weights fixed|derived] [--dqlr-herald]]\n"
+     "                [--leak-prior]\n"
      "                [--bursts [--burst-rate Hz] [--burst-tau-ms T] [--burst-t1-us T]\n"
      "                [--burst-tphi-us T] [--veto [--veto-window R] [--veto-radius L] [--veto-false P] [--impact-p P]\n"
      "                [--burst-radius L]]]\n"
@@ -66,7 +67,9 @@ static const UsageBlock kUsageCommands[] = {
      "                --herald: 3-state readout heralds leaked measure qubits; decoded with and without them, both by\n"
      "                the chosen decoder; --herald-weights derived takes the edge weights from the leakage model\n"
      "                instead of the fixed factors; --dqlr-herald (with --leakage-removal lrr+dqlr): the removal pulse\n"
-     "                leaves a data qubit's leakage on its measure qubit, whose next readout heralds it\n"},
+     "                leaves a data qubit's leakage on its measure qubit, whose next readout heralds it;\n"
+     "                --leak-prior adds the faults that leakage causes to the decoder's error model (with --herald:\n"
+     "                the part a silent readout leaves; the run without heralds gets every excitation in full)\n"},
     {"synth-chip",
      "  qpuforge synth-chip <chip.json> <data.json> [--seed S] [--shots N] [--rounds 5,15,25] [--z-only]\n"
      "                [--hidden-dephasing-us T] [--cache file]   virtual chip -> characterisation file (to test the chain)\n"},
@@ -892,6 +895,11 @@ static int cmd_qec(const Args& a) {
         if (D.leakage.dqlr_transfer)
             std::printf("  DQLR with heralding: a data qubit's leakage is moved onto its measure qubit and heralded by that qubit's next readout\n");
     }
+    const bool leak_prior = a.flag("--leak-prior");
+    if (leak_prior)
+        std::printf("leakage prior: the decoder's error model holds the faults that leakage causes%s\n",
+                    !nm.leakage ? " (leakage is not simulated: nothing to add)"
+                    : herald ? " (with heralds: what a silent readout leaves; without: every excitation in full)" : "");
     double best_T1 = 0, best_T2 = 0;
     for (const auto& q : R.q) { best_T1 = std::max(best_T1, q.T1_us); best_T2 = std::max(best_T2, q.T2_us); }
     for (char basis : bases) {
@@ -901,27 +909,50 @@ static int cmd_qec(const Args& a) {
         for (int r : rounds) {
             auto M = prepare_memory(D, R, nm, r, basis);
             if (fro.herald.on && fro.herald.derived) prepare_herald_model(M);
-            FrameRunOptions fr = fro;
-            std::unique_ptr<StreamingUnionFind> stream;
-            if (a.text("--decoder", "exact") == "uf-stream") {
-                stream = std::make_unique<StreamingUnionFind>(int(M.exp.detectors.size()), M.dem.edges, M.exp.detector_round,
-                                                              int(a.integer("--window", 6)), int(a.integer("--commit", 3)));
-                fr.stream = stream.get();
-            } else if (a.text("--decoder", "exact") == "uf-parallel") {
-                const ParallelWindows pw{int(a.integer("--commit", 3)), int(a.integer("--buffer", 3)), int(a.integer("--gap", 3))};
-                stream = std::make_unique<StreamingUnionFind>(int(M.exp.detectors.size()), M.dem.edges, M.exp.detector_round, pw);
-                fr.stream = stream.get();
+            // with a leakage prior and heralds, the run without heralds needs its own model: every excitation in full
+            std::unique_ptr<MemorySetup> M_blind;
+            if (leak_prior && nm.leakage) {
+                if (herald) {
+                    M_blind = std::make_unique<MemorySetup>(prepare_memory(D, R, nm, r, basis));
+                    apply_leakage_prior(*M_blind);
+                    apply_leakage_prior(M, &fro.herald);
+                } else apply_leakage_prior(M);
             }
+            FrameRunOptions fr = fro;
+            // the streaming decoder of a setup, built from its detector error model
+            auto make_stream = [&](const MemorySetup& S) -> std::unique_ptr<StreamingUnionFind> {
+                if (a.text("--decoder", "exact") == "uf-stream")
+                    return std::make_unique<StreamingUnionFind>(int(S.exp.detectors.size()), S.dem.edges, S.exp.detector_round,
+                                                                int(a.integer("--window", 6)), int(a.integer("--commit", 3)));
+                if (a.text("--decoder", "exact") == "uf-parallel") {
+                    const ParallelWindows pw{int(a.integer("--commit", 3)), int(a.integer("--buffer", 3)), int(a.integer("--gap", 3))};
+                    return std::make_unique<StreamingUnionFind>(int(S.exp.detectors.size()), S.dem.edges, S.exp.detector_round, pw);
+                }
+                return nullptr;
+            };
+            const std::unique_ptr<StreamingUnionFind> stream = make_stream(M);
+            fr.stream = stream.get();
             const auto res = run_memory_frame(M, shots, seed + unsigned(r) + (basis == 'X' ? 7919u : 0u), fr);
             all.push_back(res);
             std::printf("  %5d   %8.0f   %8.4f    %.5f +- %.5f   %.5f   %8.1f (%d)   %10.1f", r, res.round_ns, res.detection_rate, res.p_logical, res.p_logical_sem,
                         res.eps_per_round, res.mean_defects, res.max_defects, res.decode_us_per_shot);
             if (M.frame.leakage) std::printf("   leaked: data %.1e meas %.1e", res.leak_frac_data, res.leak_frac_meas);
             std::printf("\n");
+            if (!M.leak_prior.empty()) {
+                double held = 0; for (double v : M.leak_prior.held) held += v;
+                std::printf("          leakage prior: %.4f excitations per shot; fault probability %.4f added on %zu edges (%d new)", M.leak_prior.events, held,
+                            M.leak_prior.held.size(), M.leak_prior.new_edges);
+                if (M.leak_prior.herald_aware) std::printf(", of %.4f for a decoder without heralds", M.leak_prior.mass);
+                if (M.leak_prior.dropped_mass > 0) std::printf("; %.4f on faults with no edge", M.leak_prior.dropped_mass);
+                std::printf("\n");
+            }
             if (herald) {
                 // the comparison run: the same options (so the same decoder, streaming included), heralds ignored
                 FrameRunOptions blind = fr; blind.herald.use_in_decoder = false;
-                const auto nb = run_memory_frame(M, shots, seed + unsigned(r) + (basis == 'X' ? 7919u : 0u), blind);
+                const MemorySetup& Mb = M_blind ? *M_blind : M;
+                const std::unique_ptr<StreamingUnionFind> stream_blind = M_blind ? make_stream(*M_blind) : nullptr;
+                if (stream_blind) blind.stream = stream_blind.get();
+                const auto nb = run_memory_frame(Mb, shots, seed + unsigned(r) + (basis == 'X' ? 7919u : 0u), blind);
                 std::printf("          heralds %.2f per shot (%.0f%% leaked); same syndromes decoded without heralds%s: P_L %.5f, eps %.5f (with: %.5f)\n",
                             res.heralds_per_shot, 100 * res.herald_true_frac, !fr.stream ? "" : fr.stream->parallel() ? " (parallel-window union-find)" : " (streaming union-find)", nb.p_logical, nb.eps_per_round,
                             res.eps_per_round);
@@ -1162,7 +1193,7 @@ static const std::vector<Command>& commands() {
           choice("--leakage-removal", "lrr|dqlr|lrr+dqlr|none"),
           text("--cache"), flag("--herald"), real("--herald-fidelity", 0, 1), real("--herald-false", 0, 1),
           real("--herald-factor", 0, 1), choice("--herald-rule", "footprint|detector"),
-          choice("--herald-weights", "fixed|derived"), flag("--dqlr-herald"),
+          choice("--herald-weights", "fixed|derived"), flag("--dqlr-herald"), flag("--leak-prior"),
           flag("--bursts"), real("--burst-rate", 0), real("--burst-tau-ms", 0), real("--burst-t1-us"), real("--burst-tphi-us"),
           flag("--veto"), integer("--veto-window", 1), real("--veto-radius", 0), real("--veto-false", 0, 1),
           real("--impact-p", 0, 1), real("--burst-radius", 0)})},

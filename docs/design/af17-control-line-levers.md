@@ -61,6 +61,7 @@ also by a re-run. ○: one run of one coupler (C5-1), not checked further.
 | (b) 1050 µm | 22.5 / 15.5, 18 / 11 | 8.39× ✓; 10× at \|d\| ≤ 0.013 ✓ | 9.44 % ✓ / 9.80 % ✓ | 40× ○ | 0.85 mA ✓ | within 2.6 % | pass at that d |
 | (c1) 1050 µm, data lines' single-slot feed 10 → 5 squares | 24.5 / 16.5, 29.5 / 23 | 10.00× ✓ (Q12) | 9.70 % ✓ / 9.79 % ✓ | 41× ○ | 0.83 mA ✓ | 6.4 mm | pass |
 | (c2) 1050 µm, every pad's ground bumps on the qubit side | 6 / 4, 6 / 4 | 12.96× ✓ (Q16) | 8.75 % ✓ / 10.27 % ✓ | 49× ○ | 1.58 mA ✓ | 6.4 mm | own-line only |
+| (a) + (c1): 1150 µm, the feed 10 → 5 squares on every line | 34 / 26, 29.5 / 23 | 10.77× ○ (Q7) | 7.81 % ○ / 7.68 % ○ | 43× ○ | 0.75 mA ○ | 6.8 mm | pass |
 
 - (b) is a change of rule, not of mask: it needs the assumed asymmetry lowered. The design's own junction spread
   (`Rn_spread_pct` 2 %, an assumption of its Monte Carlo and not a measurement) gives σ_d = 1.4 %: d = 0.1 is 7 σ,
@@ -69,9 +70,14 @@ also by a re-run. ○: one run of one coupler (C5-1), not checked further.
   line and the combined lines within 1.6 pitches, amplitudes added per line, rates summed over lines. At 42 µm it is
   9.99×, at 38 µm its own line alone is 4.96×. The qubit columns do not depend on the collar; the full logs of the
   24 µm and 22.5 µm rows were run at 38 and 42 µm. The 40× was run with the 22.5 µm row's slots only.
-- LVS plane-ground, strap, placement and DRC checks are clean in every full run.
+- LVS plane-ground, strap, placement and DRC checks are clean in every full run. The last row is one `lever_probe`
+  run (placement and DRC clean; LVS and strap not run), with the 1050 µm cells laid out at 1150 µm.
 - The interim table sent on 17 Dec had the target-Rabi column from drive powers rounded to 0.1 dB: 11.0, 9.80, 8.79,
   9.73 and 10.39 % there are 11.09, 9.79, 8.77, 9.79 and 10.27 % here.
+- The combination in the last row is the only case tried that meets both gates on every reading at d = 0.1 (second
+  table). With the convergence correction of point 2 below it would read about 8.6 % without the asymmetry term and
+  about 10.0 % with it (9.1 % at d = 0.042). It carries every caveat of the (a) rows: cells not re-synthesised, the
+  bump return, one run.
 
 The same cases with the asymmetry term also in the drive coupling (worst sign, d = 0.1; see below):
 
@@ -84,6 +90,7 @@ The same cases with the asymmetry term also in the drive coupling (worst sign, d
 | (b) 1050 µm, 22.5 µm | 10.60 % / 10.81 % | 0.013 / 0.013 |
 | (c1) | 11.04 % / 11.14 % | 0.024 / 0.017 |
 | (c2) | 9.64 % / 11.32 % | 0.135 / none |
+| (a) + (c1), 1150 µm | 9.11 % / 8.74 % | 0.137 / 0.137 |
 
 ## What the verification found
 
@@ -176,7 +183,7 @@ directions, d = 0.1, Z0 = 50 Ω. Where each number comes from (`tools/af17_lever
 |---|---|---|
 | none and (b), 1050 µm | `full_1050_m24.log` (collar 38), `full_1050_m23.log` (44.5), `full_1050_m22p5.log` (42) | `SLOT_LO=44.5 full_check $D/cells_p1050.json 24 16.5 20 13.5` (`23 16.5 20 13.5`; `22.5 15.5 18 11`); `SLOT_LO` moves the coupler line only |
 | (a) | `full_1100.log`, `full_1150.log`; re-run of four qubits `probe_1150_base.log` | `SLOT_LO=44.5 full_check cells_p1100.json 24.5 16.5 20 13.5` |
-| (c1), (c2) | `full_1050_data_feed5.log`, `full_1050_bumps_qubit_side.log`; slot tuning in `tuning/` | `SLOT_LO=44.5 DATA_NSLOT=5 full_check $D/cells_p1050.json 24.5 16.5 29.5 23`; `SLOT_LO=44.5 DATA_BUMPSIDE=1 MEAS_BUMPSIDE=1 full_check $D/cells_p1050.json 6 4 6 4` |
+| (c1), (c2), (a) + (c1) | `full_1050_data_feed5.log`, `full_1050_bumps_qubit_side.log`, `combo_1150_feed5_all.log`; slot tuning in `tuning/` | `SLOT_LO=44.5 DATA_NSLOT=5 full_check $D/cells_p1050.json 24.5 16.5 29.5 23`; `SLOT_LO=44.5 DATA_BUMPSIDE=1 MEAS_BUMPSIDE=1 full_check $D/cells_p1050.json 6 4 6 4`; `lever_probe cells=cells_p1150.json slots=34,26,29.5,23 slot_lo=44.5 data_nslot=5 meas_nslot=5 own=all pairs=all` |
 | coupler T1 | `coupler_*.log` | `coupler_lines_t1 <cells> <slots> 44.5 5-1` |
 | T1, both crosstalk ratios, asymmetry term, largest \|d\| | any full log | `recalc.py $D/qubit_values.txt <log> [--d 0.042] [--pairs]` |
 | convergence | `conv_*.log` | `lever_probe … grid=0.25`, `xgrid=0.5`, `margin=…`, `xmargin=…` |

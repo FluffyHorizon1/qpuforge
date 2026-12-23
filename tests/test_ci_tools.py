@@ -211,10 +211,10 @@ def test_masking():
     tb = os.path.join(DATA, "text_b_masked.txt")
     tu = os.path.join(DATA, "text_b_unmasked.txt")
     if not module.compare_files("text review-time masked", ta, tb):
-        return fail("text files that differ only in the review-complete line did not match")
+        return fail("text files that differ only in the review-complete line and the time of a run did not match")
     if module.compare_files("text logical unmasked", ta, tu):
         return fail("text files that differ in the logical-error line were treated as equal")
-    print("masking: runtime_s and review-complete lines masked; eps and logical-error lines not")
+    print("masking: runtime_s, review-complete lines and the time of a run masked; eps and logical-error lines not")
     return 0
 
 

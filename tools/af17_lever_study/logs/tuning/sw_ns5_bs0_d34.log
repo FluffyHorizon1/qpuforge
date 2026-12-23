@@ -1,0 +1,4 @@
+pitch 1050 um; data feed-slot squares 5, bump side 0; placement/island-spacing checks clean (0 problems); merged-etch width/space (4/4 um, projection metric): 0 width + 0 space violations; problems 0
+Q7  data     : M 1.3941 pH, M_cm +0.4660 pH, Lb/N 0.0124 pH, I(Phi0/2) 0.742 mA; T1 common mode 24.54x, loop 1097x, sum 18.57x
+Q10 measure-Z: M 1.2573 pH, M_cm +0.5463 pH, Lb/N 0.0126 pH, I(Phi0/2) 0.822 mA; T1 common mode 12.80x, loop 966x, sum 10.29x
+pick-up FQ7 -> Q10: M_cm +0.0487 pH (M 0.0008), ratio 9.647 %

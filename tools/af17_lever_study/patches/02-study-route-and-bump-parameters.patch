@@ -1,0 +1,42 @@
+diff --git a/include/qpuforge/layout.hpp b/include/qpuforge/layout.hpp
+index 60fc40b..c706fca 100644
+--- a/include/qpuforge/layout.hpp
++++ b/include/qpuforge/layout.hpp
+@@ -368,6 +368,8 @@ struct XmonParams {
+     double slot_down_open{-1};          // slot_down of a qubit with no coupler on its -y arm, the arm of the launcher (< 0: slot_down)
+     double slot_feed{-15};              // where the feed slot joins the collar slot, along the edge from the SQUID's axis (< 0: away from corner 2)
+     int flux_stair{8};                  // squares of the flux line's diagonal CPW staircase from its pad (see qubit_control_lines)
++    int flux_slot_squares{0};           // STUDY ONLY: squares of the single-slot feed stretch (0: kFluxSlotSquares)
++    int flux_bump_side{0};              // STUDY ONLY: 1 puts the pad's two ground bumps on the qubit side of the pad; 2 / 3 keep one bump; 4 none
+ };
+ struct CouplerGeom {
+     double g_c{5}, t_w{12};
+@@ -1267,7 +1269,7 @@ inline ControlLineGeom qubit_control_lines(const XmonParams& q, double cx, doubl
+     // (centre conductor, both gaps); square n_cpw is the conductor's tip, shorted to the ground on its upper-right
+     // faces, where the lower-right gap ends. From there on only the upper-left gap continues, as a single slot (the
+     // feed slot): its last stretch runs straight along the SQUID's axis into the collar slot.
+-    const int n_slot = kFluxSlotSquares, n = std::max(1, q.flux_stair) + n_slot, n_cpw = n - n_slot;
++    const int n_slot = q.flux_slot_squares > 0 ? q.flux_slot_squares : kFluxSlotSquares, n = std::max(1, q.flux_stair) + n_slot, n_cpw = n - n_slot;
+     const double s0 = kFluxSlotRun;
+     const double feed = q.slot_feed;
+     const double xn = xs0 - s0 - 5, yn = yc + feed - 8;                                // centre of square n: its top strip lies on the axis
+@@ -1291,6 +1293,10 @@ inline ControlLineGeom qubit_control_lines(const XmonParams& q, double cx, doubl
+     G.flux_bump = {cx + xe - 18, cy + ye - 18};
+     fm.push_back(rect_c(G.flux_bump.first, G.flux_bump.second, 36, 36)); fh.push_back(rect_c(G.flux_bump.first, G.flux_bump.second, 52, 52));
+     G.flux_ground_bumps = {{G.flux_bump.first - kGroundBumpPitch, G.flux_bump.second}, {G.flux_bump.first, G.flux_bump.second - kGroundBumpPitch}};
++    if (q.flux_bump_side == 1) G.flux_ground_bumps = {{G.flux_bump.first + 60, G.flux_bump.second - 10}, {G.flux_bump.first - 10, G.flux_bump.second + 60}};
++    if (q.flux_bump_side == 2) G.flux_ground_bumps = {{G.flux_bump.first - kGroundBumpPitch, G.flux_bump.second}};      // STUDY ONLY: the -x bump alone
++    if (q.flux_bump_side == 3) G.flux_ground_bumps = {{G.flux_bump.first, G.flux_bump.second - kGroundBumpPitch}};      // STUDY ONLY: the -y bump alone
++    if (q.flux_bump_side == 4) G.flux_ground_bumps.clear();                                                           // STUDY ONLY: none (the solve cuts the ring across the line)
+     if (!separate_xy) return G;
+     // XY: antenna (floating island: open tip at (-xy_tip, +xy_tip), staircase along the anti-diagonal to the level
+     // kXYRun, kXYAntennaRun of straight CPW), a kXYGap gap in the centre conductor, then the feed to the pad
+@@ -3551,6 +3557,8 @@ inline CellSet cells_from_json(const Json& j) {
+         q.slot_up = o.get("flux_slot_up_um", q.slot_up); q.slot_down = o.get("flux_slot_down_um", q.slot_down); q.slot_feed = o.get("flux_slot_feed_um", q.slot_feed);
+         q.slot_down_open = o.get("flux_slot_down_open_um", q.slot_down_open);
+         q.flux_stair = int(o.get("flux_stair_squares", double(q.flux_stair)));
++        q.flux_slot_squares = int(o.get("flux_slot_squares", double(q.flux_slot_squares)));
++        q.flux_bump_side = int(o.get("flux_bump_side", double(q.flux_bump_side)));
+     };
+     c.pitch = j.get("pitch_um", c.pitch);
+     {   // "combined": flux bias and drive on one line per qubit; "separate": an XY line as well

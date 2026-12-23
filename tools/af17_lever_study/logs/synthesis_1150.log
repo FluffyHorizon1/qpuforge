@@ -1,0 +1,29 @@
+synthesising cell geometry against the circuit targets (method of moments; ~5-10 min)...
+  starting from start_p1150.json
+  start              L_m  112.0 L_d  114.7 pad  165.1 l_c  62.7 bus  15.3 r  43.1 | EC_m 0.2086 EC_d 0.2060 EC_c 0.1191 G 0.0552 G_md 0.00498 C_qr 8.71
+    gauss-newton 1   L_m  114.2 L_d  116.2 pad  141.6 l_c  74.7 bus   6.0 r  46.8 | EC_m 0.2057 EC_d 0.2038 EC_c 0.1246 G 0.0617 G_md 0.00513 C_qr 9.25
+    gauss-newton 2   L_m  115.9 L_d  117.8 pad  146.1 l_c  78.0 bus   6.0 r  46.7 | EC_m 0.2036 EC_d 0.2019 EC_c 0.1230 G 0.0616 G_md 0.00514 C_qr 9.21
+    gauss-newton 3   L_m  115.2 L_d  117.0 pad  144.9 l_c  78.0 bus   6.0 r  46.8 | EC_m 0.2043 EC_d 0.2026 EC_c 0.1232 G 0.0620 G_md 0.00518 C_qr 9.23
+  fine-mesh check    L_m  115.2 L_d  117.0 pad  144.9 l_c  78.0 bus   6.0 r  46.8 | EC_m 0.1984 EC_d 0.1968 EC_c 0.1208 G 0.0618 G_md 0.00523 C_qr 9.69
+  pass 2 start       L_m  115.2 L_d  117.0 pad  144.9 l_c  78.0 bus   6.0 r  46.8 | EC_m 0.2043 EC_d 0.2026 EC_c 0.1232 G 0.0620 G_md 0.00518 C_qr 9.23
+    gauss-newton 1   L_m  112.2 L_d  114.2 pad  139.9 l_c  72.0 bus   6.0 r  43.2 | EC_m 0.2097 EC_d 0.2077 EC_c 0.1252 G 0.0621 G_md 0.00518 C_qr 8.78
+    gauss-newton 2   L_m  112.5 L_d  114.4 pad  140.0 l_c  72.4 bus   6.0 r  43.1 | EC_m 0.2094 EC_d 0.2075 EC_c 0.1252 G 0.0621 G_md 0.00519 C_qr 8.76
+  final (fine mesh)  L_m  112.5 L_d  114.4 pad  140.0 l_c  72.4 bus   6.0 r  43.1 | EC_m 0.2033 EC_d 0.2016 EC_c 0.1228 G 0.0620 G_md 0.00524 C_qr 9.19
+wrote cell geometry to cells_p1150_syn.json
+
+Alpha-1 v1.1 (AF-17) — layout: 6.8 x 6.8 mm, 8379 etch polygons, 41 junction regions, 58 bump pads -> af17_p1150_syn.gds
+  DRC: placement/island-spacing checks clean (0 problems); merged-etch width/space (4/4 um, projection metric): 0 width + 0 space violations
+  metal connectivity clean (nets clean, ground ok): 98 components; islands merged 0, on the plane 0; shorted lines on the ground net 58/58 (qubit flux lines 17/17); floating ground fragments 0; junctions landing owner-to-ground 41/41 (owner errors 0); ground straps 216 (landed 216; crossing 0 lines, 216 coupler/bus strips); small fragments removed 0
+    ground: plane metal 9 component(s), 3479 ground bumps; on plane metal with no strap in the path: qubit SQUID grounds 17/17, qubit flux-line shorts 17/17 (return continuous to the bump pad 17/17), coupler SQUID grounds 24/24, other line shorts 41/41; strapped fragments 24, on a single strap 0 (cut straps 0), deepest 1 straps (limit 2); circuits: deepest 0 straps, longest summed bridge 0 um, most returns through one strap 0
+    ground bumps ok: SQUID grounds on metal joined to the chip border in 2D: qubits 9, couplers 8; on plaquette metal grounded by bumps alone: qubits 8, couplers 16 (8 plaquettes, fewest bumps on one 257, rule 4; farthest SQUID ground from a bump 129 um, rule 400 um); signal bumps without a ground bump within 75 um: 0/58; bump rule violations 0
+  extracted circuit (fine mesh) vs targets:
+    E_C measure (GHz)               0.20334  target    0.20217  (+0.58%)
+    E_C data (GHz)                  0.20160  target    0.19974  (+0.93%)
+    E_C coupler (GHz)               0.12276  target    0.12559  (-2.25%)
+    G measure-coupler (GHz/nn)      0.06272  target    0.05761  (+8.87%)
+    G coupler-data (GHz/nn)         0.06124  target    0.06117  (+0.11%)
+    G measure-data (GHz/nn)         0.00524  target    0.00556  (-5.72%)
+    C qubit-readout (fF)            9.18518  target    9.14746  (+0.41%)
+  post-layout circuit: alpha m/d/c -221.4/-222.3/-126.9 MHz, g_qc 175.7 MHz, g12 8.93 MHz (exchange-free park needs 9.54),
+    residual parked |11>-|20> gap 4.315 MHz -> spectator transfer 4.6e-03 per crossing, ZZ at park -14.73 kHz, readout g 156.8 MHz (design 155.8)
+  re-null by parking the couplers at 8.500 GHz (-0 MHz below the sweet spot, df/dPhi -0.00 GHz/Phi0): residual gap 4.315 MHz, ZZ -14.73 kHz

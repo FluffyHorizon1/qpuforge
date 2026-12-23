@@ -1,0 +1,437 @@
+diff --git a/include/qpuforge/layout.hpp b/include/qpuforge/layout.hpp
+index fbce857..27f5215 100644
+--- a/include/qpuforge/layout.hpp
++++ b/include/qpuforge/layout.hpp
+@@ -367,6 +367,9 @@ struct XmonParams {
+     double slot_up{14}, slot_down{30};  // arms of the flux launcher's collar slot towards corner 2 and away from it (see kCollarW)
+     double slot_feed{-15};              // where the feed slot joins the collar slot, along the edge from the SQUID's axis (< 0: away from corner 2)
+     int flux_stair{8};                  // squares of the flux line's diagonal CPW staircase from its pad (see qubit_control_lines)
++    int flux_slot{10};                  // squares of the single feed slot between that staircase's tip and the launcher
++    int series_runs{0};                 // runs of the flux line's on-chip series line between the staircase and the pad (0: none)
++    double series_run{500};             // length of each run, between the centres of its turns (um)
+ };
+ struct CouplerGeom {
+     double g_c{5}, t_w{12};
+@@ -1246,9 +1249,32 @@ inline constexpr double kCollarW = 4.0, kSlotW = 5.0, kTipGround = 7.0, kShortLe
+ // (FluxCoupling::M_cm_pH). With short_flux false the line is drawn without the launcher, ending open (tests).
+ // With separate_xy (CellSet::separate_xy) a separate XY line is drawn as well: a staircase CPW that ends open in
+ // front of the neck of the (-x,+y) pocket, at (cx - xy_tip, cy + xy_tip), fed through a kXYGap break from its pad.
++// On-chip series line (XmonParams::series_runs > 0, owner's decision of 3 Dec 2026 for AF-17): between the staircase
++// and the pad the flux line runs on as a narrow CPW (centre conductor kSeriesW, gaps kSeriesGap) laid as a folded
++// hairpin: an outgoing and a returning leg side by side, kSeriesGround of ground between their gaps, folded together
++// into series_runs horizontal pairs of series_run um. Seen from the short, the line raises the impedance of its
++// environment at the qubit frequencies (line_factor), and with it every T1 limit of the line and the drive power.
++// Why a hairpin: in the line's stream function every strip of ground between two passes of a plain meander takes the
++// value of the gaps beside it, +1/2 A at one end of the block and -1/2 A at the other, so the block carries the line's
++// whole current across its runs; with the lead back past it that is a current loop of about length x run pitch / 2
++// (0.06 mm2 on AF-17, which put 0.2-0.4 pH on neighbouring qubits against 0.03 pH without a line). In a hairpin the
++// ground between the pairs lies between the outer gaps of both legs, at the outer plane's value: no net current
++// crosses the folded block, and only its open end, where the pad sits beside square 0 of the staircase as the pad
++// did without a series line, carries current to the rest of the plane.
++// Layout: the pair drops from square 0 (outgoing leg on the right) to the top pair, kSeriesTop below where the pad sits
++// without the line, and folds to the left first, its right-hand turns kSeriesRight to the right of that place; the
++// outgoing leg turns into the returning one at the end of the last pair. The returning leg ends level with the top of
++// the drop and runs kSeriesPadLeft to the left to the pad; the pad's two ground bumps stand in line beyond it, so that
++// the cut-out ring around the pad splits evenly between the line's two gaps (flux_coupling).
++// SeriesLine is what the line budget needs of it: the staircase between the short and the series line, and the series
++// line's length up to the pad centre.
++struct SeriesLine { double stair_um{0}, drawn_um{0}; };
++inline constexpr double kSeriesW = 4.0, kSeriesGap = 10.0, kSeriesGround = 4.0, kSeriesTop = 123.0, kSeriesRight = 87.0, kSeriesPadLeft = 50.0,
++                        kSeriesDrop = 25.0;
+ struct ControlLineGeom {
+     std::pair<double, double> flux_bump, xy_bump;
+     std::vector<std::pair<double, double>> flux_ground_bumps, xy_ground_bumps;      // ground bumps beside each pad
++    SeriesLine series;                                                               // drawn_um 0: no series line
+ };
+ inline constexpr double kXYRun = 125.0, kXYAntennaRun = 20.0, kXYGap = 4.0, kXYFeedRun = 20.0, kFluxSlotRun = 10.0, kGroundBumpPitch = 50.0;
+ inline constexpr int kFluxSlotSquares = 10;
+@@ -1263,7 +1289,7 @@ inline ControlLineGeom qubit_control_lines(const XmonParams& q, double cx, doubl
+     // (centre conductor, both gaps); square n_cpw is the conductor's tip, shorted to the ground on its upper-right
+     // faces, where the lower-right gap ends. From there on only the upper-left gap continues, as a single slot (the
+     // feed slot): its last stretch runs straight along the SQUID's axis into the collar slot.
+-    const int n_slot = kFluxSlotSquares, n = std::max(1, q.flux_stair) + n_slot, n_cpw = n - n_slot;
++    const int n_slot = std::max(1, q.flux_slot), n = std::max(1, q.flux_stair) + n_slot, n_cpw = n - n_slot;
+     const double s0 = kFluxSlotRun;
+     const double feed = q.slot_feed;
+     const double xn = xs0 - s0 - 5, yn = yc + feed - 8;                                // centre of square n: its top strip lies on the axis
+@@ -1284,9 +1310,55 @@ inline ControlLineGeom qubit_control_lines(const XmonParams& q, double cx, doubl
+         add(fh, {xn + 5, yc + feed - 3, xs0, yc + feed + 3});                           // the feed slot's straight end
+         add(fh, {xs0, yc - q.slot_down, xs1, yc + q.slot_up});                          // collar slot
+     }
+-    G.flux_bump = {cx + xe - 18, cy + ye - 18};
++    double bx = xe - 18, by = ye - 18;                                                  // the pad, without a series line (local)
++    if (q.series_runs > 0) {
++        const double h = kSeriesW / 2, g = h + kSeriesGap, pitch = kSeriesW + 2 * kSeriesGap + kSeriesGround;   // leg spacing
++        const double off = pitch / 2, pair = 2 * pitch;                                 // a leg from the pair's centre line; pair pitch
++        const int N = std::max(1, q.series_runs);
++        const double xR = bx + kSeriesRight, xL = xR - q.series_run, y1 = by - kSeriesTop, ys = ye - kSeriesDrop;
++        // the pair's centre line: down from square 0, then N horizontal passes, the first to the left
++        std::vector<std::pair<double, double>> C{{xe - off, ys}, {xe - off, y1}};
++        for (int r = 0; r < N; ++r) {
++            const double y = y1 - r * pair, xt = r % 2 == 0 ? xL : xR;
++            C.push_back({xt, y});
++            if (r + 1 < N) C.push_back({xt, y - pair});
++        }
++        // a leg: the centre line moved by s along its left-hand normal (mitred corners)
++        auto leg = [&](double sgn) {
++            std::vector<std::pair<double, double>> P;
++            auto nrm = [&](std::size_t a, std::size_t b) {                              // left normal of C[a] -> C[b]
++                const double dx = C[b].first - C[a].first, dy = C[b].second - C[a].second, l = std::hypot(dx, dy);
++                return std::pair<double, double>{-dy / l, dx / l};
++            };
++            for (std::size_t i = 0; i < C.size(); ++i) {
++                std::pair<double, double> n{0, 0};
++                if (i > 0) { const auto a = nrm(i - 1, i); n.first += a.first; n.second += a.second; }
++                if (i + 1 < C.size()) { const auto b = nrm(i, i + 1); n.first += b.first; n.second += b.second; }
++                if (i == 0 || i + 1 == C.size()) { const double l = std::hypot(n.first, n.second); n.first /= l; n.second /= l; }
++                P.push_back({C[i].first + sgn * off * n.first, C[i].second + sgn * off * n.second});
++            }
++            return P;
++        };
++        std::vector<std::pair<double, double>> path = leg(1.0), back = leg(-1.0);       // outgoing leg (right of the drop), returning leg
++        path.insert(path.end(), back.rbegin(), back.rend());
++        const double xp = back.front().first - kSeriesPadLeft, yp = back.front().second;
++        path.push_back({xp, yp});
++        // the outgoing leg's drop from square 0; its trench stops level with the square's lower edge, clear of the tip's short
++        add(fm, {xe - h, ys, xe + h, ye - 5}); add(fh, {xe - g, ys, xe + g, ye - 5});
++        double len = ye - ys;                                                           // from the centre of square 0
++        for (std::size_t k = 0; k + 1 < path.size(); ++k) len += std::abs(path[k + 1].first - path[k].first) + std::abs(path[k + 1].second - path[k].second);
++        for (auto& pt : path) { pt.first += cx; pt.second += cy; }
++        detail::cpw_path(path, kSeriesW, kSeriesGap, fm, fh, false);
++        bx = xp; by = yp;
++        G.series.stair_um = n_cpw * 5 * std::sqrt(2.0);                                 // tip to square 0
++        G.series.drawn_um = len;
++        G.flux_bump = {cx + bx, cy + by};
++        G.flux_ground_bumps = {{G.flux_bump.first - kGroundBumpPitch, G.flux_bump.second}, {G.flux_bump.first - 2 * kGroundBumpPitch, G.flux_bump.second}};
++    } else {
++        G.flux_bump = {cx + bx, cy + by};
++        G.flux_ground_bumps = {{G.flux_bump.first - kGroundBumpPitch, G.flux_bump.second}, {G.flux_bump.first, G.flux_bump.second - kGroundBumpPitch}};
++    }
+     fm.push_back(rect_c(G.flux_bump.first, G.flux_bump.second, 36, 36)); fh.push_back(rect_c(G.flux_bump.first, G.flux_bump.second, 52, 52));
+-    G.flux_ground_bumps = {{G.flux_bump.first - kGroundBumpPitch, G.flux_bump.second}, {G.flux_bump.first, G.flux_bump.second - kGroundBumpPitch}};
+     if (!separate_xy) return G;
+     // XY: antenna (floating island: open tip at (-xy_tip, +xy_tip), staircase along the anti-diagonal to the level
+     // kXYRun, kXYAntennaRun of straight CPW), a kXYGap gap in the centre conductor, then the feed to the pad
+@@ -1398,6 +1470,8 @@ using detail::DrcMarker;
+ struct ChipLayout {
+     std::string name;
+     Rect outline;
++    double pitch_um{0};                                // the qubit pitch the qubits were placed at (CellSet::pitch; see at_pitch)
++    std::map<std::string, SeriesLine> series_lines;    // per qubit flux line with an on-chip series line ("FQ5"): its geometry
+     std::vector<std::pair<std::string, std::vector<Rect>>> islands;   // named metal islands (qubits, couplers, buses, lines)
+     std::vector<Rect> holes, jj, bumps, etch;
+     std::vector<int> jj_owner;                         // per junction region: index of its qubit or coupler island (-1: none)
+@@ -1671,9 +1745,35 @@ inline void analyze_connectivity(ChipLayout& L) {
+     L.conn = C;
+ }
+ 
+-inline ChipLayout assemble_chip(const ChipDesign& D, const CellSet& cs, double eps_r = 11.45, double min_space_um = 10, const DrcRules& rules = {}) {
++// The qubit pitch of a design: the length of its first coupling (0: no coupling).
++inline double design_pitch_um(const ChipDesign& D) {
++    std::map<int, std::size_t> idx;
++    for (std::size_t i = 0; i < D.qubits.size(); ++i) idx[D.qubits[i].id] = i;
++    for (const auto& c : D.couplings) {
++        if (!idx.count(c.a) || !idx.count(c.b)) continue;
++        const auto& A = D.qubits[idx[c.a]]; const auto& B = D.qubits[idx[c.b]];
++        const double d = std::hypot(A.x_um - B.x_um, A.y_um - B.y_um);
++        if (d > 0) return d;
++    }
++    return 0;
++}
++// The design with its qubit lattice scaled to `pitch`. assemble_chip places the qubits this way at the cell file's pitch
++// (CellSet::pitch): the cells are drawn for that pitch (each coupler spans it), and the design's positions only fix the
++// lattice. AF-17's design and cell file are both at 1050 um; the development cell files in tests/data/layout are at
++// 900 um and lay the same design out at 900 um. x / d * pitch rather than x * (pitch / d): on a lattice of half pitches
++// the result is exact, so a layout at the design's own pitch or at 900 um is the same to the last bit as before.
++inline ChipDesign at_pitch(const ChipDesign& D, double pitch) {
++    const double d = design_pitch_um(D);
++    if (d <= 0 || pitch <= 0 || d == pitch) return D;
++    ChipDesign S = D;
++    for (auto& q : S.qubits) { q.x_um = q.x_um / d * pitch; q.y_um = q.y_um / d * pitch; }
++    return S;
++}
++
++inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, double eps_r = 11.45, double min_space_um = 10, const DrcRules& rules = {}) {
+     using detail::cpw_path; using detail::stair;
+-    ChipLayout L; L.name = D.name;
++    const ChipDesign D = at_pitch(D_in, cs.pitch);
++    ChipLayout L; L.name = D.name; L.pitch_um = cs.pitch;
+     const double p = cs.pitch, eps_eff = 0.5 * (eps_r + 1);
+     std::map<int, int> idx;
+     for (std::size_t i = 0; i < D.qubits.size(); ++i) idx[D.qubits[i].id] = int(i);
+@@ -1738,6 +1838,7 @@ inline ChipLayout assemble_chip(const ChipDesign& D, const CellSet& cs, double e
+         const ControlLineGeom CL = qubit_control_lines(X, cx, cy, fm, fh, xm, xh, am, true, cs.separate_xy, cs.xy_tip);
+         L.bumps.push_back(rect_c(CL.flux_bump.first, CL.flux_bump.second, 30, 30));
+         L.islands.push_back({"FQ" + std::to_string(q.id), fm});
++        if (CL.series.drawn_um > 0) L.series_lines["FQ" + std::to_string(q.id)] = CL.series;
+         L.bump_island.push_back(int(L.islands.size()) - 1);
+         for (const auto& [gx, gy] : CL.flux_ground_bumps) { L.ground_bumps.push_back(rect_c(gx, gy, 30, 30)); L.ground_bump_line.push_back(int(L.islands.size()) - 1); }
+         L.holes.insert(L.holes.end(), fh.begin(), fh.end());
+@@ -1817,7 +1918,12 @@ inline ChipLayout assemble_chip(const ChipDesign& D, const CellSet& cs, double e
+         L.bumps.push_back(place(rect_c(xpad, ycen, 30, 30)));
+         L.islands.push_back({"FC" + tag, fm});
+         L.bump_island.push_back(int(L.islands.size()) - 1);
+-        for (double dy : {-kGroundBumpPitch, kGroundBumpPitch}) { L.ground_bumps.push_back(place(rect_c(xpad, ycen + dy, 30, 30))); L.ground_bump_line.push_back(int(L.islands.size()) - 1); }
++        // the pad's return: two ground bumps beyond its end, either side of the line's axis (beside the pad, the side
++        // towards the coupler body is etch when the coupler's pad is small, as at 1050 um). Symmetric about the line, so
++        // that the cut-out ring around the pad splits evenly between the line's two gaps (flux_coupling).
++        for (double dy : {-kGroundBumpPitch / 2, kGroundBumpPitch / 2}) {
++            L.ground_bumps.push_back(place(rect_c(xpad + kGroundBumpPitch, ycen + dy, 30, 30))); L.ground_bump_line.push_back(int(L.islands.size()) - 1);
++        }
+         L.holes.insert(L.holes.end(), fh.begin(), fh.end());
+         const auto mid = rot90(rect_c(p / 2, ycen, 1, 1), k).shift(lo_q->x_um, lo_q->y_um);
+         L.labels.push_back({"C" + tag, {mid.cx() - 40, mid.cy()}});
+@@ -2100,6 +2206,7 @@ struct FluxCoupling {
+     double worst_other_ratio{0}; std::string worst_other;
+     int apertures{0}, panels{0}; double seconds{0};           // panels: the method of moments' panels, or the grid's cells
+     int iterations{0}; double residual{0};                    // the grid solve's conjugate gradients
++    double L_nH{0};                                           // grid solve: the inductance of the line's current in the window, sum(g B) cell area for 1 A
+     Rect window;
+ };
+ // ---------------------------------------------------------------- thin-film field on a grid (stream function, FFT)
+@@ -2683,6 +2790,11 @@ inline FluxCoupling flux_coupling_impl(const ChipLayout& L, const std::string& o
+         }
+         for (std::size_t k = 0; k < L.jj.size(); ++k) if (int(k) != own && W.covers(L.jj[k])) other_flux.push_back({k, rect_flux(L.jj[k])});
+         F.iterations = G.iterations; F.residual = G.residual;
++        {   // twice the film's magnetic energy for 1 A: sum of g B over the cells (fixed order)
++            double e = 0;
++            for (std::size_t c = 0; c < G.B.size() && c < G.g.size(); ++c) e += G.g[c] * G.B[c];
++            F.L_nH = e * cell * 1e-3;                             // pH -> nH
++        }
+         if (field_out) *field_out = std::move(G);
+     } else {
+         std::vector<Conductor> cs(static_cast<std::size_t>(n));
+@@ -2993,6 +3105,45 @@ inline double flux_drive_power_dBm(double M_cm_pH, double EJ_GHz, double EC_GHz,
+     const double I = phys::hbar * 2 * PI * rabi_MHz * 1e6 * phys::Phi0 / (2 * PI * phys::h * EJ_GHz * 1e9 * std::pow(2 * EC_GHz / EJ_GHz, 0.25) * M_cm_pH * 1e-12);
+     return 10 * std::log10(I * I * Z0 / 8 / 1e-3);
+ }
++// The series line (SeriesLine, XmonParams::series_runs) in the budget. Per unit length from the conformal map with ground
++// strips of kSeriesGround either side (the neighbouring runs are not modelled: each run is taken as a CPW of its own),
++// eps_eff (11.45 + 1) / 2 like the 50 Ohm lines. The flux line from its short (the tip of the centre conductor) is then
++// stair_um of the staircase (taken as Z0) and drawn_um of the series line, fed at the pad by the matched Z0 line off the
++// chip. With unit current at the short, v and i along it (V = j v):
++//     v' = v cos(beta l) + Z i sin(beta l),   i' = i cos(beta l) - (v / Z) sin(beta l)   per section of length l,
++// and at the pad the line factor k = (v^2 + Z0^2 i^2) / Z0^2: for the same available power the current at the short is
++// 1 / sqrt(k) of that of a matched line, so the line's environment there is k Z0 instead of Z0. Every T1 limit through
++// the line (loop, common mode, capacitive) is k times longer and the drive power k times higher; the drive crosstalk
++// between two lines with the same series line does not change. A panel z um from the short couples capacitively with
++// the weight v(z) / (Z0 sqrt(k)) (sin(beta z) without the series line). k is at most (Z / Z0)^2, at a quarter wave. The
++// shared bump return (bump_return_pH) is kept at its full value, although the pad current is cos(beta l) of the short's:
++// the worst case.
++inline double series_L_per_m() { return 1.0 / (299792458.0 * 299792458.0 * cpw_capacitance_per_m(kSeriesW, kSeriesGap, kSeriesGround, 1.0)); }
++inline double series_C_per_m() { return cpw_capacitance_per_m(kSeriesW, kSeriesGap, kSeriesGround, 11.45); }
++inline double series_Z_Ohm() { return std::sqrt(series_L_per_m() / series_C_per_m()); }
++// (v, i) at z_um from the short, with unit current at the short; past the pad's end the values at the pad
++inline std::pair<double, double> series_vi(const SeriesLine& s, double z_um, double f_GHz, double Z0 = 50) {
++    const double beta = 2 * PI * f_GHz * 1e9 * std::sqrt(0.5 * (11.45 + 1)) / 299792458.0 * 1e-6;   // rad / um, both sections
++    double v = 0, i = 1;
++    auto section = [&](double Zc, double l) {
++        if (l <= 0) return;
++        const double c = std::cos(beta * l), sn = std::sin(beta * l), v2 = v * c + Zc * i * sn, i2 = i * c - v / Zc * sn;
++        v = v2; i = i2;
++    };
++    const double z = std::min(std::max(z_um, 0.0), s.stair_um + s.drawn_um);
++    section(Z0, std::min(z, s.stair_um));
++    section(series_Z_Ohm(), z - s.stair_um);
++    return {v, i};
++}
++inline double line_factor(const SeriesLine& s, double f_GHz, double Z0 = 50) {
++    if (s.drawn_um <= 0) return 1.0;
++    const auto [v, i] = series_vi(s, s.stair_um + s.drawn_um, f_GHz, Z0);
++    return (v * v + Z0 * Z0 * i * i) / (Z0 * Z0);
++}
++inline const SeriesLine* series_line_of(const ChipLayout& L, int qubit_id) {
++    const auto it = L.series_lines.find("FQ" + std::to_string(qubit_id));
++    return it == L.series_lines.end() ? nullptr : &it->second;
++}
+ struct LineCell {
+     int qubit{-1};
+     bool separate_xy{false};
+@@ -3023,9 +3174,13 @@ struct LineCell {
+         }
+         return c;
+     }
+-    double C_flux_eff(double f_GHz) const {
++    // with a series line (series): the weights v(z) / (Z0 sqrt(k)) of the line as seen from its short (series_vi)
++    double C_flux_eff(double f_GHz, const SeriesLine* series = nullptr, double Z0 = 50) const {
+         const double beta = 2 * PI * f_GHz * 1e9 * std::sqrt(0.5 * (11.45 + 1)) / 299792458.0 * 1e-6;   // rad / um
+-        double c = 0; for (const auto& [z, q] : win.flux_zq) c += q * std::sin(beta * z);
++        double c = 0;
++        if (!series || series->drawn_um <= 0) { for (const auto& [z, q] : win.flux_zq) c += q * std::sin(beta * z); return c; }
++        const double norm = Z0 * std::sqrt(line_factor(*series, f_GHz, Z0));
++        for (const auto& [z, q] : win.flux_zq) c += q * series_vi(*series, z, f_GHz, Z0).first / norm;
+         return c;
+     }
+ };
+@@ -3052,6 +3207,9 @@ struct LineBudget {
+     double drive_power_dBm{-1e300};                      // worst (highest) power for the Rabi rate
+     double min_mediated_fraction{1e300}, max_mediated_fraction{-1e300};   // separate XY: (C_eff - C_direct) / C_direct over the qubits
+     double max_I_half_mA{0}, min_M_pH{1e300}, max_flux_crosstalk{0}; std::string worst_flux_crosstalk;
++    // the qubit flux lines' series line (SeriesLine; series_um 0: none): its longest length and the line factor k over
++    // the qubits at their frequencies
++    double series_um{0}, min_line_factor{1e300}, max_line_factor{0};
+     // shared return through the ground bumps (see bump_return_pH): the largest term over the qubits, the fewest bumps
+     // on a qubit's plaquette, and the coupler's term
+     double max_M_bump_pH{0}, M_bump_coupler_pH{0}; int min_bumps{-1};
+@@ -3098,14 +3256,21 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+         const LineCell& c = meas ? B.meas : B.data;       // the cell's own-qubit couplings stand for this qubit's
+         const auto& rq = R.q[i];
+         const double f = rq.f01;
+-        const double tcap = line_T1_us(c.C_sigma_fF, c.C_flux_eff(f), f, Z0);
++        // the qubit's own flux line: with a series line its environment at the short is k Z0 (line_factor)
++        const SeriesLine* sl = series_line_of(L, D.qubits[i].id);
++        const double kf = sl ? line_factor(*sl, f, Z0) : 1.0, Zl = Z0 * kf;
++        if (sl) {
++            B.min_line_factor = std::min(B.min_line_factor, kf); B.max_line_factor = std::max(B.max_line_factor, kf);
++            B.series_um = std::max(B.series_um, sl->drawn_um);
++        }
++        const double tcap = line_T1_us(c.C_sigma_fF, c.C_flux_eff(f, sl, Z0), f, Z0);
+         const double d = std::max(std::abs(D.qubits[i].squid_d), kAssumedSquidAsymmetry);
+         const double EJsum = EJ_from_Rn_GHz(D.qubits[i].Rn_kOhm, D.gap_ueV);
+         const double mb = bump_return_pH(L, "SQ" + std::to_string(D.qubits[i].id), B.bump_pH);
+         B.max_M_bump_pH = std::max(B.max_M_bump_pH, own_f * mb);
+         for (const auto& g : L.grounds) if (g.name == "SQ" + std::to_string(D.qubits[i].id)) B.min_bumps = B.min_bumps < 0 ? g.bumps : std::min(B.min_bumps, g.bumps);
+-        const double tloop = flux_loop_T1_us(c.flux.M_pH, EJsum, rq.EC, d, D.qubits[i].flux, f, Z0),
+-                     tcm = flux_cm_T1_us(c.flux.M_cm_pH + own_f * mb, rq.EJ, f, Z0);
++        const double tloop = flux_loop_T1_us(c.flux.M_pH, EJsum, rq.EC, d, D.qubits[i].flux, f, Zl),
++                     tcm = flux_cm_T1_us(c.flux.M_cm_pH + own_f * mb, rq.EJ, f, Zl);
+         auto upd = [&](double t, double& mt, double& mr, int& wq) { mt = std::min(mt, t); if (t / rq.T1_us < mr) { mr = t / rq.T1_us; wq = D.qubits[i].id; } };
+         upd(tcap, B.min_T1_flux_cap_us, B.min_ratio_flux_cap, B.worst_flux_cap_qubit);
+         upd(tloop, B.min_T1_flux_loop_us, B.min_ratio_flux_loop, B.worst_flux_loop_qubit);
+@@ -3120,7 +3285,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+             }
+         } else {                                           // driven through the flux line: the common mode is the drive port
+             upd(tcm, B.min_T1_drive_us, B.min_ratio_drive, B.worst_drive_qubit);
+-            B.drive_power_dBm = std::max(B.drive_power_dBm, flux_drive_power_dBm(c.flux.M_cm_pH - own_f * mb, rq.EJ, rq.EC, kRabiMHz, Z0));
++            B.drive_power_dBm = std::max(B.drive_power_dBm, flux_drive_power_dBm(c.flux.M_cm_pH - own_f * mb, rq.EJ, rq.EC, kRabiMHz, Zl));
+         }
+     }
+     for (const LineCell* c : {&B.meas, &B.data}) {
+@@ -3170,7 +3335,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+                 const double there = c->C_xy_eff(qj, fj, C_nt), self = own.C_xy_eff("Q" + std::to_string(own.qubit), fj, C_nt);
+                 x = self != 0 ? std::abs(there / self) : 1e300;
+             }
+-            if (k < 2) {                                           // the two nearest: flux and (through the flux lines) drive
++            {                                                      // flux and (through the flux lines) drive
+                 const FluxCoupling none;
+                 const FluxCoupling* Xp = solve_of(qj);
+                 const FluxCoupling& X = Xp ? *Xp : none;
+@@ -3251,13 +3416,15 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
+ // Crosstalk of the representative qubits' flux lines, kept apart from line_budget because of its cost: one
+ // flux-coupling solve per victim, on the grid `cross`, in a window that holds the line, the victim and the victim's whole
+ // etch (margin kFluxMargin_um).
+-// The victims are the two coupled qubits nearest the line's pad and the qubit's couplers towards them.
++// The victims are every coupled qubit (the owner decided on 3 Dec 2026 that the 10 % drive-crosstalk gate covers every
++// coupled neighbour; before, the two nearest the line's pad) and the qubit's couplers towards them.
+ //   Flux: the flux in the victim's SQUID loop as a fraction of the own loop's.
+ //   Drive (through the flux lines): the common-mode mutual between the line and a neighbouring qubit, relative to that
+ //     of the neighbour's own line. With XY lines: C_eff to each coupled neighbour at its f01 relative to its own.
+ inline void line_budget_crosstalk(LineBudget& B, const ChipDesign& D, const ChipReport& R, const ChipLayout& L, const LayoutMetrics& m,
+                                   const FluxGrid& cross = kFluxCrossGrid) {
+     if (!B.solved) return;
++    const ChipDesign DL = at_pitch(D, L.pitch_um);      // the positions as laid out
+     std::map<int, int> index;
+     for (std::size_t i = 0; i < D.qubits.size(); ++i) index[D.qubits[i].id] = int(i);
+     B.cross.clear(); B.cross_neighbours.clear();
+@@ -3265,18 +3432,18 @@ inline void line_budget_crosstalk(LineBudget& B, const ChipDesign& D, const Chip
+         if (c->qubit < 0) continue;
+         const std::string line = "FQ" + std::to_string(c->qubit);
+         const int il = L.island(line);
+-        std::pair<double, double> pad{D.qubits[std::size_t(index[c->qubit])].x_um, D.qubits[std::size_t(index[c->qubit])].y_um};
++        std::pair<double, double> pad{DL.qubits[std::size_t(index[c->qubit])].x_um, DL.qubits[std::size_t(index[c->qubit])].y_um};
+         for (std::size_t b = 0; b < L.bumps.size() && b < L.bump_island.size(); ++b) if (L.bump_island[b] == il) pad = {L.bumps[b].cx(), L.bumps[b].cy()};
+         std::vector<std::pair<double, int>> nb;            // coupled neighbours, nearest to the pad first
+         for (const auto& cp : D.couplings) {
+             const int j = cp.a == c->qubit ? cp.b : cp.b == c->qubit ? cp.a : -1;
+             if (j < 0 || !index.count(j)) continue;
+-            nb.push_back({std::hypot(D.qubits[std::size_t(index[j])].x_um - pad.first, D.qubits[std::size_t(index[j])].y_um - pad.second), j});
++            nb.push_back({std::hypot(DL.qubits[std::size_t(index[j])].x_um - pad.first, DL.qubits[std::size_t(index[j])].y_um - pad.second), j});
+         }
+         std::sort(nb.begin(), nb.end());
+         auto& order = B.cross_neighbours[c->qubit];
+         for (const auto& p : nb) order.push_back(p.second);
+-        for (std::size_t k = 0; k < nb.size() && k < 2; ++k) {         // the two nearest: flux and (through the flux lines) drive
++        for (std::size_t k = 0; k < nb.size(); ++k) {                  // every coupled neighbour: flux and (through the flux lines) drive
+             const std::string qj = "Q" + std::to_string(nb[k].second);
+             B.cross.push_back({c->qubit, qj, flux_coupling(L, qj, line, cross, kFluxMargin_um)});
+             for (const std::string& tag : {std::to_string(c->qubit) + "-" + std::to_string(nb[k].second), std::to_string(nb[k].second) + "-" + std::to_string(c->qubit)})
+@@ -3323,7 +3490,15 @@ inline std::string line_budget_summary(const LineBudget& B) {
+                   "(limit %.2f) and M by up to %.1f%% (limit %.0f%%): %s",
+                   B.bump_pH, B.min_bumps, B.max_M_bump_pH, B.M_bump_coupler_pH, B.flux_cell_um, kFluxMargin_um, B.flux_mesh_change_pH, kMaxFluxMeshChange_pH,
+                   100 * B.flux_mesh_change_rel, 100 * kMaxFluxMeshChangeRel, B.flux_mesh_ok() ? "converged" : "NOT converged");
+-    return std::string(b) + e;
++    std::string out = std::string(b) + e;
++    if (B.series_um > 0) {
++        char sl[400];
++        std::snprintf(sl, sizeof sl, "\n    series line on each qubit flux line: %.0f um of %.0f / %.0f um CPW (%.0f um ground between runs), %.1f Ohm, %.2f nH; "
++                      "line factor k %.2f .. %.2f at the qubit frequencies (in the T1 limits and the drive power above)",
++                      B.series_um, kSeriesW, kSeriesGap, kSeriesGround, series_Z_Ohm(), series_L_per_m() * B.series_um * 1e-6 * 1e9, B.min_line_factor, B.max_line_factor);
++        out += sl;
++    }
++    return out;
+ }
+ inline Json line_budget_json(const LineBudget& B) {
+     Json j = Json::object();
+@@ -3357,6 +3532,13 @@ inline Json line_budget_json(const LineBudget& B) {
+     j.set("assumed_squid_asymmetry", kAssumedSquidAsymmetry);
+     j.set("min_T1_flux_loop_us", fin(B.min_T1_flux_loop_us)); j.set("min_ratio_flux_loop", fin(B.min_ratio_flux_loop)); j.set("worst_flux_loop_qubit", B.worst_flux_loop_qubit);
+     j.set("min_T1_flux_common_mode_us", fin(B.min_T1_flux_cm_us)); j.set("min_ratio_flux_common_mode", fin(B.min_ratio_flux_cm)); j.set("worst_flux_common_mode_qubit", B.worst_flux_cm_qubit);
++    if (B.series_um > 0) {
++        Json sl = Json::object();
++        sl.set("length_um", B.series_um); sl.set("centre_width_um", kSeriesW); sl.set("gap_um", kSeriesGap); sl.set("ground_between_runs_um", kSeriesGround);
++        sl.set("impedance_Ohm", series_Z_Ohm()); sl.set("inductance_nH", series_L_per_m() * B.series_um * 1e-6 * 1e9);
++        sl.set("line_factor_min", B.min_line_factor); sl.set("line_factor_max", B.max_line_factor);
++        j.set("series_line", sl);
++    }
+     return j;
+ }
+ 
+@@ -3419,7 +3601,8 @@ inline Json cells_json(const CellSet& c, const LayoutMetrics& m, const LayoutTar
+         o.set("tbar_length_um", q.T); o.set("readout_pad_um", q.r_pad); o.set("claw_gap_um", q.claw_gap); o.set("claw_width_um", q.claw_w);
+         o.set("corner_relief_gap_um", q.relief_gap); o.set("squid_width_um", q.squid_w); o.set("squid_gap_um", q.squid_gap);
+         o.set("flux_slot_up_um", q.slot_up); o.set("flux_slot_down_um", q.slot_down); o.set("flux_slot_feed_um", q.slot_feed);
+-        o.set("flux_stair_squares", q.flux_stair);
++        o.set("flux_stair_squares", q.flux_stair); o.set("flux_slot_squares", q.flux_slot);
++        o.set("flux_series_runs", q.series_runs); o.set("flux_series_run_um", q.series_run);
+         return o;
+     };
+     j.set("pitch_um", c.pitch); j.set("control_lines", c.separate_xy ? "separate" : "combined"); if (c.separate_xy) j.set("xy_tip_um", c.xy_tip);
+@@ -3451,7 +3634,8 @@ inline CellSet cells_from_json(const Json& j) {
+         q.T = o.get("tbar_length_um", q.T); q.r_pad = o.get("readout_pad_um", q.r_pad); q.claw_gap = o.get("claw_gap_um", q.claw_gap);
+         q.claw_w = o.get("claw_width_um", q.claw_w); q.relief_gap = o.get("corner_relief_gap_um", q.relief_gap); q.squid_w = o.get("squid_width_um", q.squid_w); q.squid_gap = o.get("squid_gap_um", q.squid_gap);
+         q.slot_up = o.get("flux_slot_up_um", q.slot_up); q.slot_down = o.get("flux_slot_down_um", q.slot_down); q.slot_feed = o.get("flux_slot_feed_um", q.slot_feed);
+-        q.flux_stair = int(o.get("flux_stair_squares", double(q.flux_stair)));
++        q.flux_stair = int(o.get("flux_stair_squares", double(q.flux_stair))); q.flux_slot = int(o.get("flux_slot_squares", double(q.flux_slot)));
++        q.series_runs = int(o.get("flux_series_runs", double(q.series_runs))); q.series_run = o.get("flux_series_run_um", q.series_run);
+     };
+     c.pitch = j.get("pitch_um", c.pitch);
+     {   // "combined": flux bias and drive on one line per qubit; "separate": an XY line as well
+diff --git a/include/qpuforge/presets.hpp b/include/qpuforge/presets.hpp
+index 08e9385..46ef283 100644
+--- a/include/qpuforge/presets.hpp
++++ b/include/qpuforge/presets.hpp
+@@ -38,8 +38,10 @@ inline ChipDesign gen0_surface17(int d = 3) {
+ 
+ // Alpha-1 chip with a given bare direct coupling g (GHz) per data-measure link. alpha1() uses 1 MHz (PR #2: the coupler
+ // transmon supplies the gate coupling); alpha1_v11() and beta1() keep the 4 MHz (0.14 fF) their v0.3 outputs were built with.
+-inline ChipDesign alpha1_with_coupling(int d, double g_GHz) {
++// pitch_um: the qubit pitch of the lattice (surface_spec: 900 um).
++inline ChipDesign alpha1_with_coupling(int d, double g_GHz, double pitch_um = 900) {
+     GenSpec s = surface_spec(d);
++    s.pitch_um = pitch_um;
+     s.architecture = "tunable-coupler-cz";
+     s.g = g_GHz;
+     s.kappa_MHz = 4.0; s.chi_MHz = 4.0;            // 2chi = kappa: optimal readout SNR
+@@ -61,8 +63,11 @@ inline ChipDesign alpha1(int d = 3) {
+ 
+ // Alpha-1 v1.1: the same chip with the abstract couplers replaced by physical coupler transmons (calibrated pulse-level
+ // CZ, per-pair direct coupling for an exchange-free park point at the coupler sweet spot) and a leakage model.
++// AF-17 (d = 3) has a qubit pitch of 1050 um: the owner decided on 3 Dec 2026 to widen it from 900 um so that the ground
++// beside each qubit's flux pad holds the on-chip series line of the combined flux and drive line (layout.hpp,
++// XmonParams::series_runs). Only the layout uses the positions; the extended variants (d > 3) keep 900 um.
+ inline ChipDesign alpha1_v11(int d = 3) {
+-    ChipDesign D = alpha1_with_coupling(d, 0.004); // bare g = 4 MHz (0.14 fF), as before PR #2; pulse.hpp sets g12 per pair
++    ChipDesign D = alpha1_with_coupling(d, 0.004, d == 3 ? 1050 : 900); // bare g = 4 MHz (0.14 fF), as before PR #2; pulse.hpp sets g12 per pair
+     D.name = d == 3 ? "Alpha-1 v1.1 (AF-17)" : "Alpha-1 v1.1 extended to d=" + std::to_string(d);
+     D.tc_model = false; D.cz_flux_noise = false;  // pulse.hpp calibration has its own flux-noise terms
+     D.coupler.physical = true;

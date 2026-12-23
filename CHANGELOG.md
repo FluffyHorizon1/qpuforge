@@ -63,6 +63,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- AF-17 control-line lever study (docs/design/af17-control-line-levers.md, `tools/af17_lever_study/`): a handover note
+  on the three levers the owner asked for on 17 Dec 2026 to meet the line T1 and drive-crosstalk gates together (a
+  wider pitch, a tighter SQUID asymmetry, re-routed data lines), what a check of the rules and of the numbers found,
+  and the probes, patches, inputs and logs to reproduce them. Study only: nothing under `include/`, no test, and no
+  committed mask, cell file, review or result changes; the tools are not built by CMake or run by CI.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
   leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
   with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The

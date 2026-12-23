@@ -1,0 +1,255 @@
+diff --git a/include/qpuforge/layout.hpp b/include/qpuforge/layout.hpp
+index 24a3ed2..60fc40b 100644
+--- a/include/qpuforge/layout.hpp
++++ b/include/qpuforge/layout.hpp
+@@ -365,6 +365,7 @@ struct XmonParams {
+     double squid_w{20};     // SQUID loop width along its ground edge
+     double squid_gap{10};   // SQUID loop depth: the T-bar end carries a finger that comes this close to the ground edge
+     double slot_up{14}, slot_down{30};  // arms of the flux launcher's collar slot towards corner 2 and away from it (see kCollarW)
++    double slot_down_open{-1};          // slot_down of a qubit with no coupler on its -y arm, the arm of the launcher (< 0: slot_down)
+     double slot_feed{-15};              // where the feed slot joins the collar slot, along the edge from the SQUID's axis (< 0: away from corner 2)
+     int flux_stair{8};                  // squares of the flux line's diagonal CPW staircase from its pad (see qubit_control_lines)
+ };
+@@ -1233,6 +1234,9 @@ inline constexpr double kCollarW = 4.0, kSlotW = 5.0, kTipGround = 7.0, kShortLe
+ // arm on the side away from the corner puts more of the collar's flux there and cancels most of it. The balance is
+ // set per cell file (it depends on the arm length): M_cm changes by about 0.06 pH per um of the long arm and
+ // 0.025 pH per um of the short one.
++// It also depends on whether the qubit has a coupler on its -y arm, the arm of the launcher: on AF-17 at 1050 um the
++// qubits without one (on the chip's lower boundary) have about 0.2 pH less M_cm with the same slot. A cell file can
++// give them their own long arm, XmonParams::slot_down_open (launcher_arm_coupled says which qubits they are).
+ 
+ // Flux line (FQ) of the qubit at (cx, cy), from a bump pad in the (-x,-y) plaquette to the flux launcher at the SQUID.
+ // The ground edge is x = cx - (T/2 + gap) and the SQUID sits at the -x end of the -y arm's T-bar. The line leaves its
+@@ -1399,6 +1403,7 @@ struct ChipLayout {
+     std::string name;
+     Rect outline;
+     double pitch_um{0};                                // the qubit pitch the qubits were placed at (CellSet::pitch; see at_pitch)
++    std::set<int> open_launchers;                      // qubits whose launcher was drawn with XmonParams::slot_down_open (no coupler on the arm)
+     std::vector<std::pair<std::string, std::vector<Rect>>> islands;   // named metal islands (qubits, couplers, buses, lines)
+     std::vector<Rect> holes, jj, bumps, etch;
+     std::vector<int> jj_owner;                         // per junction region: index of its qubit or coupler island (-1: none)
+@@ -1697,6 +1702,27 @@ inline ChipDesign at_pitch(const ChipDesign& D, double pitch) {
+     return S;
+ }
+ 
++// Per qubit (index into D.qubits): does it have a coupled neighbour on its -y side, i.e. a coupler on the arm that carries
++// its SQUID and flux launcher? The qubits without one take XmonParams::slot_down_open.
++inline std::vector<char> launcher_arm_coupled(const ChipDesign& D) {
++    std::map<int, std::size_t> idx;
++    for (std::size_t i = 0; i < D.qubits.size(); ++i) idx[D.qubits[i].id] = i;
++    std::vector<char> out(D.qubits.size(), 0);
++    for (const auto& c : D.couplings) {
++        if (!idx.count(c.a) || !idx.count(c.b)) continue;
++        const std::size_t a = idx[c.a], b = idx[c.b];
++        const auto& A = D.qubits[a]; const auto& B = D.qubits[b];
++        if (std::abs(A.x_um - B.x_um) > 1e-6 * std::max(1.0, std::abs(A.x_um))) continue;          // a vertical coupler only
++        if (B.y_um < A.y_um) out[a] = 1; else if (A.y_um < B.y_um) out[b] = 1;
++    }
++    return out;
++}
++inline const XmonParams& launcher_params(const XmonParams& q, bool coupled, XmonParams& scratch) {
++    if (coupled || q.slot_down_open < 0) return q;
++    scratch = q; scratch.slot_down = q.slot_down_open;
++    return scratch;
++}
++
+ inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, double eps_r = 11.45, double min_space_um = 10, const DrcRules& rules = {}) {
+     using detail::cpw_path; using detail::stair;
+     const ChipDesign D = at_pitch(D_in, cs.pitch);
+@@ -1707,7 +1733,9 @@ inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, doubl
+     Rect bb{1e300, 1e300, -1e300, -1e300};
+     for (const auto& q : D.qubits) { bb.x0 = std::min(bb.x0, q.x_um); bb.y0 = std::min(bb.y0, q.y_um); bb.x1 = std::max(bb.x1, q.x_um); bb.y1 = std::max(bb.y1, q.y_um); }
+     L.outline = bb.grow(1100);
+-    for (const auto& q : D.qubits) {
++    const std::vector<char> arm_coupled = launcher_arm_coupled(D);
++    for (std::size_t qi = 0; qi < D.qubits.size(); ++qi) {
++        const auto& q = D.qubits[qi];
+         const bool meas = q.role != "data";
+         const XmonParams& X = meas ? cs.meas : cs.data;
+         const double cx = q.x_um, cy = q.y_um;
+@@ -1762,7 +1790,10 @@ inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, doubl
+         if (y > cy + 480) L.problems.push_back("resonator R" + std::to_string(q.id) + " exceeds its serpentine box");
+         // flux line (inductive, shorted next to the SQUID) and XY line (open end at the (+x,-y) corner), both to bumps
+         std::vector<Rect> fm, fh, xm, xh, am;
+-        const ControlLineGeom CL = qubit_control_lines(X, cx, cy, fm, fh, xm, xh, am, true, cs.separate_xy, cs.xy_tip);
++        XmonParams Xs;
++        const XmonParams& XL = launcher_params(X, arm_coupled[qi] != 0, Xs);
++        if (&XL != &X) L.open_launchers.insert(q.id);
++        const ControlLineGeom CL = qubit_control_lines(XL, cx, cy, fm, fh, xm, xh, am, true, cs.separate_xy, cs.xy_tip);
+         L.bumps.push_back(rect_c(CL.flux_bump.first, CL.flux_bump.second, 30, 30));
+         L.islands.push_back({"FQ" + std::to_string(q.id), fm});
+         L.bump_island.push_back(int(L.islands.size()) - 1);
+@@ -1844,7 +1875,12 @@ inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, doubl
+         L.bumps.push_back(place(rect_c(xpad, ycen, 30, 30)));
+         L.islands.push_back({"FC" + tag, fm});
+         L.bump_island.push_back(int(L.islands.size()) - 1);
+-        for (double dy : {-kGroundBumpPitch, kGroundBumpPitch}) { L.ground_bumps.push_back(place(rect_c(xpad, ycen + dy, 30, 30))); L.ground_bump_line.push_back(int(L.islands.size()) - 1); }
++        // the pad's return: two ground bumps beyond its end, either side of the line's axis (beside the pad, the side
++        // towards the coupler body is etch when the coupler's pad is small, as at 1050 um). Symmetric about the line, so
++        // that the cut-out ring around the pad splits evenly between the line's two gaps (flux_coupling).
++        for (double dy : {-kGroundBumpPitch / 2, kGroundBumpPitch / 2}) {
++            L.ground_bumps.push_back(place(rect_c(xpad + kGroundBumpPitch, ycen + dy, 30, 30))); L.ground_bump_line.push_back(int(L.islands.size()) - 1);
++        }
+         L.holes.insert(L.holes.end(), fh.begin(), fh.end());
+         const auto mid = rot90(rect_c(p / 2, ycen, 1, 1), k).shift(lo_q->x_um, lo_q->y_um);
+         L.labels.push_back({"C" + tag, {mid.cx() - 40, mid.cy()}});
+@@ -3061,6 +3097,9 @@ struct LineBudget {
+     std::string note;
+     bool separate_xy{false};                             // the layout has XY lines; otherwise the drive goes through the flux lines
+     LineCell meas, data;
++    // with launchers of two kinds (ChipLayout::open_launchers: no coupler on the launcher's arm, own collar slot), a cell
++    // for the open-arm qubits of each role as well (qubit -1: none); each qubit takes its own kind's cell
++    LineCell meas_open, data_open;
+     std::string coupler; FluxCoupling coupler_flux;      // representative coupler and its flux line
+     double f_coupler_GHz{0};
+     // model parameters of line_budget_evaluate: line impedance, and the shared bump return (bump_return_pH)
+@@ -3104,11 +3143,12 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+     {   // start again from the solves
+         LineBudget E;
+         E.note = B.note; E.separate_xy = B.separate_xy; E.meas = B.meas; E.data = B.data; E.coupler = B.coupler; E.coupler_flux = B.coupler_flux;
++        E.meas_open = B.meas_open; E.data_open = B.data_open;
+         E.f_coupler_GHz = B.f_coupler_GHz; E.Z0 = B.Z0; E.bump_pH = B.bump_pH; E.bump_own_fraction = B.bump_own_fraction;
+         E.bump_neighbour_fraction = B.bump_neighbour_fraction; E.solved = B.solved; E.crosstalk_solved = B.crosstalk_solved;
+         E.flux_cell_um = B.flux_cell_um; E.flux_mesh_change_pH = B.flux_mesh_change_pH; E.flux_mesh_change_rel = B.flux_mesh_change_rel;
+         E.cross = std::move(B.cross); E.cross_neighbours = std::move(B.cross_neighbours);
+-        for (LineCell* c : {&E.meas, &E.data}) { c->flux.others.clear(); c->flux.worst_other.clear(); c->flux.worst_other_ratio = 0; }
++        for (LineCell* c : {&E.meas, &E.data, &E.meas_open, &E.data_open}) { c->flux.others.clear(); c->flux.worst_other.clear(); c->flux.worst_other_ratio = 0; }
+         B = std::move(E);
+     }
+     const double Z0 = B.Z0, f_coupler_GHz = B.f_coupler_GHz, own_f = B.bump_own_fraction, nb_f = B.bump_neighbour_fraction;
+@@ -3120,9 +3160,19 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+         return a == tq || b == tq ? (n[0] == 'C' ? m.C_qc : m.C_qb) : -1.0;
+     };
+     double T1max = 0; for (const auto& q : R.q) T1max = std::max(T1max, q.T1_us);
++    // the cell whose own-qubit couplings stand for a qubit's: its role's, of its kind of launcher where both kinds were solved
++    auto cell_of = [&](int id, bool meas) -> const LineCell& {
++        const LineCell& o = meas ? B.meas_open : B.data_open;
++        return L.open_launchers.count(id) && o.qubit >= 0 ? o : meas ? B.meas : B.data;
++    };
++    const std::vector<LineCell*> cells_solved = [&] {
++        std::vector<LineCell*> v{&B.meas, &B.data};
++        for (LineCell* c : {&B.meas_open, &B.data_open}) if (c->qubit >= 0) v.push_back(c);
++        return v;
++    }();
+     for (std::size_t i = 0; i < D.qubits.size() && i < R.q.size(); ++i) {
+         const bool meas = D.qubits[i].role != "data";
+-        const LineCell& c = meas ? B.meas : B.data;       // the cell's own-qubit couplings stand for this qubit's
++        const LineCell& c = cell_of(D.qubits[i].id, meas);
+         const auto& rq = R.q[i];
+         const double f = rq.f01;
+         const double tcap = line_T1_us(c.C_sigma_fF, c.C_flux_eff(f), f, Z0);
+@@ -3150,7 +3200,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+             B.drive_power_dBm = std::max(B.drive_power_dBm, flux_drive_power_dBm(c.flux.M_cm_pH - own_f * mb, rq.EJ, rq.EC, kRabiMHz, Z0));
+         }
+     }
+-    for (const LineCell* c : {&B.meas, &B.data}) {
++    for (const LineCell* c : cells_solved) {
+         if (B.separate_xy)
+             for (const auto& n : c->win.C.names) if (n[0] == 'C') {              // coupler decay into the XY line
+                 const double t = line_T1_us(m.C_c, c->win.mutual("XY" + std::to_string(c->qubit), n), f_coupler_GHz, Z0);
+@@ -3171,7 +3221,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+     if (!B.crosstalk_solved) return;
+     std::map<int, int> index;
+     for (std::size_t i = 0; i < D.qubits.size(); ++i) index[D.qubits[i].id] = int(i);
+-    for (LineCell* c : {&B.meas, &B.data}) {
++    for (LineCell* c : cells_solved) {
+         const auto nit = B.cross_neighbours.find(c->qubit);
+         if (c->qubit < 0 || nit == B.cross_neighbours.end()) continue;
+         const std::string line = "FQ" + std::to_string(c->qubit);
+@@ -3189,7 +3239,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
+         for (std::size_t k = 0; k < nb.size(); ++k) {
+             const int j = nb[k];
+             const bool jmeas = D.qubits[std::size_t(index[j])].role != "data";
+-            const LineCell& own = jmeas ? B.meas : B.data;         // the neighbour's own drive: its role's cell
++            const LineCell& own = cell_of(j, jmeas);                // the neighbour's own drive: its cell
+             const std::string qj = "Q" + std::to_string(j);
+             double x = 0;
+             if (B.separate_xy) {
+@@ -3231,17 +3281,19 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
+     for (const auto& q : D.qubits) { bb.x0 = std::min(bb.x0, q.x_um); bb.y0 = std::min(bb.y0, q.y_um); bb.x1 = std::max(bb.x1, q.x_um); bb.y1 = std::max(bb.y1, q.y_um); }
+     std::map<int, int> deg;
+     for (const auto& c : D.couplings) { deg[c.a]++; deg[c.b]++; }
+-    auto pick = [&](bool meas) {
++    auto pick = [&](bool meas, bool open) {
+         int best = -1; double bd = 0; int bdeg = -1;
+         for (const auto& q : D.qubits) {
+-            if ((q.role != "data") != meas) continue;
++            if ((q.role != "data") != meas || (L.open_launchers.count(q.id) != 0) != open) continue;
+             const double d = std::hypot(q.x_um - bb.cx(), q.y_um - bb.cy());
+             if (deg[q.id] > bdeg || (deg[q.id] == bdeg && d < bd - 1e-9)) { best = q.id; bd = d; bdeg = deg[q.id]; }
+         }
+         return best;
+     };
+-    auto cell = [&](LineCell& c, bool meas) {
+-        c.qubit = pick(meas);
++    auto cell = [&](LineCell& c, bool meas, bool open = false) {
++        c.qubit = pick(meas, open);
++        if (c.qubit < 0 && open) return true;                 // no qubit of that kind: nothing to solve
++        if (c.qubit < 0) c.qubit = pick(meas, true);          // every qubit of the role has an open launcher arm
+         if (c.qubit < 0) { B.note = "no qubit of one role"; return false; }
+         c.win = control_window(L, c.qubit, mo);
+         if (!c.win.ok) { B.note = c.win.note; return false; }
+@@ -3263,6 +3315,9 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
+         return true;
+     };
+     if (!cell(B.meas, true) || !cell(B.data, false)) return B;
++    // the open-arm launchers, when the cell file gives them their own collar slot (ChipLayout::open_launchers)
++    if (!cell(B.meas_open, true, true) || !cell(B.data_open, false, true)) return B;
++    for (LineCell* c : {&B.meas_open, &B.data_open}) if (c->qubit == B.meas.qubit || c->qubit == B.data.qubit) c->qubit = -1;
+     B.separate_xy = B.meas.separate_xy || B.data.separate_xy;
+     // representative coupler: one of the measure qubit's
+     for (const auto& c : D.couplings) if (c.a == B.meas.qubit || c.b == B.meas.qubit) { B.coupler = std::to_string(c.a) + "-" + std::to_string(c.b); break; }
+@@ -3290,7 +3345,7 @@ inline void line_budget_crosstalk(LineBudget& B, const ChipDesign& D, const Chip
+     std::map<int, int> index;
+     for (std::size_t i = 0; i < D.qubits.size(); ++i) index[D.qubits[i].id] = int(i);
+     B.cross.clear(); B.cross_neighbours.clear();
+-    for (const LineCell* c : {&B.meas, &B.data}) {
++    for (const LineCell* c : {&B.meas, &B.data, &B.meas_open, &B.data_open}) {
+         if (c->qubit < 0) continue;
+         const std::string line = "FQ" + std::to_string(c->qubit);
+         const int il = L.island(line);
+@@ -3352,7 +3407,16 @@ inline std::string line_budget_summary(const LineBudget& B) {
+                   "(limit %.2f) and M by up to %.1f%% (limit %.0f%%): %s",
+                   B.bump_pH, B.min_bumps, B.max_M_bump_pH, B.M_bump_coupler_pH, B.flux_cell_um, kFluxMargin_um, B.flux_mesh_change_pH, kMaxFluxMeshChange_pH,
+                   100 * B.flux_mesh_change_rel, 100 * kMaxFluxMeshChangeRel, B.flux_mesh_ok() ? "converged" : "NOT converged");
+-    return std::string(b) + e;
++    std::string out = std::string(b) + e;
++    if (B.meas_open.qubit >= 0 || B.data_open.qubit >= 0) {
++        char o[400];
++        std::snprintf(o, sizeof o, "\n    launchers without a coupler on their arm (own collar slot), cells Q%d measure / Q%d data: M %.3f / %.3f pH, common-mode mutual "
++                      "%.3f / %.3f pH, I(Phi0/2) %.3g / %.3g mA (in the limits above)", B.meas_open.qubit, B.data_open.qubit, B.meas_open.flux.M_pH,
++                      B.data_open.flux.M_pH, B.meas_open.flux.M_cm_pH, B.data_open.flux.M_cm_pH, std::min(B.meas_open.flux.I_half_mA, 1e6),
++                      std::min(B.data_open.flux.I_half_mA, 1e6));
++        out += o;
++    }
++    return out;
+ }
+ inline Json line_budget_json(const LineBudget& B) {
+     Json j = Json::object();
+@@ -3386,6 +3450,10 @@ inline Json line_budget_json(const LineBudget& B) {
+     j.set("assumed_squid_asymmetry", kAssumedSquidAsymmetry);
+     j.set("min_T1_flux_loop_us", fin(B.min_T1_flux_loop_us)); j.set("min_ratio_flux_loop", fin(B.min_ratio_flux_loop)); j.set("worst_flux_loop_qubit", B.worst_flux_loop_qubit);
+     j.set("min_T1_flux_common_mode_us", fin(B.min_T1_flux_cm_us)); j.set("min_ratio_flux_common_mode", fin(B.min_ratio_flux_cm)); j.set("worst_flux_common_mode_qubit", B.worst_flux_cm_qubit);
++    if (B.meas_open.qubit >= 0 || B.data_open.qubit >= 0) {
++        j.set("measure_qubit_open_launcher", B.meas_open.qubit); j.set("data_qubit_open_launcher", B.data_open.qubit);
++        j.set("M_cm_measure_open_launcher_pH", B.meas_open.flux.M_cm_pH); j.set("M_cm_data_open_launcher_pH", B.data_open.flux.M_cm_pH);
++    }
+     return j;
+ }
+ 
+@@ -3448,6 +3516,7 @@ inline Json cells_json(const CellSet& c, const LayoutMetrics& m, const LayoutTar
+         o.set("tbar_length_um", q.T); o.set("readout_pad_um", q.r_pad); o.set("claw_gap_um", q.claw_gap); o.set("claw_width_um", q.claw_w);
+         o.set("corner_relief_gap_um", q.relief_gap); o.set("squid_width_um", q.squid_w); o.set("squid_gap_um", q.squid_gap);
+         o.set("flux_slot_up_um", q.slot_up); o.set("flux_slot_down_um", q.slot_down); o.set("flux_slot_feed_um", q.slot_feed);
++        if (q.slot_down_open >= 0) o.set("flux_slot_down_open_um", q.slot_down_open);
+         o.set("flux_stair_squares", q.flux_stair);
+         return o;
+     };
+@@ -3480,6 +3549,7 @@ inline CellSet cells_from_json(const Json& j) {
+         q.T = o.get("tbar_length_um", q.T); q.r_pad = o.get("readout_pad_um", q.r_pad); q.claw_gap = o.get("claw_gap_um", q.claw_gap);
+         q.claw_w = o.get("claw_width_um", q.claw_w); q.relief_gap = o.get("corner_relief_gap_um", q.relief_gap); q.squid_w = o.get("squid_width_um", q.squid_w); q.squid_gap = o.get("squid_gap_um", q.squid_gap);
+         q.slot_up = o.get("flux_slot_up_um", q.slot_up); q.slot_down = o.get("flux_slot_down_um", q.slot_down); q.slot_feed = o.get("flux_slot_feed_um", q.slot_feed);
++        q.slot_down_open = o.get("flux_slot_down_open_um", q.slot_down_open);
+         q.flux_stair = int(o.get("flux_stair_squares", double(q.flux_stair)));
+     };
+     c.pitch = j.get("pitch_um", c.pitch);

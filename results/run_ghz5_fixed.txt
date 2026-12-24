@@ -3,11 +3,11 @@ examples/ghz5.qasm on AF-9 fixed-coupling 3x3
   compiled: 10 moments, 872 ns, 4 CZ, 9 1q pulses, 18 virtual RZ, 0 SWAPs, 5 simulated qubits
   layout (logical->physical): 0->Q3 1->Q0 2->Q1 3->Q2 4->Q5
   state fidelity  0.9424 +- 0.0090   (400 trajectories)
-  P(ideal most-likely outcome 11111) = 0.4609 over 10000 shots
+  P(ideal most-likely outcome 00000) = 0.4684 over 10000 shots
   linear XEB 13.8688 (normalised 0.9246; ideal-circuit value 15.000)
   top outcomes:
     00000  0.4684
     11111  0.4609
     11110  0.0093
     11101  0.0086
-  (0.02 s)
+  (0.01 s)

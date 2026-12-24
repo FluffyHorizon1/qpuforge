@@ -3,7 +3,7 @@ examples/ghz5.qasm on AF-9 tunable-coupler 3x3
   compiled: 10 moments, 218 ns, 4 CZ, 9 1q pulses, 18 virtual RZ, 0 SWAPs, 5 simulated qubits
   layout (logical->physical): 0->Q3 1->Q0 2->Q1 3->Q2 4->Q5
   state fidelity  0.9774 +- 0.0074   (400 trajectories)
-  P(ideal most-likely outcome 11111) = 0.4733 over 10000 shots
+  P(ideal most-likely outcome 00000) = 0.4735 over 10000 shots
   linear XEB 14.1488 (normalised 0.9433; ideal-circuit value 15.000)
   top outcomes:
     00000  0.4735

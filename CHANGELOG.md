@@ -95,12 +95,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   uploads `coverage.info` plus the genhtml report as an artifact. The job has
   `continue-on-error: true` and no coverage threshold, so it never gates a merge. It runs on
   `push` and `pull_request` and is skipped on the nightly schedule, like the other PR jobs.
-  Per-test CTest `TIMEOUT` properties are rewritten to 1800 s (so `ctest --timeout 1800` is
-  not ignored; a hung test cannot exceed that). The job itself has a 150-minute timeout, to
-  cover runner variance (on 55574ed, Test finished in 97 minutes on the push runner and was
-  still going at 118 minutes on the PR runner when the old 120-minute cap cancelled it). The
-  compile wrapper keeps `-fprofile-update=atomic` because libqpuforge/tests can run under
-  OpenMP in one process; separate ctest processes already merge `.gcda` via gcc file locking.
+  Per-test CTest `TIMEOUT` properties are rewritten to 600 s (so `ctest --timeout 600` is
+  not ignored; a hung test cannot exceed that). The job itself has a 60-minute timeout.
+  The compile wrapper does not pass `-fprofile-update=atomic`: the Test step runs every
+  process with `OMP_NUM_THREADS=1`, so counters are single-threaded, and separate ctest
+  processes already merge `.gcda` via gcc file locking.
   Workflow permissions stay `contents: read`; artifact upload uses the Actions runtime token.
   Existing jobs are unchanged.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
@@ -468,6 +467,19 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- CI: `coverage (gcc)` is kept under its 60-minute job timeout. On CI the job's ctest started the tests strictly one
+  after another although it passed `-j$(nproc)`, so on a slow runner the Test step alone took about 57 minutes and the
+  job was cancelled at the cap (#94 `ecdcb2f`, #97 `7090098`); #95 `eb402fb` took 49 minutes. The six slowest tests
+  still in that run are now excluded from coverage only (`coverage_slow_tail`: `coupler_and_flux`, `designs_v04`,
+  `leakage_frame`, `flux_line`, `flux_predistortion`, `stream_ops`; 1415 s of the 3429 s of test time on #94). They
+  still run in the gcc, clang and werror jobs, in the PR asan+ubsan jobs and in sanitizers-nightly. The exclusions are
+  listed in the job summary. The Test step now asks for parallel ctest with `--parallel $(nproc)` and
+  `CTEST_PARALLEL_LEVEL` and logs the requested job count. The 600 s per-test cap, the 60-minute job timeout and
+  `continue-on-error: true` are unchanged.
+- CI: `codeql.yml`, `security.yml` and `reproducibility.yml` use the concurrency form of `ci.yml` and `gpu.yml`
+  (standard 7.9): the group is `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` and
+  `cancel-in-progress` is `${{ github.event_name == 'pull_request' }}`, so only a superseded pull-request run is
+  cancelled; pushes to main, scheduled and manual runs are not.
 - Parallel-window union-find (#83 follow-up): `--decoder uf-parallel` with a `--buffer` or `--gap` near `INT_MAX`
   overflowed the window arithmetic (undefined behaviour: first-layer windows that held no detector, or a layout loop
   that ran until memory ran out). The constructor now lays the windows out with commit, buffer and gap capped at the
@@ -518,6 +530,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   two threads whose numbers are 64 apart wrote into the same one: with 160 threads on four cores 3 of 12 runs of 600,000
   shots reported fewer. Each trajectory now counts its own shots and adds them under a lock, so no storage is sized by a
   number of threads. Up to 64 threads the results are the same as before. One check in `xeb`.
+- A noise model that does not fit the chip is refused. `execute`, `run`, `run_records`, `run_ghz_fidelity`,
+  `run_density_fidelity` and `build_frame_program` (so `prepare_memory` and `prepare_surgery`) take the per-qubit
+  vectors and the pair maps of a `NoiseModel` by physical qubit. They now throw `std::invalid_argument` when a vector
+  that the run asks for does not have one entry per physical qubit, when a pair map names a qubit that the chip does
+  not have, or when `leak_cz` names a qubit outside its pair, for example "build_frame_program: the noise model does
+  not match the chip (T1_ns has 3 entries for 17 qubits)". A run without noise needs no vectors, and a channel that is
+  switched off may leave its vectors empty (the frame builder needs `T1_ns` also while the leakage model is on). The
+  command-line tool always forms the model from the chip it runs, so no result changes. Test group `noise_model_chip`
+  (16 checks).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -580,8 +601,23 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
   that a wrong value would fail.
+- **The idle ZZ of two coupled qubits with the same frequency was wrong.** `analyze`, `coupler_exchange_null`,
+  `CZSystem::dressed` and `spectator_dressed` took as the energy of |00⟩, |01⟩, |10⟩ and |11⟩ that of the eigenstate on
+  which the state has the largest weight. With equal frequencies |01⟩ and |10⟩ mix half and half, both could take the
+  same eigenstate, and the ZZ was then off by the distance between the two: for two transmons at 5 GHz with g = 5 MHz
+  −9,566 kHz instead of 434 kHz, with the same dressed frequency for both and a fidelity of 0.14 instead of 0.85 for a
+  simulated GHZ-2 circuit (`run_density_fidelity`). Now no eigenstate stands for two states (`dressed_columns`,
+  `core.hpp`). Affected were designs with two identical coupled qubits, and frequency plans that give second neighbours
+  the same frequency: `new --plan 2`, `--plan 4` on grids with three or more rows or columns, and any plan with
+  `--stagger-MHz 0`. Qubits 1 and 7 of `--grid 3x3 --plan 4 --g-MHz 5` had 18.4 kHz instead of 0.0015 kHz; other pairs
+  were wrong only after the design had been written to a file and read back. The default plan of a grid is not affected.
+  With a tunable coupler it also happened to qubits that are not equal, up to 0.4 MHz apart in `coupler_exchange_null`
+  for g = 12 MHz and g_qc = 120 MHz, and further apart the closer the coupler is to them.
 
 ### Changed
+- **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
+  PATH, the GPU job now fails with an error instead of emitting a notice and exiting 0. The only skip left is the missing
+  CUDA device. Every `actions/checkout` step in `gpu.yml` and `ci.yml` now sets `persist-credentials: false`.
 - `qpuforge qec --decoder uf-parallel`: commit, buffer and gap default to the chip's code distance (they were 3 rounds
   each), as in the papers the layout follows. Shorter buffers cost failures at d = 7: 27 and 21 with buffers of 2 and
   4 rounds, against 19 with 7 and 18 for batch union-find (`results/parallel_window_study.txt` §1, 10,000 shots). The
@@ -694,6 +730,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   one was sampled. It was the one that a hash map listed first, so what `qpuforge run` prints for a GHZ state depended on
   the standard library: 11111 for GHZ-5 with libstdc++, now 00000. `results/run_ghz5_{tunable,fixed}.txt` change in that
   line and in the run time. One check in `xeb`.
+- `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
+  `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
+  `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

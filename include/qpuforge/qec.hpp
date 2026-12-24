@@ -166,6 +166,17 @@ inline FrameProgram build_frame_program(const Compiled& prog, const NoiseModel& 
     //    in |0> makes the phase vanish; one known in |1> turns it into a Z rotation of its partner.
     FrameProgram F;
     const auto sim = sim_index(prog);
+    {   // the model has to fit the chip in what is read below
+        emu_detail::NoiseReads reads;
+        reads.T1 = noisy && (nm.T1 || nm.leakage);   // leakage reads T1 for the seepage rate
+        reads.p_thermal = noisy && nm.thermal;
+        reads.Tphi = noisy && nm.Tphi;
+        reads.readout = noisy && nm.readout;
+        reads.zz = noisy && nm.zz;
+        reads.exchange = noisy && nm.exchange_on;
+        reads.leak_cz = noisy && nm.leakage;
+        emu_detail::require_noise_model("build_frame_program", nm, sim.size(), reads);
+    }
     F.n = int(prog.active.size());
     F.nclbits = prog.nclbits;
     F.p1 = (noisy && nm.control) ? 1.5 * nm.err_1q_ctrl : 0.0;

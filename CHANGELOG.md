@@ -488,6 +488,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
   correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
   defect could be left. Graphs with measurement errors only are still refused.
+- A noise model that does not fit the chip is refused. `execute`, `run`, `run_records`, `run_ghz_fidelity`,
+  `run_density_fidelity` and `build_frame_program` (so `prepare_memory` and `prepare_surgery`) take the per-qubit
+  vectors and the pair maps of a `NoiseModel` by physical qubit. They now throw `std::invalid_argument` when a vector
+  that the run asks for does not have one entry per physical qubit, when a pair map names a qubit that the chip does
+  not have, or when `leak_cz` names a qubit outside its pair, for example "build_frame_program: the noise model does
+  not match the chip (T1_ns has 3 entries for 17 qubits)". A run without noise needs no vectors, and a channel that is
+  switched off may leave its vectors empty (the frame builder needs `T1_ns` also while the leakage model is on). The
+  command-line tool always forms the model from the chip it runs, so no result changes. Test group `noise_model_chip`
+  (16 checks).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -665,6 +674,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
+  `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
+  `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

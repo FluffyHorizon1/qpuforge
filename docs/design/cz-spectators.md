@@ -129,7 +129,7 @@ spectators) is the dressing of the pair by a parked neighbour with the pulse not
 2. **One channel is missing from the pair model and from the analytic term:** target at 5.11 GHz with a mover-side
    neighbour at 5.29 GHz. During the flat top |2_m 1_s> and |1_m 2_s> are about 40 MHz apart; the mover is not swept
    through a |11>-|20> crossing with the spectator, so `LZ chip` is 0, yet the CZ leaks 4-5.5e-4 per gate. That is 10-20x
-   the pair's current `leak_2q` (2.7-4.2e-5). It hits 4 of 24 Alpha-1 v1.1 pairs and 16 of 80 Beta-1 pairs, all with the
+   the pair's current `leak_2q` (1.9-4.2e-5). It hits 4 of 24 Alpha-1 v1.1 pairs and 16 of 80 Beta-1 pairs, all with the
    5.11 GHz target.
 3. **Non-leakage error is negligible:** at most 1.7e-6 per CZ from spectators, against `err_2q_ctrl` of 0.5-1e-3, which
    `residual_ctrl_err` already covers. Spectator conditional phase beyond the idle ZZ is below 1e-3 rad.
@@ -151,7 +151,8 @@ spectators) is the dressing of the pair by a parked neighbour with the pulse not
   `err_2q_ctrl` by under 0.1 %.
 
 Follow-ups: the spectator level count has converged (Ls = 4 and 5 agree); evaluating the opt-in term at Ls = 4 is a
-separate change. Simultaneous CZs on neighbouring pairs and flux-tail spectator effects remain (issue #36 item 5).
+separate change. Issue #36 item 5 is covered by the two sections below: first a simplified version as tests, then both
+gates of two neighbouring pairs in one register and the flux tail followed in time.
 
 Follow-up tests (#85). These cover all three items as tests. The defaults and the opt-in term are unchanged.
 
@@ -171,6 +172,54 @@ Follow-up tests (#85). These cover all three items as tests. The defaults and th
 Runtime (g++ 14.2, Release, 8 threads): 17 s and 13 s. In the PR CI of #93 (run 49965880212), `cz_spectator_followups`
 in its sanitizer reduced mode took 48.08 s in `asan+ubsan (gcc)` and 21.09 s in `asan+ubsan (clang)`;
 `cz_spectator_ls4` is labelled `slow`, so the PR sanitizer jobs do not run it.
+
+## Simultaneous CZs, both gates simulated (issue #36 item 5)
+
+The follow-up test above moves one qubit of the neighbouring pair and leaves its partner out. `simulate_simultaneous_cz`
+runs both calibrated pulses in one register: X mover - coupler - X target - link coupler - Y mover - coupler - Y target,
+4 levels per qubit and coupler, levels summed to at most 9 (6064 states). On Alpha-1 v1.1 every link joins one pair's
+target to the other pair's mover. Three runs share the register: both gates, X alone, Y alone. The crosstalk is
+both - X - Y + idle, for the error, the leakage and the conditional phase between the two linked qubits.
+
+`cz_spectator_study --simultaneous` (`results/cz_simultaneous.{txt,json}`) covers every two pairs of Alpha-1 v1.1 that are
+joined by one coupler and whose gates overlap somewhere in the compiled memory experiment: 38 cases.
+
+| Y mover on its flat top minus X target | cases | crosstalk error |
+|---|---:|---|
+| about +42 MHz | 7 | +1.6e-5 to +3.7e-5, nearly all leakage |
+| +100 MHz and more | 31 | -2.1e-6 to +8.1e-6 |
+
+- **For 31 of 38 cases the effect is negligible,** and the simplified model (spectator moved, no partner) agrees to 7e-6.
+- **For 7 cases it is not negligible, and the simplified model misses it** (it gives less than 6e-7). They are 11-8 with
+  5-1, 6-8 with 5-1, 6-8 with 10-13, 6-8 with 11-15, 10-8 with 6-3, 10-8 with 11-15 and 5-8 with 11-15. The channel is
+  finding 2's: Y's mover is partly in |2> during its gate, and |2 1> and |1 2> of the linked qubits are about 40 MHz
+  apart. Without Y's partner there is no |2>. The largest case adds 3.7e-5 to a two-gate error of 1.27e-3. That is about
+  as much as one gate's leakage budget (`leak_2q`, 1.9e-5 to 4.2e-5 for the four Y gates) and 2 % of its total error
+  (1.8e-3 to 2.0e-3).
+- **The conditional phase between the linked qubits** is at most 1.2e-4 rad.
+- **These seven numbers depend on the frequencies to about 10 MHz.** Each parked coupler pulls a qubit by about 10 MHz, and
+  the register leaves out the other neighbours of its four qubits. Moving X's target in 10-8 with 6-3 (with 10-8
+  recalibrated each time) gives:
+
+  | offset (MHz) | -20 | -10 | -5 | 0 | +5 | +10 | +20 |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | crosstalk error | -1.6e-6 | +3.4e-6 | +1.9e-5 | +3.7e-5 | +3.5e-5 | -3.9e-5 | -3.1e-4 |
+  | Y alone | 6.5e-5 | 6.5e-5 | 5.7e-5 | 6.5e-5 | 1.3e-4 | 3.0e-4 | 9.6e-4 |
+
+  So read them as "a few 1e-5, either sign". A negative value means the two gates together leak less than the sum of
+  the two alone. Closer to the resonance, Y's own spectator leakage is the larger problem.
+- **Truncation:** for the same case, the level cap (8, 9, 10), a fifth level on Y's qubits and half the time step change
+  the crosstalk by at most 0.1 %. Three levels are 7 % low, once Y's pulse follows its crossing.
+- **Flux tail in time:** a 1e-3, 200 ns tail on 5-1 with spectator 8, 4 levels. Followed in time, the CZ error is 1.370e-3,
+  against 1.407e-3 for the fixed step error used above. The spectator's leakage share is 1.790e-4 against 1.794e-4
+  (1.595e-4 without a tail), and 20 ns of tail after the gate adds nothing to it. The fixed step error is good enough.
+
+Recommendation: no change to the budget. The fix is the one already recommended for the single CZ, a frequency plan that
+keeps Y's mover away from X's target; staggering these seven combinations would also remove the overlap.
+
+Not covered: two pairs joined by two couplers (a ring; 9 more overlapping combinations), gates that start at different
+times (both start together here, the worst case for the overlap but not proven to be for the phase), and three or more
+simultaneous CZs.
 
 ## Configuration
 
@@ -202,3 +251,8 @@ alone copies the cache onto itself and throws). Wall-clock fields in the cost ta
 are not in that study. They are `results/cz_spectator_level_convergence.{txt,json}`: g++ 13.3.0, Release, 4 OpenMP
 threads, finished 2026-11-30T15:35:06Z, runtime 73 s, built from `9212c2ad423e27822f1bf32713b19d9b1d865af2` (clean).
 Command: `OMP_NUM_THREADS=4 ./build/cz_spectator_study --level-convergence --out results --cache results/cz_cache.json`.
+
+The simultaneous CZs are `results/cz_simultaneous.{txt,json}`: g++ 16.2.0 (MSYS2 UCRT64, Windows), Release, 8 OpenMP
+threads, started 2026-12-24T02:39:36Z, runtime 1611 s on a busy 16-thread machine, built from
+`698c28b853e413de95eceeaf261d4d29adad68d1` (clean). Command, with the path of the build directory:
+`OMP_NUM_THREADS=8 ./build/cz_spectator_study --simultaneous --out results --cache results/cz_cache.json`.

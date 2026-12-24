@@ -105,6 +105,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ./build/surgery_study          # lattice surgery      -> results/surgery_study.{txt,json}
 ./build/flux_distortion_study  # flux-line requirements -> results/flux_distortion_study.{txt,json}
 ./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
+./build/cz_spectator_study --simultaneous   # two CZs at once -> results/cz_simultaneous.{txt,json}
 ./build/parallel_window_study  # parallel-window union-find -> results/parallel_window_study.{txt,json}
 ./build/leak_prior_study       # leakage in the decoder's model -> results/leak_prior_study.{txt,json}
 ./build/correlated_uf_study    # correlated union-find -> results/correlated_uf_study.{txt,json}
@@ -232,6 +233,9 @@ trajectory (`--traj` sets their number, `--shots` has no effect), and no state f
   One Landau-Zener passage through a constructed mover-spectator crossing matches π²Δ²/v to 0.03 %, and
   `calibrate_chip_cz`'s analytic formula is within 1.3 % of two passages. The dense and Chebyshev propagators agree to
   1e-11; the cap on the summed level number changes F by 6e-9.
+* Simultaneous CZs on neighbouring pairs (`simulate_simultaneous_cz`): with the link cut, both gates give the tensor product
+  of two `simulate_cz` runs (1e-11), and the chain reads the same from either end (4e-14). A flux-line tail followed in time
+  matches its closed form on the flat top (5e-14).
 * Flux lines: the partial fractions of a cascade with a low-pass match a step-by-step integration of the sections (8e-7), and
   a section followed by its inverse is the identity. A pulse keeps its area through a line, and two pulses give the sum of
   each. Predistortion at 1 GS/s is exact for one section. The CZ on a drive reproduces `simulate_cz` (3e-16). A slow 1 %
@@ -428,9 +432,9 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
 See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on the tooling side:
 
 1. Full-wave/FEM cross-check of the cells; participation ratios → TLS-limited T1 per element.
-2. Simultaneous CZs on neighbouring pairs and flux-line tails in the spectator model (the single-CZ spectator model and
-   its opt-in budget term are in `spectator.hpp`, docs/design/cz-spectators.md); a net-zero (bipolar) CZ and a
-   flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
+2. Simultaneous CZs on pairs joined by two couplers, and with staggered starts (singly linked pairs, the single-CZ
+   spectator model and its opt-in budget term are in `spectator.hpp`, docs/design/cz-spectators.md); a net-zero
+   (bipolar) CZ and a flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
 3. For the streaming union-find decoder: a synthesis of the parallel-growth design to test the timing assumptions of
    its cost model, and its tail under bursts. For lattice surgery: a router for more than three patches and the CNOT
    through bent routes, windowed (streaming) decoding of surgery graphs with the two union-find passes, and a layout for

@@ -113,6 +113,21 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- Simultaneous CZs on neighbouring pairs with both gates simulated (issue #36 item 5), `spectator.hpp`:
+  `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
+  qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.
+  `SpectatorDrive` drives any element of a register, spectators can sit behind other spectators (`anchor` >= 2), and
+  `spectator_flux_line_drive` follows a flux-line tail in time. Bad input throws `std::invalid_argument`: fluxes that are
+  not finite, pulse times, steps or padding that are not lengths, a drive of more than 1e7 ns, elements without the
+  levels they need, frequencies that are not those of the two pairs or of the coupler, couplings or a pulse left unset,
+  two pulses on one element, a target CZ on a spectator that does not exist. The level checks also cover
+  `simulate_cz_spectators` and `carry_pulse`, which crashed on some of these inputs.
+- `cz_spectator_study --simultaneous` -> `results/cz_simultaneous.{txt,json}` (Alpha-1 v1.1, 38 overlapping pairs): the
+  crosstalk is below 9e-6 for 31 of them. For the 7 with Y's mover about 40 MHz above X's target it is 1.6e-5 to 3.7e-5
+  of leakage. In the one case scanned it moves by its own size, and can change sign, within +-10 MHz. No budget, cache
+  entry or CZ model version changes (`docs/design/cz-spectators.md`).
+- Test groups `cz_simultaneous` (64 checks) and `cz_simultaneous_chip` (4 checks, also labelled `slow`), label `pulse`,
+  both with the sanitizer reduced mode. The coverage job excludes `cz_simultaneous` (COVERAGE_EXCLUDE).
 - Tests for the q36 follow-ups (#85, refs #36), label `pulse`, on the Alpha-1 v1.1 pair 5-1 from the committed cache:
   group `cz_spectator_followups` (simultaneous CZ on the neighbouring pair 4-7, with spectator 4 following its own
   interaction flux; the flux-tail spectator effect on spectator 8, with the step error of a 1e-3 / 200 ns tail from
@@ -605,6 +620,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   names the window that commits an edge. With offset 0 and one-bit edges nothing changes.
 
 ### Fixed
+- `carry_pulse` moves a pulse with a negative interaction flux by the mirror image of the positive pulse's shift; it was
+  moved the wrong way. `carry_pulse` and `spectator_cz_crossing` refuse `max_excitations` of 1 to 3, which leaves out
+  states that dress the |11>-|20> crossing (at 2 and 3 the shift is about 20% too small). No committed number uses either.
 - A model formed from measured data kept parts of the design's report. `model_from_measurement` put the measured values
   in place but left the summary (mean T1, T2 and gate errors, largest idle ZZ) at the design's, and with it T2 where
   only T1 was measured and a gate error where only its parts were. In the truth report of `synthesize_characterisation`

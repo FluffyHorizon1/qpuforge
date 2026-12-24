@@ -2,12 +2,14 @@
 // with its nearest spectator qubits (spectator.hpp), against the pair-only model (simulate_cz) and the analytic
 // Landau-Zener spectator term of calibrate_chip_cz.
 //
-//   cz_spectator_study [--out DIR] [--cache FILE] [--smoke] [--level-convergence]     (review_io.hpp)
+//   cz_spectator_study [--out DIR] [--cache FILE] [--smoke] [--level-convergence | --simultaneous]     (review_io.hpp)
 //
 // Writes results/cz_spectator_study.txt and results/cz_spectator_study.json (or into DIR). No Monte Carlo and no
 // calibration: every number is a deterministic simulation of a pulse from the CZ cache.
 // --level-convergence writes results/cz_spectator_level_convergence.{txt,json} instead, and only the reference-class
 // truncation ladder (spectator levels 3, 4 and 5). It is not part of the default study or of CI.
+// --simultaneous writes results/cz_simultaneous.{txt,json} instead: both gates of two neighbouring Alpha-1 v1.1 pairs in one
+// register (issue #36 item 5), its truncation, and a flux-line tail followed in time. Not part of the default study or of CI.
 //   0. model size and cost        1. truncation and time step     2. validation (decoupled limit, Landau-Zener)
 //   3. Alpha-1 v1.1: every pair class with each of its spectators (k = 1) and its two worst together (k = 2)
 //   4. Beta-1: the pairs with the largest spectator terms        5. the opt-in budget term on both chips
@@ -202,16 +204,225 @@ static int run_level_convergence(const review::Options& opt) {
     return 0;
 }
 
+// Issue #36 item 5 on Alpha-1 v1.1: the two CZs of neighbouring pairs simulated together (simulate_simultaneous_cz, 4 levels
+// per qubit and coupler), for every two pairs linked by one coupler whose gates overlap somewhere in the compiled syndrome
+// cycles; the largest one against its frequencies and its truncation; and a flux-line tail followed in time next to a
+// spectator. Not called unless --simultaneous is set.
+static int run_simultaneous(const review::Options& opt) {
+    const double t_start = now_s();
+    const std::string txt_path = opt.path("results/cz_simultaneous.txt"), json_path = opt.path("results/cz_simultaneous.json");
+    g_txt = std::fopen(txt_path.c_str(), "w");
+    if (!g_txt) { std::fprintf(stderr, "cannot write %s\n", txt_path.c_str()); return 1; }
+    Json J = Json::object();
+    Json prov = review::provenance(opt, "none (deterministic)");
+    const std::string recorded = prov.get("arguments", "");
+    prov.set("arguments", recorded.empty() ? "--simultaneous" : "--simultaneous " + recorded);
+    J.set("provenance", prov);
+
+    const ChipDesign D = load_design("designs/alpha1-v11/alpha1_v11.json");
+    ChipReport R = analyze(D);
+    const auto cal = calibrate_chip_cz(D, R, false, opt.cache);
+    auto alpha = [&](int id) { return R.q[std::size_t(D.index_of(id))].alpha; };
+    auto pair_of = [&](int a, int b) -> const CZCalibration* { for (const auto& c : cal) if ((c.a == a && c.b == b) || (c.a == b && c.b == a)) return &c; return nullptr; };
+
+    // every CZ of the compiled memory experiment, with its step in the surface code. The compiler starts each gate as early as it
+    // can, so the steps drift apart and other pairs meet in later rounds; from 20 rounds on no new pairs appear.
+    const int rounds = 20;
+    const auto code = rotated_surface_code(D.surface_d);
+    CompileOptions co; co.layout = "trivial";
+    const auto prog = compile(memory_experiment(code, rounds, 'Z').circuit, chip_graph(D, R), co);
+    std::map<const CZCalibration*, int> step_of;
+    for (int step = 0; step < 4; ++step)
+        for (const auto& st : code.stabs) if (st.order[std::size_t(step)] >= 0)
+            if (const auto* c = pair_of(D.qubits[std::size_t(st.qubit)].id, D.qubits[std::size_t(code.data[std::size_t(st.order[std::size_t(step)])].qubit)].id)) step_of[c] = step + 1;
+    struct Gate { const CZCalibration* c{nullptr}; double t0{0}, t1{0}; };
+    std::vector<Gate> gates;
+    for (const auto& s : cz_starts(prog)) {
+        const auto* c = pair_of(D.qubits[std::size_t(s.a)].id, D.qubits[std::size_t(s.b)].id);
+        if (!c || !step_of.count(c)) throw std::runtime_error("cz_spectator_study: a compiled CZ without a calibration or a step");
+        gates.push_back({c, s.t_ns, s.t_ns + c->pulse.duration()});
+    }
+    // X's target is the link's qubit of X (every link of this chip joins a mover and a target). In order of the first overlap.
+    struct Case { const CZCalibration *X{nullptr}, *Y{nullptr}, *link{nullptr}; double overlap{0}, gap_MHz{0}; SimultaneousCZResult r; double move_err{0}, move_leak{0}, seconds{0}; };
+    std::vector<Case> cases;
+    std::set<std::pair<const CZCalibration*, const CZCalibration*>> ring;
+    for (std::size_t i = 0; i < gates.size(); ++i) for (std::size_t j = i + 1; j < gates.size(); ++j) {
+        const auto *g = gates[i].c, *h = gates[j].c;
+        const double overlap = std::min(gates[i].t1, gates[j].t1) - std::max(gates[i].t0, gates[j].t0);
+        if (overlap <= 1e-6 || g->mover == h->mover || g->target == h->target) continue;
+        const auto *gh = pair_of(g->target, h->mover), *hg = pair_of(h->target, g->mover);
+        if (pair_of(g->mover, h->mover) || pair_of(g->target, h->target)) throw std::runtime_error("cz_spectator_study: a link that does not join a mover and a target");
+        if (gh && hg) { ring.insert(std::minmax(g, h)); continue; }
+        if (!gh && !hg) continue;
+        const auto *x = gh ? g : h, *y = gh ? h : g;
+        const auto at = std::find_if(cases.begin(), cases.end(), [&](const Case& c) { return c.X == x && c.Y == y; });
+        if (at != cases.end()) { at->overlap = std::max(at->overlap, overlap); continue; }
+        Case c; c.X = x; c.Y = y; c.link = gh ? gh : hg; c.overlap = overlap;
+        cases.push_back(c);
+    }
+    const int rings = int(ring.size());
+    const std::size_t n_cases = cases.size();
+    if (n_cases == 0) throw std::runtime_error("cz_spectator_study: no linked pairs in the schedule");
+    // (levels of Y's qubits, level cap, ramp step) of section 1; sections 2 and 3 use the coarser scan setting
+    struct T { int ls, nm; double dt; };
+    const T full = opt.smoke ? T{3, 7, 0.4} : T{4, 9, CZModel::dt_ns}, scan = opt.smoke ? T{3, 6, 0.4} : T{4, 8, 0.2};
+    // both gates; df (GHz) moves X's target and recalibrates X for it. The pulses are calibrated with 4 levels per qubit: with
+    // another count on Y's qubits, Y's pulse follows the |11>-|20> crossing of its own pair.
+    auto run = [&](const Case& c, const T& x, double df = 0) {
+        const auto& cy = *c.Y;
+        const CZCalibration cx = df == 0 ? *c.X : calibrate_cz_pair(c.X->f_mover, alpha(c.X->mover), c.X->f_target + df, alpha(c.X->target), D.coupler);
+        NeighbourPair N;
+        N.x_anchor = 1; N.f_link = cy.f_mover; N.a_link = alpha(cy.mover); N.f_other = cy.f_target; N.a_other = alpha(cy.target);
+        N.g12_link = c.link->g12_MHz * 1e-3; N.g12_y = cy.g12_MHz * 1e-3; N.Py = cy.pulse;
+        auto Sy = cz_system_of(cy, alpha(cy.mover), alpha(cy.target), D.coupler);
+        if (x.ls != Sy.L1) {
+            const double at = cz_avoided_crossing(Sy, cy.pulse.fluxc_on).first;
+            Sy.L1 = Sy.L2 = x.ls;
+            N.Py.flux1_int += cz_avoided_crossing(Sy, cy.pulse.fluxc_on).first - at;
+        }
+        return simulate_simultaneous_cz(cz_system_of(cx, alpha(c.X->mover), alpha(c.X->target), D.coupler), cx.pulse, cx.f_target, alpha(c.X->target), N, D.coupler, x.ls, 4, x.nm, x.dt);
+    };
+    if (opt.smoke) cases.resize(1);
+    out("Simultaneous CZs on neighbouring pairs, %s, CZ model v%d (issue #36 item 5)%s\n", D.name.c_str(), CZModel::kVersion, opt.smoke ? ", SMOKE RUN: first case only, truncation too small for use" : "");
+    out("Both calibrated pulses in one register X_mover - c - X_target - link coupler - Y_mover - c - Y_target, started together. X's qubits and every coupler have 4 levels,\n");
+    out("Y's qubits %d, levels summed to at most %d, dt = %.1f ns. Errors are (4 (1 - F_pro) + leakage) / 5 of the four-qubit register with free Z;\n", full.ls, full.nm, full.dt);
+    out("crosstalk = both - X alone - Y alone + idle. The other neighbours of the four qubits are not in the register.\n\n");
+    out("1. Every two pairs joined by one coupler whose gates overlap in the compiled memory experiment of %d rounds (%zu; %d more are joined by two couplers, a ring this\n", rounds, n_cases, rings);
+    out("   model does not cover). overlap: the longest time both run (the simulation starts both together). gap: Y's mover on its flat top minus X's target,\n");
+    out("   from their own frequencies, without the ~10 MHz pulls of the parked couplers. moved spectator: the simpler model of cz_spectator_followups, Y's mover alone moved\n");
+    out("   on X's ramps (4 levels), moved minus parked.\n");
+    out("   X      Y      steps  overlap ns  gap MHz   err both    err X       err Y       crosstalk   of it leakage  phase rad   moved spectator err / leakage   s\n");
+#pragma omp parallel for schedule(dynamic, 1)
+    for (int i = 0; i < int(cases.size()); ++i) {
+        auto& c = cases[std::size_t(i)];
+        const auto &cx = *c.X, &cy = *c.Y;
+        const double t0 = now_s();
+        c.r = run(c, full);
+        c.gap_MHz = 1e3 * (cz_system_of(cy, alpha(cy.mover), alpha(cy.target), D.coupler).q1.f01(cy.pulse.flux1_int + c.r.shift_y) - cx.f_target);
+        SpectatorCZSystem S; S.pair = cz_system_of(cx, alpha(cx.mover), alpha(cx.target), D.coupler); S.Ls = full.ls; S.Lsc = 4; S.max_excitations = full.nm - 1;
+        S.spec = {make_spectator(cy.mover, 1, cx.f_target, alpha(cx.target), cy.f_mover, alpha(cy.mover), D.coupler, c.link->g12_MHz * 1e-3)};
+        const CZPulse Pc = carry_pulse(S, cx.pulse);
+        const auto parked = simulate_cz_spectators(S, Pc, full.dt);
+        S.spec[0].flux_q_move = cy.pulse.flux1_int + c.r.shift_y;
+        const auto moved = simulate_cz_spectators(S, Pc, full.dt);
+        c.move_err = moved.err_2q_equiv - parked.err_2q_equiv; c.move_leak = moved.leak_full - parked.leak_full;
+        c.seconds = now_s() - t0;
+    }
+    auto name = [](const CZCalibration& c) { return std::to_string(c.mover) + "-" + std::to_string(c.target); };
+    Json rows = Json::array();
+    for (const auto& c : cases) {
+        const auto& r = c.r;
+        const std::string nx = name(*c.X), ny = name(*c.Y);
+        out("   %-5s  %-5s  %d, %d   %6.1f      %+7.1f   %.3e   %.3e   %.3e   %+.3e  %+.3e     %+.2e   %+.2e / %+.2e          %5.0f\n",
+            nx.c_str(), ny.c_str(), step_of.at(c.X), step_of.at(c.Y), c.overlap, c.gap_MHz, r.err_both, r.err_x, r.err_y, r.d_err, r.d_leak, r.cphase_xy, c.move_err, c.move_leak, c.seconds);
+        Json o = Json::object();
+        o.set("x", nx); o.set("y", ny); o.set("step_x", step_of.at(c.X)); o.set("step_y", step_of.at(c.Y)); o.set("overlap_ns", c.overlap); o.set("gap_MHz", c.gap_MHz);
+        o.set("Ls", full.ls); o.set("max_levels", full.nm); o.set("dt_ns", full.dt); o.set("states", r.dim);
+        o.set("err_both", r.err_both); o.set("err_x", r.err_x); o.set("err_y", r.err_y); o.set("err_idle", r.err_idle);
+        o.set("leak_both", r.leak_both); o.set("leak_x", r.leak_x); o.set("leak_y", r.leak_y);
+        o.set("crosstalk_err", r.d_err); o.set("crosstalk_leak", r.d_leak); o.set("crosstalk_ctrl", r.d_ctrl); o.set("phase_rad", r.cphase_xy);
+        o.set("shift_x_phi0", r.shift_x); o.set("shift_y_phi0", r.shift_y); o.set("min_weight", r.both.min_weight);
+        o.set("moved_spectator_err", c.move_err); o.set("moved_spectator_leak", c.move_leak); o.set("seconds", c.seconds);
+        rows.push(o);
+    }
+    J.set("rounds", rounds); J.set("pairs", rows); J.set("rings_not_covered", rings);
+    const auto worst = *std::max_element(cases.begin(), cases.end(), [](const Case& a, const Case& b) { return std::abs(a.r.d_err) < std::abs(b.r.d_err); });
+    const std::string wx = name(*worst.X), wy = name(*worst.Y);
+    std::vector<double> sizes;
+    for (const auto& c : cases) sizes.push_back(std::abs(c.r.d_err));
+    std::sort(sizes.begin(), sizes.end());
+    out("   largest |crosstalk| %.3e (%s with %s), median %.3e\n\n", sizes.back(), wx.c_str(), wy.c_str(), sizes[sizes.size() / 2]);
+    J.set("largest_crosstalk", sizes.back()); J.set("median_crosstalk", sizes[sizes.size() / 2]);
+
+    // sections 2 and 3: the largest case against its frequencies, its truncation and its time step
+    struct Row2 { T x; double df{0}; SimultaneousCZResult r; double seconds{0}; };
+    std::vector<Row2> rs;
+    const std::vector<double> dfs = opt.smoke ? std::vector<double>{0.005} : std::vector<double>{-0.020, -0.015, -0.010, -0.005, 0.0, 0.005, 0.010, 0.015, 0.020};
+    const std::vector<T> ts = opt.smoke ? std::vector<T>{{3, 6, 0.4}} : std::vector<T>{{3, 8, 0.1}, {4, 8, 0.2}, {4, 8, 0.1}, {4, 9, 0.1}, {4, 10, 0.1}, {5, 10, 0.1}, {4, 9, 0.05}};
+    for (const auto& x : ts) { Row2 q; q.x = x; rs.push_back(q); }         // the slowest first
+    for (double df : dfs) { Row2 q; q.x = scan; q.df = df; rs.push_back(q); }
+#pragma omp parallel for schedule(dynamic, 1)
+    for (int i = 0; i < int(rs.size()); ++i) {
+        auto& q = rs[std::size_t(i)];
+        const double t0 = now_s();
+        q.r = run(worst, q.x, q.df);
+        q.seconds = now_s() - t0;
+    }
+    auto json_row = [](const Row2& q) {
+        Json o = Json::object();
+        o.set("Ls", q.x.ls); o.set("max_levels", q.x.nm); o.set("dt_ns", q.x.dt); o.set("target_offset_MHz", 1e3 * q.df); o.set("states", q.r.dim);
+        o.set("err_both", q.r.err_both); o.set("err_x", q.r.err_x); o.set("err_y", q.r.err_y); o.set("leak_x", q.r.leak_x); o.set("leak_y", q.r.leak_y);
+        o.set("crosstalk_err", q.r.d_err); o.set("crosstalk_leak", q.r.d_leak); o.set("phase_rad", q.r.cphase_xy); o.set("seconds", q.seconds);
+        return o;
+    };
+    out("2. %s with %s with X's target moved and X recalibrated (levels <= %d, dt %.1f ns): each parked coupler this register leaves out pulls a qubit by ~10 MHz\n", wx.c_str(), wy.c_str(), scan.nm, scan.dt);
+    out("   offset MHz   err both    err X       err Y       crosstalk    of it leakage   phase rad\n");
+    Json js = Json::array(), jt = Json::array();
+    double lo = 1, hi = -1;                                          // the scan always has a point within +-10 MHz
+    for (std::size_t i = ts.size(); i < rs.size(); ++i) {
+        const auto& q = rs[i];
+        out("     %+6.1f     %.3e   %.3e   %.3e   %+.3e   %+.3e      %+.2e\n", 1e3 * q.df, q.r.err_both, q.r.err_x, q.r.err_y, q.r.d_err, q.r.d_leak, q.r.cphase_xy);
+        if (std::abs(q.df) < 0.0101) { lo = std::min(lo, q.r.d_err); hi = std::max(hi, q.r.d_err); }
+        js.push(json_row(q));
+    }
+    out("   within +-10 MHz the crosstalk is between %+.2e and %+.2e\n\n", lo, hi);
+    J.set("frequency_scan", js); J.set("scan_10MHz_lowest", lo); J.set("scan_10MHz_highest", hi);
+    out("3. Truncation and time step, %s with %s (Ls: levels of Y's qubits, its pulse following their crossing; X's qubits and the couplers keep 4)\n", wx.c_str(), wy.c_str());
+    out("   Ls  levels<=  dt ns   states   err both     err X        err Y        crosstalk    of it leakage  phase rad     s\n");
+    for (std::size_t i = 0; i < ts.size(); ++i) {
+        const auto& q = rs[i];
+        out("   %d   %-7d   %.2f    %5d    %.4e   %.4e   %.4e   %+.4e  %+.4e    %+.3e   %5.0f\n", q.x.ls, q.x.nm, q.x.dt, q.r.dim, q.r.err_both, q.r.err_x, q.r.err_y, q.r.d_err, q.r.d_leak, q.r.cphase_xy, q.seconds);
+        jt.push(json_row(q));
+    }
+    J.set("truncation", jt);
+
+    // 4. pair 5-1 with spectator 8 on the mover: the leakage channel of cz-spectators.md finding 2
+    const auto *c51 = pair_of(5, 1), *c58 = pair_of(5, 8);
+    if (!c51 || !c58) throw std::runtime_error("cz_spectator_study: pairs 5-1 and 5-8 not found");
+    SpectatorCZSystem S; S.pair = cz_system_of(*c51, alpha(5), alpha(1), D.coupler); S.Ls = opt.smoke ? 3 : 4; S.Lsc = 4; S.max_excitations = S.Ls + 4;
+    S.spec = {make_spectator(8, 0, c51->f_mover, alpha(5), c58->f_target, alpha(8), D.coupler, c58->g12_MHz * 1e-3)};
+    const CZPulse P = carry_pulse(S, c51->pulse);
+    FluxLineSpec tail; tail.enabled = true; tail.tails.push_back({1e-3, 200.0});
+    const double eps = flux_line_eps_eff(tail, P.t_flat), pad = 20;
+    CZPulse Ps = P; Ps.flux1_int *= 1 + eps; Ps.fluxc_on *= 1 + eps;
+    out("\n4. A flux-line tail of 1e-3 and 200 ns on pair 5-1, spectator 8 on the mover (%d levels): followed in time against a fixed step error of %.3e\n", S.Ls, eps);
+    out("   share: register minus the pair block with the spectator in 0. The last row adds %.0f ns after the pulse, with the rest of the tail on the line.\n", pad);
+    out("   drive                     err 2q      leakage     err share   leakage share   ZZ excess rad\n");
+    Json tl = Json::array();
+    struct Dr { const char* tag; SpectatorDrive W; };
+    const std::vector<Dr> ds = {{"no tail", spectator_pulse_drive(S, {{0, 1, P}})}, {"fixed step error", spectator_pulse_drive(S, {{0, 1, Ps}})},
+                                {"tail in time", spectator_flux_line_drive(S, P, tail)}, {"tail in time, 20 ns more", spectator_flux_line_drive(S, P, tail, CZModel::dt_ns, 0.5, pad)}};
+    for (const auto& d : ds) {
+        const auto r = simulate_cz_spectators_drive(S, d.W);
+        const auto s = spectator_term_of(r);
+        out("   %-24s  %.3e   %.3e   %.3e   %.3e       %+.3e\n", d.tag, r.err_2q_equiv, r.leak_full, s.err_2q, s.leak, r.zz_phase_excess[0]);
+        Json o = Json::object();
+        o.set("drive", d.tag); o.set("err_2q", r.err_2q_equiv); o.set("leak", r.leak_full); o.set("err_share", s.err_2q); o.set("leak_share", s.leak); o.set("zz_excess_rad", r.zz_phase_excess[0]);
+        tl.push(o);
+    }
+    J.set("tail_eps_eff", eps); J.set("tail", tl);
+    const double runtime = now_s() - t_start;
+    out("\nruntime %.0f s\n", runtime);
+    std::fclose(g_txt); g_txt = nullptr;
+    J.set("runtime_s", runtime);
+    std::ofstream f(json_path);
+    J.dump(f); f << "\n";
+    std::printf("wrote %s and %s\n", txt_path.c_str(), json_path.c_str());
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    bool level_convergence = false;
+    bool level_convergence = false, simultaneous = false;
     std::vector<char*> args;
     args.push_back(argv[0]);
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--level-convergence") level_convergence = true;
+        else if (std::string(argv[i]) == "--simultaneous") simultaneous = true;
         else args.push_back(argv[i]);
     }
     const auto opt = review::parse(static_cast<int>(args.size()), args.data(), 0);
     if (level_convergence) return run_level_convergence(opt);
+    if (simultaneous) return run_simultaneous(opt);
     const double t_start = now_s();
     const std::string txt_path = opt.path("results/cz_spectator_study.txt"), json_path = opt.path("results/cz_spectator_study.json");
     g_txt = std::fopen(txt_path.c_str(), "w");

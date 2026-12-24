@@ -154,12 +154,20 @@ qpuforge_cli_test(window_not_parallel "qpuforge qec: --window needs --decoder uf
 qpuforge_cli_test(surgery_readout_needs_cnot "qpuforge surgery: --readout applies to --op cnot only" surgery --readout Z --shots 0)
 qpuforge_cli_test(surgery_even_distance "qpuforge surgery: --d expects odd distances from 3 to 15, got 4" surgery --d 3,4 --shots 0)
 qpuforge_cli_test(surgery_even_gap "qpuforge surgery: --gap expects an odd strip length from 1 to 15, got 2" surgery --gap 2 --shots 0)
-qpuforge_cli_test(surgery_bad_decoder "qpuforge surgery: --decoder expects separate, joint, uf, joint-uf, correlated, correlated-uf or all, got 'jiont' \\(did you mean 'joint'\\?\\)"
+qpuforge_cli_test(surgery_bad_decoder "qpuforge surgery: --decoder expects separate, joint, uf, joint-uf, correlated, correlated-uf, uf-stream, uf-parallel or all, got 'jiont' \\(did you mean 'joint'\\?\\)"
   surgery --decoder jiont --shots 0)
 qpuforge_cli_test(surgery_hints_needs_two_pass "qpuforge surgery: --hints applies to the two-pass decoders only \\(--decoder correlated, correlated-uf or all\\)"
   surgery --decoder joint-uf --hints unfiltered --shots 0)
 qpuforge_cli_test(surgery_bad_hints "qpuforge surgery: --hints expects filtered or unfiltered, got 'unfilterd' \\(did you mean 'unfiltered'\\?\\)"
   surgery --decoder correlated-uf --hints unfilterd --shots 0)
+# the options of the window decoders; the defaults (2 d, d) follow each distance
+qpuforge_cli_test(surgery_window_needs_stream "qpuforge surgery: --window needs --decoder uf-stream" surgery --decoder uf-parallel --window 6 --shots 0)
+qpuforge_cli_test(surgery_offset_needs_stream "qpuforge surgery: --offset needs --decoder uf-stream" surgery --decoder uf-parallel --offset 1 --shots 0)
+qpuforge_cli_test(surgery_commit_needs_windows "qpuforge surgery: --commit needs --decoder uf-stream or uf-parallel" surgery --decoder joint-uf --commit 2 --shots 0)
+qpuforge_cli_test(surgery_units_needs_windows "qpuforge surgery: --units needs --decoder uf-stream or uf-parallel" surgery --units 2 --shots 0)
+qpuforge_cli_test(surgery_seam_needs_parallel "qpuforge surgery: --seam needs --decoder uf-parallel" surgery --decoder uf-stream --seam 2 --shots 0)
+qpuforge_cli_test(surgery_commit_below_window "qpuforge surgery: --commit \\(6\\) must be smaller than --window \\(6\\) at d = 3" surgery --d 5,3 --decoder uf-stream --commit 6 --shots 0)
+qpuforge_cli_test(surgery_offset_below_commit "qpuforge surgery: --offset \\(3\\) must be smaller than --commit \\(3\\) at d = 3" surgery --decoder uf-stream --offset 3 --shots 0)
 qpuforge_cli_test(unknown_option_surgery "qpuforge surgery: unknown option '--shot' \\(did you mean '--shots'\\?\\)" surgery --shot 100)
 qpuforge_cli_test(bad_number_surgery_shots "qpuforge surgery: --shots expects an integer >= 0, got '1e5'" surgery --shots 1e5)
 qpuforge_cli_test(bad_seed_surgery "qpuforge surgery: --seed expects an integer from 0 to 18446744073709551615, got '-1'" surgery --shots 0 --seed -1)
@@ -253,6 +261,16 @@ set_tests_properties(cli_ok_surgery_decoders_all PROPERTIES FAIL_REGULAR_EXPRESS
 qpuforge_cli_test(ok_surgery_hints_unfiltered "correlated edge pairs; hints unfiltered.*decoder: correlated joint union-find \\(.*any observable wrong  0\\.[0-9]+"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder correlated-uf --hints unfiltered --cache ${CLI_OUT}_surgery_cz_cache.json)
 set_tests_properties(cli_ok_surgery_hints_unfiltered PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
+# joint union-find in windows, after joint-uf on the same shots: the layout and when the merge outcome is final. By default a
+# commit region ends with the last edge that carries it (round 4 here), so it is final after 8 rounds
+qpuforge_cli_test(ok_surgery_stream "decoder: joint union-find \\(.*decoder: joint union-find in sliding windows of 6 rounds committing 3, 1 round early \\(6/3\\+1\\): 3 windows.*against joint union-find on the same shots.* m_ZZ +8 of 9 rounds +6\\.03 .* Z_A +the readout +6\\.75 .*with 1 unit at 250 MHz"
+  surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-stream --cache ${CLI_OUT}_surgery_cz_cache.json)
+# (the same operation with one round before and after: --offset 0 is kept, where the default would be 5, and one window holds it)
+qpuforge_cli_test(ok_surgery_stream_whole "sliding windows of 9 rounds committing 8 \\(9/8\\): 1 window\n    \\(one window holds the whole operation: this is joint union-find;.* 0 predictions differ"
+  surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder uf-stream --window 9 --commit 8 --offset 0 --cache ${CLI_OUT}_surgery_cz_cache.json)
+qpuforge_cli_test(ok_surgery_parallel "parallel windows committing 2 rounds with 2 on both sides, seams of 3 rounds \\(par 2/2/3\\): 4 windows.* m_ZZ .*with 2 units at 250 MHz"
+  surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-parallel --commit 2 --buffer 2 --seam 3 --units 2 --cache ${CLI_OUT}_surgery_cz_cache.json)
+set_tests_properties(cli_ok_surgery_stream cli_ok_surgery_stream_whole cli_ok_surgery_parallel PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|uncleared")
 qpuforge_cli_test(ok_synth_chip "wrote .*cli_synth.json: 17 qubits"
   synth-chip ${CLI_CHIP} ${CLI_OUT}_synth.json --seed 1 --shots 50 --rounds 2 --z-only --hidden-dephasing-us 0 --cache ${CLI_OUT}_unused_cache.json)
 qpuforge_cli_test(ok_hwgate "wrote .*cli_gate.json"   # exit 3 (gate not passed) is ignored by the pass regex

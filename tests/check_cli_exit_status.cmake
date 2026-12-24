@@ -119,6 +119,18 @@ expect_status(1 surgery --decoder exact)             # qec's decoder names are n
 expect_status(1 surgery --hints unfiltered --shots 0)                      # the hints belong to the two-pass decoders
 expect_status(1 surgery --decoder correlated-uf --hints none --shots 0)    # filtered or unfiltered
 expect_status(0 surgery --op zz --d 3 --decoder correlated-uf --hints filtered --shots 0 --samples 1)   # the default, named
+expect_status(0 surgery --op zz --d 3 --decoder uf-stream --window 6 --commit 3 --offset 2 --units 2 --shots 0 --samples 1)
+expect_status(0 surgery --op zz --d 3 --decoder uf-parallel --commit 3 --buffer 3 --seam 3 --shots 0 --samples 1)
+expect_status(1 surgery --window 6 --shots 0)                              # the window options belong to the window decoders
+expect_status(1 surgery --decoder all --commit 3 --shots 0)
+expect_status(1 surgery --decoder uf-stream --window 1 --shots 0)
+expect_status(1 surgery --decoder uf-stream --commit 0 --shots 0)
+expect_status(1 surgery --decoder uf-stream --window 3 --commit 3 --shots 0)
+expect_status(1 surgery --decoder uf-stream --commit 2 --offset 2 --shots 0)
+expect_status(1 surgery --decoder uf-stream --units 0 --shots 0)
+expect_status(1 surgery --decoder uf-parallel --window 6 --shots 0)
+expect_status(1 surgery --decoder uf-parallel --seam 0 --shots 0)
+expect_status(1 surgery --decoder uf-parallel --buffer 1000001 --shots 0)
 # analyze: the materials options
 expect_status(1 analyze "${MISSING}" --loss-tangent)
 expect_status(1 analyze "${MISSING}" --materials "")

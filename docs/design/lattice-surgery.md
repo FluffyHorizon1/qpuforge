@@ -278,7 +278,8 @@ twirled T1/T_phi with state-aware decoherence, coherent-ZZ windows, control erro
 and enumerates every single fault once with `enumerate_faults` (`surgery_faults`). To get everything from one
 enumeration, each observable is appended to the detector list as an extra detector and split off again, so a fault
 carries the decoded detectors it flips and a mask of the observables it flips. A run decodes the detectors of one Pauli
-type, the type of its observables. There are six decoders (`SurgeryDecoder`, `qpuforge surgery --decoder`):
+type, the type of its observables. There are six decoders (`SurgeryDecoder`, `qpuforge surgery --decoder`; its
+`uf-stream` and `uf-parallel` cut the graph of joint union-find into windows, `windowed-surgery-decoding.md`):
 
 - **Separate matching** (`Separate`, the default). One detector error model (`build_dem`) and one exact matching
   decoder (`MatchingDecoder`) per observable. The graphs have the same detectors; parallel edges merge differently

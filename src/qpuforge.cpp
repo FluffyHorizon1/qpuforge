@@ -88,7 +88,8 @@ static const UsageBlock kUsageCommands[] = {
      "  qpuforge surgery [--op zz|xx|cnot] [--d 3,5] [--input 00|01|++|+-|..] [--readout Z|X] [--chip beta1|alpha1_v11]\n"
      "                [--shots N] [--seed S] [--merge-rounds R] [--pre R] [--post R] [--samples N] [--cache file]\n"
      "                [--gap G] [--shift S | --bus DEPTH] [--decoder separate|joint|uf|joint-uf|correlated|correlated-uf|all]\n"
-     "                [--hints filtered|unfiltered]\n"
+     "                [--hints filtered|unfiltered] [--decoder uf-stream [--window R] [--commit R] [--offset R] [--units K]]\n"
+     "                [--decoder uf-parallel [--commit R] [--buffer R] [--seam R] [--units K]]\n"
      "                (--readout: cnot only; --pre 0 merges from the first round; --merge-rounds 0 = d rounds;\n"
      "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches;\n"
      "                 --shift (zz, xx): patch B moved sideways by S (even) so that the route bends twice, through a\n"
@@ -100,7 +101,13 @@ static const UsageBlock kUsageCommands[] = {
      "                --decoder: separate = one exact matching per observable (default); joint = one matching for all\n"
      "                observables; uf, joint-uf = union-find; correlated = two passes using both detector types\n"
      "                (union-find, then matching); correlated-uf = the same two passes, both union-find;\n"
-     "                all = every decoder on the same shots, with decode times\n"
+     "                all = these six on the same shots, with decode times\n"
+     "                --decoder uf-stream: joint-uf over a sliding window of --window rounds (2 d), committing --commit (d);\n"
+     "                the commit boundaries fall --offset rounds early (default: one right after the last edge that carries\n"
+     "                the merge outcome, which is then final soonest). uf-parallel: joint-uf in parallel windows, each\n"
+     "                committing --commit rounds with --buffer rounds on both sides, then the --seam rounds between them\n"
+     "                (default d each). Both next to joint-uf on the same shots, with the time at which each value is final:\n"
+     "                two cost models of a decoder with --units units (1), nothing synthesised\n"
      "                --hints (two-pass decoders): which of the edges named by an edge of the first correction are made\n"
      "                cheaper. filtered (default) = those with a fired detector at an end (all, where none has one), never\n"
      "                two of them into the boundary or into one detector that did not fire, weighed against each other;\n"
@@ -1088,6 +1095,59 @@ static int cmd_hwgate(const Args& a) {
     return G.pass ? 0 : 3;
 }
 
+// --decoder uf-stream and uf-parallel: the shots of the run through windows of the joint graph (surgery_stream.hpp), and when
+// each value is final, for a decoder that takes no time and for the two cost models
+static void print_surgery_windows(const SurgerySetup& M, const StreamingUnionFind& S, double t_readout_ns, long shots, std::uint64_t seed, int units) {
+    const auto& E = M.exp;
+    const auto A = surgery_arrival(M, t_readout_ns);
+    const auto I = surgery_stream_info(M, S, &A);
+    SurgeryStreamOptions opt;
+    opt.arrival = &A; opt.units = {units}; opt.models = {UFCostModel::parallel_growth(), UFCostModel::serial_bram()};
+    const auto r = run_surgery_stream(M, {&S}, shots, seed, opt)[0];
+    const auto n_rounds = [](int n) { return std::to_string(n) + (n == 1 ? " round" : " rounds"); };
+    std::string layout;
+    if (r.parallel) layout = "parallel windows committing " + n_rounds(r.commit) + " with " + std::to_string(r.buffer) + " on both sides, seams of " + n_rounds(r.gap);
+    else layout = "sliding windows of " + n_rounds(r.window) + " committing " + std::to_string(r.commit) + (r.offset ? ", " + n_rounds(r.offset) + " early" : "");
+    std::printf("    decoder: joint union-find in %s (%s): %d window%s\n", layout.c_str(), surgery_stream_name(S).c_str(), r.n_windows, r.n_windows == 1 ? "" : "s");
+    if (r.n_windows == 1) std::printf("    (one window holds the whole operation: this is joint union-find; more rounds, --pre and --post, or shorter windows cut it)\n");
+    const auto line = [&](const char* what, long errors) {
+        const double p = double(errors) / double(shots);
+        std::printf("    %-22s %.5f +- %.5f\n", what, p, std::sqrt(p * (1 - p) / double(shots)));
+    };
+    for (std::size_t k = 0; k < r.names.size(); ++k) line(("logical error " + r.names[k]).c_str(), r.errors[k]);
+    line("any observable wrong", r.any_errors);
+    std::printf("    against %s on the same shots: %ld predictions differ; any wrong fixed in %ld shots, broken in %ld\n", surgery_decoder_name(SurgeryDecoder::JointUF), r.differ,
+                r.any_better, r.any_worse);
+    if (r.residual_shots) std::printf("    ! the committed correction left a detector uncleared in %ld shots\n", r.residual_shots);
+    // a merge is over when every face of its last round has been measured, whichever type it is
+    std::string over;
+    for (std::size_t p = 0; p < E.sched.phases.size(); ++p) {
+        const auto& regions = E.sched.phases[p].regions;
+        if (std::none_of(regions.begin(), regions.end(), [](const SurgeryRegion& q) { return q.merge != 0; })) continue;
+        double t = 0;
+        for (const auto& [key, bit] : E.face_bit) if (key.second == E.phase_first_round[p] + E.sched.phases[p].rounds - 1) t = std::max(t, A.bit_ns[std::size_t(bit)]);
+        char buf[32]; std::snprintf(buf, sizeof buf, "%s%.2f", over.empty() ? "" : " and ", t / 1e3); over += buf;
+    }
+    const auto& cm = opt.models;
+    std::printf("    when each value is final, in us from the start of the program (merge over at %s):\n", over.c_str());
+    std::printf("      %-8s  %-16s  %14s  %24s  %24s\n", "value", "after", "no decode time", "parallel growth", "serial");
+    std::printf("      %-8s  %-16s  %14s  %24s  %24s\n", "", "", "", "mean     99.9 %", "mean     99.9 %");
+    for (std::size_t k = 0; k < r.names.size(); ++k) {
+        const std::string after = I.final_round[k] >= I.rounds ? "the readout" : std::to_string(I.final_round[k] + 1) + " of " + n_rounds(I.rounds);
+        std::printf("      %-8s  %-16s  %14.2f", r.names[k].c_str(), after.c_str(), I.final_ns[k] / 1e3);
+        for (std::size_t m = 0; m < cm.size(); ++m) {
+            const auto& h = r.decision_cycles[r.at(m, 0, k)];
+            std::printf("  %14.2f  %8.2f", StreamProfile::mean(h) / cm[m].clock_mhz, double(StreamProfile::quantile(h, 0.999)) / cm[m].clock_mhz);
+        }
+        std::printf("\n");
+    }
+    double share[2];
+    for (std::size_t m = 0; m < 2; ++m) share[m] = StreamProfile::mean(r.window_cycles[m]) * r.n_windows / (M.prog.duration_ns * 1e-3 * cm[m].clock_mhz);
+    std::printf("    decode times: cost models of a decoder with %d unit%s at %.0f MHz, nothing synthesised. Work per shot: %.0f %% (parallel growth) and %.0f %% (serial) of\n"
+                "    the program's duration%s\n", units, units == 1 ? "" : "s", cm[0].clock_mhz, 100 * share[0], 100 * share[1],
+                std::max(share[0], share[1]) > units ? "; above 100 % per unit the decoder falls behind" : "");
+}
+
 // lattice surgery (surgery.hpp). No chip file: --chip picks the preset whose noise the patches get. Exit 3 when a
 // noiseless tableau check fails.
 static int cmd_surgery(const Args& a) {
@@ -1119,7 +1179,8 @@ static int cmd_surgery(const Args& a) {
     if (dsel == "separate" || dsel == "all") modes.push_back(SurgeryDecoder::Separate);
     if (dsel == "joint" || dsel == "all") modes.push_back(SurgeryDecoder::Joint);
     if (dsel == "uf" || dsel == "all") modes.push_back(SurgeryDecoder::SeparateUF);
-    if (dsel == "joint-uf" || dsel == "all") modes.push_back(SurgeryDecoder::JointUF);
+    const bool windows = dsel == "uf-stream" || dsel == "uf-parallel";   // joint union-find in windows, next to joint-uf on the same shots
+    if (dsel == "joint-uf" || dsel == "all" || windows) modes.push_back(SurgeryDecoder::JointUF);
     if (dsel == "correlated" || dsel == "all") modes.push_back(SurgeryDecoder::Correlated);
     if (dsel == "correlated-uf" || dsel == "all") modes.push_back(SurgeryDecoder::CorrelatedUF);
     const bool correlated = dsel == "correlated" || dsel == "correlated-uf" || dsel == "all";   // the two-pass decoders need their tables
@@ -1127,6 +1188,22 @@ static int cmd_surgery(const Args& a) {
     if (!hsel.empty() && !correlated)
         throw UsageError("--hints applies to the two-pass decoders only (--decoder correlated, correlated-uf or all)");
     const CorrelatedOptions copt = hsel == "unfiltered" ? CorrelatedOptions::unfiltered() : CorrelatedOptions{};
+    if (dsel != "uf-stream")
+        for (const char* o : {"--window", "--offset"})
+            if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-stream");
+    if (!windows)
+        for (const char* o : {"--commit", "--units"})
+            if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-stream or uf-parallel");
+    if (dsel != "uf-parallel")
+        for (const char* o : {"--buffer", "--seam"})
+            if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-parallel");
+    if (dsel == "uf-stream")
+        for (int d : ds) {   // the defaults follow the distance
+            const long long w = a.integer("--window", 2 * d), c = a.integer("--commit", d);
+            const std::string at = " at d = " + std::to_string(d);
+            if (c >= w) throw UsageError("--commit (" + std::to_string(c) + ") must be smaller than --window (" + std::to_string(w) + ")" + at);
+            if (a.integer("--offset", 0) >= c) throw UsageError("--offset (" + std::to_string(a.integer("--offset", 0)) + ") must be smaller than --commit (" + std::to_string(c) + ")" + at);
+        }
     // the inputs and the readout basis: a combination the protocol cannot run is a usage error, before any file is read
     // (the library checks them when it builds the experiment; the smallest distance is enough, the rules do not depend on it)
     try {
@@ -1179,6 +1256,13 @@ static int cmd_surgery(const Args& a) {
             if (&q != &rs[0])
                 std::printf("    against %s on the same shots: %ld predictions differ; any wrong fixed in %ld shots, broken in %ld\n", surgery_decoder_name(rs[0].decoder), q.differ,
                             q.any_fixed, q.any_broken);
+        }
+        if (windows) {
+            const int commit = int(a.integer("--commit", d));
+            const auto S = dsel == "uf-parallel" ? surgery_stream_decoder(M, ParallelWindows{commit, int(a.integer("--buffer", d)), int(a.integer("--seam", d))})
+                                                 : surgery_stream_decoder(M, int(a.integer("--window", 2 * d)), commit,
+                                                                          a.has("--offset") ? int(a.integer("--offset", 0)) : surgery_stream_offset(M, commit));
+            print_surgery_windows(M, S, D.t_readout_ns, shots, seed, int(a.integer("--units", 1)));
         }
     }
     return bad ? 3 : 0;
@@ -1240,8 +1324,9 @@ static const std::vector<Command>& commands() {
           seed("--seed", std::numeric_limits<std::uint64_t>::max()), integer("--merge-rounds", 0, 1000),
           integer("--pre", 0, 1000), integer("--post", 1, 1000), integer("--samples", 1, 1000), text("--cache"),
           integer("--gap", 1, 15), integer("--shift", 0, 30), integer("--bus", 0, 15),
-          choice("--decoder", "separate|joint|uf|joint-uf|correlated|correlated-uf|all"),
-          choice("--hints", "filtered|unfiltered")}},
+          choice("--decoder", "separate|joint|uf|joint-uf|correlated|correlated-uf|uf-stream|uf-parallel|all"),
+          choice("--hints", "filtered|unfiltered"), integer("--window", 2, 1000000), integer("--commit", 1, 1000000),
+          integer("--offset", 0, 1000000), integer("--buffer", 1, 1000000), integer("--seam", 1, 1000000), integer("--units", 1, 1000)}},
     };
     return table;
 }

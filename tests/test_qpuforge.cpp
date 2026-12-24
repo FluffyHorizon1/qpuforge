@@ -4922,9 +4922,9 @@ static void test_cz_simultaneous() {
     }
 }
 
-// The chip pair with the largest crosstalk of results/cz_simultaneous.txt (11-8 with 5-1: on its flat top 5 sits about 40 MHz
-// above 8), 4 levels everywhere. Coarser than the study (levels <= 8, 0.2 ns), which moves the crosstalk by 0.1%. This pins the
-// model, not the chip: the study's scan over 8's frequency shows how much the number moves within +-10 MHz.
+// One of the seven chip pairs with a sizeable crosstalk in results/cz_simultaneous.txt (11-8 with 5-1: on its flat top 5 sits
+// about 40 MHz above 8), 4 levels everywhere. Coarser than the study (levels <= 8, 0.2 ns), which moves the crosstalk by 0.1%. This pins the
+// model, not the chip: the study's frequency scan of 10-8 with 6-3 shows how much such a number moves within +-10 MHz.
 static void test_cz_simultaneous_chip() {
     std::puts("[pulse] q36 item 5: CZs 11-8 and 5-1 of Alpha-1 v1.1 at the same time, 4 levels per qubit");
     const bool reduced = std::getenv("QPUFORGE_SANITIZER_REDUCED") != nullptr;

@@ -216,9 +216,9 @@ the chip in the same data file.
   of leakage as edge probabilities, which also reach shots without a herald. At ten times Gamma-1's leakage and with
   exact matching it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by 15.2% at d = 5
   when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of derived herald
-  weights the figures are 2.7%, not resolved, 4.2% and 10.4%. At the chip's own leakage no change is resolved at d = 3
+  weights the figures are 2.7%, not resolved, 4.2% and 10.5%. At the chip's own leakage no change is resolved at d = 3
   and 5; d = 7 was not decoded there. When leakage lasts, a prior three to ten times too strong does better than the
-  right one (24% and 26% fewer failures against 16%, at d = 5), probably because independent edges lose that the faults
+  right one (25% and 26% fewer failures against 16%, at d = 5), probably because independent edges lose that the faults
   of one excitation come together. Open: a decoder that keeps them together. See `docs/design/leakage-prior.md` and
   `results/leak_prior_study.txt`.
 - An operation-count model of the streaming union-find decoder with two stated hardware cost models

@@ -29,6 +29,7 @@ expect_status(1 run "${CHIP}" ghz:3 --shots)        # missing value
 expect_status(1 run "${CHIP}" ghz:3 --shots lots)   # malformed number (was 2, from std::stoi)
 expect_status(1 run "${CHIP}")                      # missing <circuit>
 expect_status(2 analyze "${MISSING}")               # error while running: the chip file cannot be read
+expect_status(2 run "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/h_two_operands.qasm")   # a circuit file with a statement that cannot be read
 # 3: a virtual chip with 8 us of dephasing the model does not know fails the gate by a wide margin (logical error per
 # round above the limit, measured/model ratio about 4-5 against 2). Made here, so no committed design file is involved.
 expect_status(0 synth-chip "${CHIP}" "${OUT}" --seed 1 --shots 200 --rounds 2,4,6 --z-only --hidden-dephasing-us 8)

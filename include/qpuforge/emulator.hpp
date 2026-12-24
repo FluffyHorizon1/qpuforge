@@ -310,6 +310,8 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
     }
     R.n_sim = n; R.nclbits = prog.nclbits; R.duration_ns = prog.duration_ns;
     R.n_cz = prog.n_cz; R.n_pulses = prog.n_pulses; R.n_swaps = prog.n_swaps; R.depth = int(prog.moments.size());
+    const int nc = prog.nclbits;
+    if (nc > 64) throw std::runtime_error("run: the outcomes are counted over at most 64 classical bits, the circuit has " + std::to_string(nc));
 
     std::mt19937_64 rng0(opt.seed);
     StateVector ideal(n);
@@ -318,7 +320,6 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
     // measured bits: (sim qubit, cbit)
     std::vector<std::pair<int, int>> meas;
     for (auto [p, c] : prog.measures) meas.push_back({sim[p], c});
-    const int nc = prog.nclbits;
     auto cbits_of = [&](std::size_t idx) { std::uint64_t k = 0; for (auto [q, c] : meas) if ((idx >> q) & 1) k |= (1ULL << c); return k; };
 
     // ideal distribution over classical bits
@@ -455,7 +456,12 @@ inline GHZResult run_ghz_fidelity(const Compiled& prog, const NoiseModel& nm, co
         emu_detail::require_noise_model("run_ghz_fidelity", nm, sim.size(), reads);
     }
     std::size_t ones = 0;
-    for (int l : logical_qubits) ones |= std::size_t(1) << sim[prog.layout_final[l]];
+    if (n > 28) throw std::runtime_error("too many active qubits for the statevector backend (" + std::to_string(n) + ")");
+    for (int l : logical_qubits) {
+        if (l < 0 || std::size_t(l) >= prog.layout_final.size())
+            throw std::runtime_error("run_ghz_fidelity: logical qubit " + std::to_string(l) + ", the program has " + std::to_string(prog.layout_final.size()));
+        ones |= std::size_t(1) << sim[prog.layout_final[l]];
+    }
     const int T = std::max(1, opt.trajectories);
     std::vector<double> P0(T), P1(T); std::vector<cplx> C(T);
 #pragma omp parallel for schedule(dynamic, 1)
@@ -498,8 +504,23 @@ inline double run_density_fidelity(const Compiled& prog, const NoiseModel& nm) {
     return rho.fidelity(ideal);
 }
 
-// Direct (uncompiled) ideal simulation of a logical circuit — reference for compiler tests.
+// Direct (uncompiled) ideal simulation of a logical circuit — reference for compiler tests: the state before the final
+// measurements. A circuit that uses a qubit again after its measurement, or resets one after a gate on it, is refused: in
+// general it has no such state.
 inline StateVector simulate_logical(const Circuit& C) {
+    check_circuit(C);
+    if (C.n > 28) throw std::runtime_error("simulate_logical: a circuit on " + std::to_string(C.n) + " qubits, the statevector takes 28");
+    enum : char { fresh, used, measured };
+    std::vector<char> qubit(std::size_t(C.n), fresh);
+    for (const auto& g : C.gates) {
+        if (g.op == Op::BARRIER) continue;
+        for (int q : g.q) {
+            char& now = qubit[std::size_t(q)];
+            if (now == measured) throw std::runtime_error("simulate_logical: the circuit uses a qubit again after its measurement");
+            if (now == used && g.op == Op::RESET) throw std::runtime_error("simulate_logical: the circuit resets a qubit after a gate on it");
+            now = g.op == Op::MEASURE ? measured : g.op == Op::RESET ? fresh : used;
+        }
+    }
     StateVector s(C.n);
     for (const auto& g : C.gates) {
         switch (g.op) {
@@ -514,7 +535,7 @@ inline StateVector simulate_logical(const Circuit& C) {
             for (std::size_t i = 0; i < a.size(); ++i) if ((i & ma) && (i & mb) && !(i & mt)) std::swap(a[i], a[i | mt]);
             break;
         }
-        default: break;
+        default: break;   // no change of the state: a final measurement, a reset of a fresh qubit, a barrier
         }
     }
     return s;

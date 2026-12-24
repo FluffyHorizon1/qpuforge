@@ -25,7 +25,9 @@ jobs:
     if: github.event_name != 'schedule'
     name: ${{ matrix.compiler }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 90: the job took 43-58 minutes before the flux solves also solved for the charge of the owner's mode
+    # (gate_lines_measure and layout_presets, some 15 minutes more).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +90,7 @@ jobs:
     if: github.event_name != 'schedule'
     name: werror (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90  # as build-and-test
     strategy:
       fail-fast: false
       matrix:

@@ -1,15 +1,16 @@
 // qpuforge — hardware characterisation: measured chip data -> noise model -> the roadmap's hardware gates
 //
 //   Characterisation          : one cooldown's measured parameters (file format "qpuforge.characterisation.v0")
-//   model_from_measurement    : the design model with every measured quantity put in place of the predicted one
+//   model_from_measurement    : the design model with the measured quantities put in place of the predicted ones
 //   evaluate_hardware_gate    : the hardware-gate tables of ROADMAP.md, checked against a characterisation file,
 //                               including "model vs measurement" (the memory experiment re-simulated with the measured
 //                               parameters and compared with the measured logical error)
 //   synthesize_characterisation : a virtual chip (design values with fabrication-like scatter, optional hidden error
 //                               source) and the data file it would produce; used to test this chain before hardware
 //
-// A field that was not measured is left out of the file (or null); the model value is then kept and the gate report
-// says so. Times are ns, coherence times us, frequencies GHz, ZZ kHz, errors are probabilities.
+// A field that was not measured is left out of the file (or null), and the gate report says so. The model's value is then
+// kept; T2 and the gate errors are formed again if what they follow from was measured. Times are ns, coherence times us,
+// frequencies GHz, ZZ kHz, errors are probabilities.
 #pragma once
 #include "qec.hpp"
 #include <limits>
@@ -29,6 +30,21 @@ inline double median(std::vector<double> v) {
 }
 inline double worst_high(const std::vector<double>& v) { double m = nan(); for (double x : v) if (std::isfinite(x) && !(x <= m)) m = x; return m; }
 inline double worst_low(const std::vector<double>& v) { double m = nan(); for (double x : v) if (std::isfinite(x) && !(x >= m)) m = x; return m; }
+
+// The entries of a report that follow from others, with the formulas of analyze and calibrate_chip_cz (which keep their own
+// lines). A function that changes T1, T_phi, a control error, a leakage or a gate time forms them again where they were not
+// measured themselves. The flux-noise part of an uncalibrated CZ error (cz_flux_err) stays at the design's gate time.
+inline double rate(const QubitReport& q) { return 1.0 / q.T1_us + (std::isfinite(q.Tphi_us) ? 1.0 / q.Tphi_us : 0.0); }   // 1/us
+inline double T2_us(const QubitReport& q) { return 1.0 / (0.5 / q.T1_us + (std::isfinite(q.Tphi_us) ? 1.0 / q.Tphi_us : 0.0)); }
+inline double err_1q(const ChipDesign& D, const QubitReport& q) { return D.err_1q_control + D.t_1q_ns * 1e-3 / 3.0 * rate(q); }
+inline double deco_2q(const ChipDesign& D, const ChipReport& R, const PairReport& p) {
+    const auto& qa = R.q[std::size_t(D.index_of(p.a))]; const auto& qb = R.q[std::size_t(D.index_of(p.b))];
+    return 0.8 * (p.t_cz_ns * 1e-3 / 2.0) * (rate(qa) + rate(qb));
+}
+inline double err_2q(const ChipDesign& D, const ChipReport& R, const PairReport& p) {
+    const double ctrl = p.err_2q_ctrl >= 0 ? p.err_2q_ctrl : D.err_2q_control + (D.cz_flux_noise ? p.cz_flux_err : 0.0);
+    return ctrl + deco_2q(D, R, p) + p.leak_2q;
+}
 } // namespace chz
 
 struct MeasuredQubit {
@@ -170,6 +186,10 @@ struct MeasuredModel {
     std::vector<std::string> notes;
 };
 
+// Every measured quantity except f01_GHz, which is only recorded, replaces the model's. T2 and the gate errors that were not
+// measured themselves are formed again from the measured values, and so is the summary. The rest stays the design's: the
+// contributions to T1 and T_phi, and a readout error that was not measured (although it follows from T1 and the readout
+// time too). R0 is the report of a design: values that an earlier call put in place are not known to be measured.
 inline MeasuredModel model_from_measurement(const ChipDesign& D0, const ChipReport& R0, const Characterisation& C) {
     MeasuredModel M;
     M.D = D0; M.R = R0;
@@ -178,8 +198,8 @@ inline MeasuredModel model_from_measurement(const ChipDesign& D0, const ChipRepo
     if (chz::ok(C.t_readout_ns)) D.t_readout_ns = C.t_readout_ns;
     if (chz::ok(C.t_reset_ns)) D.t_reset_ns = C.t_reset_ns;
     if (C.leakage_removing_reset >= 0) D.leakage.reset_removes_leakage = C.leakage_removing_reset != 0;
-    auto rate = [](const QubitReport& q) { return 1.0 / q.T1_us + (std::isfinite(q.Tphi_us) ? 1.0 / q.Tphi_us : 0.0); };   // 1/us
     std::vector<double> ctrl1, resets;
+    std::vector<char> has_e1(R.q.size(), 0), has_e2(R.pairs.size(), 0);      // gate errors that were measured
     for (const auto& mq : C.qubits) {
         int i = -1;
         for (std::size_t k = 0; k < D.qubits.size(); ++k) if (D.qubits[k].id == mq.id) i = int(k);
@@ -191,15 +211,21 @@ inline MeasuredModel model_from_measurement(const ChipDesign& D0, const ChipRepo
             const double g = 1.0 / mq.T2e_us - 0.5 / q.T1_us;
             q.Tphi_us = g > 1e-9 ? 1.0 / g : std::numeric_limits<double>::infinity();
             q.T2_us = mq.T2e_us;
+        } else {
+            q.T2_us = chz::T2_us(q);
         }
         if (chz::ok(mq.p_thermal)) q.p_thermal = std::clamp(mq.p_thermal, 0.0, 0.5);
         if (chz::ok(mq.ro_p01)) q.ro_err_0to1 = std::clamp(mq.ro_p01, 0.0, 0.5);
         if (chz::ok(mq.ro_p10)) q.ro_err_1to0 = std::clamp(mq.ro_p10, 0.0, 0.5);
-        if (chz::ok(mq.err_1q)) { q.err_1q = mq.err_1q; ctrl1.push_back(std::max(0.0, mq.err_1q - D.t_1q_ns * 1e-3 / 3.0 * rate(q))); }
+        if (chz::ok(mq.err_1q)) {
+            q.err_1q = mq.err_1q; has_e1[std::size_t(i)] = 1;
+            ctrl1.push_back(std::max(0.0, mq.err_1q - D.t_1q_ns * 1e-3 / 3.0 * chz::rate(q)));
+        }
         if (chz::ok(mq.reset_err)) resets.push_back(mq.reset_err);
     }
     if (!ctrl1.empty()) { double s = 0; for (double v : ctrl1) s += v; D.err_1q_control = s / double(ctrl1.size()); }
     if (!resets.empty()) { double s = 0; for (double v : resets) s += v; D.reset_err = s / double(resets.size()); }
+    for (std::size_t i = 0; i < R.q.size(); ++i) if (!has_e1[i]) R.q[i].err_1q = chz::err_1q(D, R.q[i]);
     for (const auto& p : R.pairs) if (p.designed) ++M.pairs_designed;
     for (const auto& mp : C.pairs) {
         PairReport* p = nullptr;
@@ -216,12 +242,12 @@ inline MeasuredModel model_from_measurement(const ChipDesign& D0, const ChipRepo
             }
         }
         if (chz::ok(mp.err_cz)) {
-            const auto& qa = R.q[std::size_t(D.index_of(p->a))]; const auto& qb = R.q[std::size_t(D.index_of(p->b))];
-            const double deco = 0.8 * (p->t_cz_ns * 1e-3 / 2.0) * (rate(qa) + rate(qb));
-            p->err_2q = mp.err_cz;
-            p->err_2q_ctrl = std::max(0.0, mp.err_cz - deco - p->leak_2q);
+            p->err_2q = mp.err_cz; has_e2[std::size_t(p - R.pairs.data())] = 1;
+            p->err_2q_ctrl = std::max(0.0, mp.err_cz - chz::deco_2q(D, R, *p) - p->leak_2q);
         }
     }
+    for (std::size_t k = 0; k < R.pairs.size(); ++k) if (R.pairs[k].designed && !has_e2[k]) R.pairs[k].err_2q = chz::err_2q(D, R, R.pairs[k]);
+    summarize_report(R);
     M.nm = noise_model(D, R);
     return M;
 }
@@ -395,7 +421,9 @@ struct SynthOptions {
 };
 
 // The "true" chip is the design with scattered parameters; the file reports those parameters with estimation noise and
-// the memory experiments simulated on the true chip. The truth report is returned through `truth` when wanted.
+// the memory experiments simulated on the true chip. The truth report is returned through `truth` when wanted: the chip the
+// experiments ran on, the hidden dephasing included. T2, the gate errors and the summary follow its scattered values; the
+// contributions to T1 and T_phi stay the design's, and err_2q has no flux-noise part, which the experiments do not simulate.
 inline Characterisation synthesize_characterisation(const ChipDesign& D, const ChipReport& R, const SynthOptions& o, ChipReport* truth = nullptr) {
     std::mt19937_64 rng(o.seed);
     std::normal_distribution<double> nd(0, 1);
@@ -403,12 +431,11 @@ inline Characterisation synthesize_characterisation(const ChipDesign& D, const C
     auto logn = [&](double sigma) { return std::exp(sigma * nd(rng) - 0.5 * sigma * sigma); };
     auto est = [&](double v) { return v * (1 + o.est_noise * nd(rng)); };
     ChipReport T = R;
-    auto rate = [](const QubitReport& q) { return 1.0 / q.T1_us + (std::isfinite(q.Tphi_us) ? 1.0 / q.Tphi_us : 0.0); };
     for (auto& q : T.q) {
         q.T1_us *= logn(o.t1_sigma);
         if (U(rng) < o.tls_fraction) q.T1_us *= o.tls_factor;
         if (std::isfinite(q.Tphi_us)) q.Tphi_us *= logn(o.tphi_sigma);
-        q.T2_us = 1.0 / (0.5 / q.T1_us + (std::isfinite(q.Tphi_us) ? 1.0 / q.Tphi_us : 0.0));
+        q.T2_us = chz::T2_us(q);
         q.ro_err_0to1 = std::min(0.4, q.ro_err_0to1 * logn(o.ro_sigma));
         q.ro_err_1to0 = std::min(0.4, q.ro_err_1to0 * logn(o.ro_sigma));
         q.p_thermal = std::min(0.4, q.p_thermal * logn(o.thermal_sigma));
@@ -428,16 +455,15 @@ inline Characterisation synthesize_characterisation(const ChipDesign& D, const C
         const auto& q = T.q[i];
         MeasuredQubit m; m.id = D.qubits[i].id;
         m.f01_GHz = q.f01; m.T1_us = est(q.T1_us); m.T2e_us = est(q.T2_us);
-        m.err_1q = est(D.err_1q_control + D.t_1q_ns * 1e-3 / 3.0 * rate(q));
+        m.err_1q = est(chz::err_1q(D, q));
         m.ro_p01 = est(q.ro_err_0to1); m.ro_p10 = est(q.ro_err_1to0); m.p_thermal = est(q.p_thermal); m.reset_err = est(D.reset_err);
         C.qubits.push_back(m);
     }
     for (const auto& p : T.pairs) {
         if (!p.designed) continue;
-        const auto& qa = T.q[std::size_t(D.index_of(p.a))]; const auto& qb = T.q[std::size_t(D.index_of(p.b))];
         MeasuredPair m; m.a = p.a; m.b = p.b; m.t_cz_ns = p.t_cz_ns;
         m.leak_cz = p.leak_2q > 0 ? est(p.leak_2q) : 0.0;
-        m.err_cz = est(p.err_2q_ctrl + 0.8 * (p.t_cz_ns * 1e-3 / 2.0) * (rate(qa) + rate(qb)) + p.leak_2q);
+        m.err_cz = est(chz::err_2q(D, T, p));
         m.zz_kHz = p.zz_idle_kHz + o.zz_est_kHz * nd(rng);
         C.pairs.push_back(m);
     }
@@ -445,6 +471,9 @@ inline Characterisation synthesize_characterisation(const ChipDesign& D, const C
     ChipReport Tq = T;
     if (o.hidden_dephasing_us > 0)
         for (auto& q : Tq.q) q.Tphi_us = 1.0 / ((std::isfinite(q.Tphi_us) ? 1.0 / q.Tphi_us : 0.0) + 1.0 / o.hidden_dephasing_us);
+    for (auto& q : Tq.q) { q.T2_us = chz::T2_us(q); q.err_1q = chz::err_1q(D, q); }
+    for (auto& p : Tq.pairs) if (p.designed) p.err_2q = chz::err_2q(D, Tq, p);
+    summarize_report(Tq);
     const NoiseModel nm = noise_model(D, Tq);
     std::uint64_t s = 1000 + o.seed;
     for (char basis : {'Z', 'X'}) {

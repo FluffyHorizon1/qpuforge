@@ -3,6 +3,7 @@
 Status: implemented in `include/qpuforge/surgery.hpp` and merged into `main` in PR #21 (Phase Gamma, ROADMAP.md).
 Joint and correlated decoding, routing strips and the chip account were added in PR #30. Correlated union-find
 decoding with a hardware cost model, the circuit-level fault distance and routes with bends were added in PR #95.
+The rules for the hints of both two-pass decoders have their own note, `correlated-union-find.md`.
 Study: `examples/surgery_study.cpp`, results in `results/surgery_study.{txt,json}`.
 
 ## Goal
@@ -297,10 +298,16 @@ type, the type of its observables. There are six decoders (`SurgeryDecoder`, `qp
   edge e that shares mechanisms with o is lowered to log((1 − p)/p) with p = p(e and o) / p(o), the probability of e
   given that o fired. Pass 2 is exact matching on the joint graph with those weights (`decode_scaled`, the routine
   that re-weights edges for heralds). Weights are only lowered, never raised, and the edge masks are not changed.
+  Which of the edges that o names are lowered, and how far, is decided by three rules (`CorrelatedOptions`), added
+  after the study below was run: the edges named by one o are alternatives, and with all of them lowered as above some
+  single faults were decoded wrongly at d = 3 (`correlated-union-find.md`). `CorrelatedOptions::unfiltered()`, on the
+  command line `qpuforge surgery --decoder correlated --hints unfiltered`, gives the earlier behaviour, which is what
+  `surgery_study` runs and what the Results below describe.
 - **Correlated union-find** (`CorrelatedUF`, the same setup). The same two passes with union-find in the second as well:
   the lowered weights become the edge lengths of that call (`decode_scaled` with `DecodeMethod::UnionFind`), each
   edge once with its smallest factor. No shortest paths or matching are left, so both passes are the algorithm of the
   real-time candidate (`union-find-decoder.md`).
+  Both two-pass decoders now apply the rules by default; `--hints unfiltered` gives the one described here.
 
 **Mechanisms that flip more than two decoded detectors** (hyperedges) are handled as before in every decoder: they are
 left out of the graph and their total probability is reported (`hyperedge_p`). The correlated decoders do use
@@ -401,8 +408,11 @@ placement of control lines, no cell layout and no mask for these chips.
   and the joint decoder, and its tallies (errors per observable, any wrong, differing, fixed and broken shots, and the
   differences between every pair of decoders) equal a shot-by-shot recount from the decoders' own predictions. Joint
   matching agrees with separate matching in every shot and joint union-find with separate union-find; union-find and
-  matching differ in some shots, and so do the correlated decoder and joint matching. Union-find stays within 1.3× of
-  matching, and the correlated decoder fixes more shots than it breaks. Without noise every decoder is silent.
+  matching differ in some shots, and so do the correlated decoder and joint matching, and the correlated union-find
+  decoder and both joint union-find and correlated matching. Union-find stays within 1.3× of matching, and the
+  correlated decoder fixes more shots than it breaks. In these four setups the two-pass decoders, with the default
+  hint rules, decode every single fault that the one-pass decoder of the same kind decodes. Without noise every
+  decoder is silent. The tests of the two-pass decoders themselves are listed in `correlated-union-find.md`.
 - Routing strips (`surgery_routing` test group). Qubit and face counts of the strip at d = 3 and 5 for strips of 1, 3
   and 5, and one closing detector per strip face of the other type. A strip length that is even, below 1 or above 999
   is refused. A strip of length 1 gives the adjacent-patch circuit: a digest of the circuits, detectors and observables
@@ -432,7 +442,7 @@ placement of control lines, no cell layout and no mask for these chips.
   directly on the joint graph's union-find decoder, with the lowered weights merged there (each edge once, its smallest
   factor below 1); every tally of `run_surgery_decoders` matches. For the d = 3 ZZ measurement and CNOT in both bases it
   is wrong less often than joint union-find on the same 10,000 shots and differs from both joint union-find and
-  correlated matching in some shots. `run_surgery_uf_profile` on the same shots has as many shots wrong as the two
+  correlated matching in some shots. `run_surgery_uf_profile` (unfiltered hints) on the same shots has as many shots wrong as the two
   union-find decoders of `run_surgery_decoders`, every histogram counts every shot once, and the correlated decoder
   costs more cycles than joint union-find on average. A second shot-by-shot recount, outside the profile, gives every
   cycle and stream histogram of both cost models, with a re-weighting charge of 3 cycles an entry (so that the charge
@@ -503,7 +513,8 @@ placement of control lines, no cell layout and no mask for these chips.
     input, the CNOT on every input and the reference CNOT; d = 3 and 5). The by-name call builds the same bent route as
     `surgery_parity`.
 - The thread-count determinism digest covers every decoder on the same shots and their pairwise differences, the
-  union-find cost profile (every histogram, value by value), a routed XX measurement, a ZZ measurement through a bus,
+  two-pass decoders' options and fault sweeps, both union-find cost profiles (every histogram, value by value), a
+  routed XX measurement, a ZZ measurement through a bus,
   and the setups (fault count, ops delayed just in time, the as-soon-as-possible margin, the compiled length and the
   joint graph).
 - Command line (CTest): `qpuforge surgery --decoder` with each decoder (now with `correlated-uf`) and with `all`
@@ -539,8 +550,11 @@ operation:
 
 ### Decoders on the same shots
 
-Section 4 of the study decodes the shots of the table above again with every decoder. Any observable wrong, and the
-mean decode time per shot on one thread (wall time, indicative only):
+Section 4 of the study decodes the shots of the table above again with every decoder but the correlated union-find
+one, which `results/correlated_uf_study.txt` measures on the same shots. The correlated matching decoder runs with
+unfiltered hints here. Any observable wrong, and the mean decode time per shot on one thread (wall time, indicative
+only; when this study ran, each shot was decoded by every decoder in turn, so a decoder's time depends on those before
+it in the list. `run_surgery_decoders` now times each over blocks of shots on its own):
 
 | Operation (d = 5) | Separate matching | Joint matching | Joint union-find | Correlated matching | Correlated union-find |
 |---|---|---|---|---|---|
@@ -556,7 +570,8 @@ mean decode time per shot on one thread (wall time, indicative only):
   different observable masks (with the joining qubits prepared as soon as possible, one or two edges at d = 3 had, with
   a total probability below 1e-7). The disagreement on ties that the PR #21 note expected does not occur at these
   sizes. What joint decoding buys here is consistency by construction and time: one matching instead of two or three,
-  2.1–3.5× less decode time.
+  2.1–3.5× less decode time as timed here, and 1.4–2.3× with each decoder timed on its own
+  (`results/correlated_uf_study.txt`, the same shots).
 - Joint and separate union-find also agree shot for shot. Union-find gets some observable wrong 1.01–1.12 times as
   often as matching.
 - **Correlated matching lowers "any observable wrong" to 0.54–0.86 of joint matching**: 0.79–0.86 at d = 3 and
@@ -813,6 +828,8 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   masks are not updated. Correlated matching is 7–15 times slower than joint matching (see Results). The cycle counts
   of correlated union-find are those of the software decoder under the two stated cost models: nothing was synthesised,
   and the re-weighting cost (one cycle per table entry) is an assumption.
+- The correlated figures in Results are for unfiltered hints, with which some single faults are decoded wrongly at d = 3.
+  `correlated-union-find.md` has the rules that mend that, and what they do not fix.
 - Mechanisms that flip more than two decoded detectors stay out of every graph. With the joining qubits prepared just
   in time the study has none (`hyperedge_p` and `routing[].hyperedge_p` in its JSON are 0); prepared as soon as
   possible, the CNOT's coherent-ZZ twirls left a few in the Z-basis model, of total probability 1.2e-6 at d = 3 and

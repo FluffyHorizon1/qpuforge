@@ -50,6 +50,8 @@ struct Point {
 };
 static const std::vector<SurgeryDecoder> kDecoders = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF,
                                                       SurgeryDecoder::Correlated, SurgeryDecoder::CorrelatedUF};
+// The two-pass decoders of this study lower every edge the first pass names (CorrelatedOptions::unfiltered), as they did
+// when the committed run was made. The rules that now filter those edges by default are measured in correlated_uf_study.
 static std::string op_label(const std::string& op, const std::string& in) { return (op == "zz" ? "ZZ |" : op == "xx" ? "XX |" : "CNOT |") + in + ">"; }
 static Json decoder_json(const SurgeryResult& q) {
     Json j = Json::object();
@@ -165,7 +167,7 @@ int main(int argc, char** argv) {
         for (int k : M.obs) decoded += (decoded.empty() ? "" : ",") + E.observables[std::size_t(k)].name;
         if (decoded != jb.decoded) { std::fprintf(stderr, "%s |%s>: decodes %s, expected %s\n", jb.op.c_str(), jb.in.c_str(), decoded.c_str(), jb.decoded.c_str()); std::exit(1); }
         p.chip = chip; p.op = jb.op; p.input = jb.in; p.d = d; p.gap = gap; p.basis = jb.basis; p.seed = seed;
-        p.dec = run_surgery_decoders(M, opt.shots, seed, kDecoders);
+        p.dec = run_surgery_decoders(M, opt.shots, seed, kDecoders, -1, CorrelatedOptions::unfiltered());
         p.r = p.dec[0];
         if (profile) { p.prof = run_surgery_uf_profile(M, opt.shots, seed, models); p.profiled = true; }
         p.faults = M.n_faults;
@@ -587,7 +589,7 @@ int main(int argc, char** argv) {
                         model = surgery_detail::hook_distance(E.sched.lat, MR, E.phase_faces[1], MR.merge);
                         fds += " (" + std::to_string(model) + ")";
                     }
-                    const auto rs = run_surgery_decoders(M, opt.shots, seed, {SurgeryDecoder::Joint, SurgeryDecoder::CorrelatedUF});
+                    const auto rs = run_surgery_decoders(M, opt.shots, seed, {SurgeryDecoder::Joint, SurgeryDecoder::CorrelatedUF}, -1, CorrelatedOptions::unfiltered());
                     const auto& q = rs[0];
                     std::string obs;
                     for (std::size_t k = 0; k < q.names.size(); ++k) { char b[96]; std::snprintf(b, sizeof b, "%s%s %.5f+-%.5f", k ? ", " : "", q.names[k].c_str(), q.p[k], q.p_sem[k]); obs += b; }

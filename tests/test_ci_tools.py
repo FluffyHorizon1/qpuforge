@@ -207,6 +207,15 @@ def test_masking():
         return fail("JSON files that differ in eps were treated as equal")
     if module.compare_files("json exact", a, b, "exact"):
         return fail("exact mode masked a runtime_s difference")
+    # Rows of the surgery study from two runs: the second row's decode time gains a digit, so its column loses a space.
+    sa = os.path.join(DATA, "a_surgery_study.txt")
+    sb = os.path.join(DATA, "b_masked_surgery_study.txt")
+    su = os.path.join(DATA, "b_unmasked_surgery_study.txt")
+    if not module.compare_files("surgery decode times masked", sa, sb):
+        return fail("surgery study rows that differ only in decode times and runtime did not match")
+    if module.compare_files("surgery error count unmasked", sb, su):
+        return fail("surgery study rows that differ in an error count were treated as equal")
+    print("masking: the surgery study's decode times masked, its error counts not")
     ta = os.path.join(DATA, "text_a.txt")
     tb = os.path.join(DATA, "text_b_masked.txt")
     tu = os.path.join(DATA, "text_b_unmasked.txt")

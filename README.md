@@ -155,6 +155,13 @@ qpuforge run chip.json qft:6 --off zz,control               # ablation: switch n
 `--reset-ns`, `--reset-err`, `--active-reset`, `--err2q`, `--residual-zz-kHz`; a `--preset` design takes only `--distance`.
 Designs are plain JSON, so you can edit any qubit or coupler by hand.
 
+Circuit files are read as a subset of OpenQASM 2.0: `include "qelib1.inc"`, `qreg`, `creg`, `measure`, `reset`,
+`barrier` and the gates `id i x y z h s sdg t tdg sx sxdg rx ry rz p u1 u2 u3 u U cx CX cz swap cp cu1 ccx`, whose
+parameters are numbers and `pi` with `+ - * / ^` and parentheses. `barrier` and `id` have no effect: the compiler
+schedules every gate as early as it can, and `id` takes no time. `gate`, `opaque`, `if`, other gates and other include
+files are refused, and so is a statement that cannot be read in full. `run` and `budget` simulate at most 28 qubits,
+counting those that routing passes through, and take at most 64 classical bits.
+
 Unknown options are errors: each command accepts only the options its usage lists (`qpuforge` without arguments), and an
 unknown, misspelt or repeated option, a missing value or a malformed number stops it before it reads any file. Exit
 status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC- and connectivity-clean), 3 `hwgate`: gate not passed,

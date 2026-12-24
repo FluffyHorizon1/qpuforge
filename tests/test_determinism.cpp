@@ -197,7 +197,7 @@ static std::string surgery_decoders_line(SurgerySetup& setup) {
     four.passes = 4;
     out += " four=";
     add(run_surgery_decoders(setup, 3000, 29, {SurgeryDecoder::JointUF, SurgeryDecoder::CorrelatedUF}, -1, four));
-    // options per decoder in one run, and the cost profile of the two passes (integer histograms, merged in block order)
+    // options per decoder in one run, and the cost profile of the two passes (integer histograms, added up per thread)
     out += " mixed=";
     add(run_surgery_decoders(setup, 3000, 29, std::vector<SurgeryDecoderSpec>{{SurgeryDecoder::CorrelatedUF, {}}, {SurgeryDecoder::CorrelatedUF, CorrelatedOptions::unfiltered()},
                                                                                {SurgeryDecoder::Correlated, {}}}));

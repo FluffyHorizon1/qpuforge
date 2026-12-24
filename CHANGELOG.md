@@ -528,15 +528,18 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   operands and parameters, the form `name[number]` and the version in the header (2.0 only). It refuses registers of
   different sizes in one gate or measurement, a qubit used twice in one gate, a register name used twice, any other
   include file, a parameter that is not a finite number or is longer than 1000 characters, and a program without qubits
-  or beyond a million qubits or classical bits or ten million gates. The README lists what is read. Group `qasm` (15
+  or beyond a million qubits or classical bits or ten million gates. The README lists what is read. Group `qasm` (20
   checks, 3 before), the guard `cli_bad_circuit_file` and a `cli_exit_status` line.
 - OpenQASM reader: `-a^b` in a parameter is −(a^b), as usual; it was read as (−a)^b, so `rz(-2^2)` turned the other way
   round. A `//` comment in a file whose lines end with CR alone ends with its line; it took the rest of the file with
-  it. A byte-order mark before the header is skipped.
+  it. A byte-order mark before the header is skipped. `u2` and `u3` with very large angles give a unitary matrix: the
+  sum φ + λ in one of its entries was rounded (from about 1e12 on by more than 1e-5) or overflowed.
 - `run()`, and with it `qpuforge run` and `budget`, counts the outcomes of at most 64 classical bits and now refuses a
   circuit with more, whose bits from 64 on were lost or mixed up with the first ones. `simulate_logical()` and
   `run_ghz_fidelity()` have the limit of 28 qubits that `run()` has, and `random_xeb()` refuses an edge that does not
-  join two qubits of the circuit.
+  join two qubits of the circuit. `simulate_logical()` skipped the native operations of compiled programs and resets,
+  and ignored that a qubit had been measured. It now refuses native operations, a reset after a gate on the qubit, and a
+  qubit that is used again after its measurement.
 - `qft(n)` for n > 31 and `bernstein_vazirani(n, secret)` for n > 64 no longer build wrong gates.
 - `qpuforge qec --decoder uf-stream --herald` decoded with the batch union-find decoder in two places. The
   "decoded without heralds" comparison copied the options before the streaming decoder was attached. And
@@ -698,13 +701,15 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
 - `UnionFindDecoder::decode` is now a wrapper around a private template; its signature and results are unchanged.
   `StreamingUnionFind::decode(defects, ws)` is unchanged; `decode(defects, ws, StreamOptions)` is new. `StreamScratch`
   gained members. A `StreamingUnionFind` now also keeps the whole detector graph (`global()`).
-- `circuit.hpp`: `check_circuit(const Circuit&)` throws `std::runtime_error` for a gate with the wrong number of
-  qubits, with a qubit outside the circuit or one qubit twice, or with an angle or a matrix that is not finite, and for
-  a measurement into a classical bit outside the circuit. `compile_detail::lower` (so `compile()`), `simulate_logical`
-  and `tableau_records` call it. `parse_qasm` refuses what it cannot read in full (see Fixed), `run()` a circuit with
-  more than 64 classical bits, `simulate_logical()` and `run_ghz_fidelity()` more than 28 qubits, the latter also a
-  logical qubit that the program does not have, and `edge_layers` (so `random_xeb`) an edge that does not join two
-  qubits of the circuit.
+- `circuit.hpp`: `check_circuit(const Circuit&)` throws `std::runtime_error` for an operation that is not a logical one,
+  for a gate with the wrong number of qubits, with a qubit outside the circuit or one qubit twice, with an angle or a
+  matrix that is not finite, or with a matrix that is not unitary to 1e-3, and for a measurement into a classical bit
+  outside the circuit. `compile_detail::lower` (so `compile()`), `simulate_logical` and `tableau_records` call it.
+  `parse_qasm` refuses what it cannot read in full (see Fixed) and has a second parameter, the largest number of gates
+  (default ten million). `run()` refuses a circuit with more than 64 classical bits, `simulate_logical()` and
+  `run_ghz_fidelity()` more than 28 qubits. The former also refuses a circuit that resets a qubit after a gate on it or
+  uses one again after its measurement, the latter a logical qubit that the program does not have, and `edge_layers`
+  (so `random_xeb`) an edge that does not join two qubits of the circuit.
 - `FrameRunOptions::stream` together with heralds used in the decoder: the shots with a herald are decoded by the
   streaming decoder (they were decoded by the batch one). The streaming decoder must then be built from the setup's
   own detector error model; `run_memory_frame` throws otherwise.

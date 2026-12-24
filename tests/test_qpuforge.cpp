@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -350,6 +351,47 @@ measure q -> c;
                   quoted(81) == "qasm: unknown register '" + std::string(79, 'a') + "' in 'x " + std::string(75, 'a') + "...'",
               "a million qubits or bits, or a parameter of 1000 characters, are not read; 1001 characters: '%s'", got.c_str());
     }
+    {   // the largest number of gates holds for the last statement too, and a statement beyond it is refused whole
+        const struct { const char* text; std::size_t gates; } files[] = {{"x q;", 3}, {"cx q[0],r[1];", 1}, {"cz r[0],q;", 3}, {"measure q -> c;", 3}, {"measure q[0] -> c[0];", 1}, {"reset r;", 2},
+            {"barrier q,r;", 1}, {"id q;", 0}, {"x q; h r; x q[0];", 6}, {"x q; id q; barrier q; reset q;", 7}};
+        int wrong = 0;
+        for (const auto& f : files) {
+            const std::string text = f.text, last = text.substr(text.rfind("; ") == std::string::npos ? 0 : text.rfind("; ") + 2);
+            std::size_t gates = 0;
+            const auto fits = refusal([&] { gates = parse_qasm(head + text, f.gates).gates.size(); });
+            const auto over = f.gates == 0 ? "" : refusal([&] { (void)parse_qasm(head + text, f.gates - 1); });
+            const auto want = f.gates == 0 ? "" : "qasm: more than " + std::to_string(f.gates - 1) + " gates in all, in '" + last.substr(0, last.size() - 1) + "'";
+            if (!fits.empty() || gates != f.gates || over != want) { ++wrong; std::printf("  %s: %zu gates of %zu, '%s'; one fewer allowed: '%s', expected '%s'\n", f.text, gates, f.gates, fits.c_str(), over.c_str(), want.c_str()); }
+        }
+        const auto twice = refusal([&] { (void)parse_qasm(head + "cx q[2],q;", 0); });   // refused before the register is expanded
+        CHECK(wrong == 0 && twice == "qasm: one qubit twice in 'cx q[2],q'", "%d files at the largest number of gates are not read, or not refused beyond it; '%s'", wrong, twice.c_str());
+    }
+    {   // large angles: the matrix of u3 is diag(1, exp(i phi)) RY(theta) diag(1, exp(i lambda)), and phi + lambda is not formed
+        const struct { const char* text; double t, p, l; } large[] = {{"u3(1.5,1e16,1)", 1.5, 1e16, 1}, {"u(0.1,1e308,1e308)", 0.1, 1e308, 1e308}, {"U(0.1,-1e308,-1e308)", 0.1, -1e308, -1e308}, {"u2(1e308,1e308)", PI / 2, 1e308, 1e308}};
+        double off = 0;
+        for (const auto& g : large) {
+            const auto got = parse_qasm(head + g.text + " q[0];").gates.at(0).u, want = gates::P(g.p) * gates::RY(g.t) * gates::P(g.l);
+            for (const double d : {std::abs(got.a - want.a), std::abs(got.b - want.b), std::abs(got.c - want.c), std::abs(got.d - want.d)}) off = d <= off ? off : d;   // keeps a nan
+        }
+        CHECK(off < 1e-12, "gates with large angles: a matrix entry is off by %.1e", off);
+    }
+    {   // the time grows with the text and the gates: whole registers in statements without a gate for each qubit, and a barrier over many qubits
+        const auto seconds = [](const std::function<void()>& call) { const auto t0 = std::clock(); call(); return double(std::clock() - t0) / CLOCKS_PER_SEC; };   // of the processor
+        std::string text = "qreg q[1000000];";
+        for (int k = 0; k < 6000; ++k) text += "barrier q;id q;";
+        std::size_t gates = 0;
+        const double reader = seconds([&] { gates = parse_qasm(text).gates.size(); });
+        Circuit wide; wide.n = 300000; wide.gates.push_back({Op::BARRIER, std::vector<int>(300000), {}, 0, -1, "barrier"});
+        std::iota(wide.gates[0].q.rbegin(), wide.gates[0].q.rend(), 0);
+        const double check = seconds([&] { check_circuit(wide); });
+        // ... and a circuit that simulate_logical() refuses is not simulated up to the place that it refuses
+        std::string late = "qreg q[24]; creg c[1];";
+        for (int k = 0; k < 8; ++k) late += "h q;";
+        std::string why;
+        const double refused = seconds([&] { why = refusal([&] { (void)simulate_logical(parse_qasm(late + "measure q[0] -> c[0]; x q[0];")); }); });
+        CHECK(gates == 6000 && reader < 3 && check < 3 && refused < 3 && !why.empty(), "12000 statements on a million qubits: %zu gates, %.2f s; a barrier over 300000 qubits: %.2f s; a refused circuit of 24 qubits: %.2f s",
+              gates, reader, check, refused);
+    }
     {   // the parameter of a cp: the sign of a power, a sign in the exponent, and the order of equal operators
         const struct { const char* text; double value; } exprs[] = {{"-2^2", -4}, {"(-2)^2", 4}, {"-2^0.5", -std::sqrt(2.0)}, {"2^-1", 0.5}, {"2^3^2", 512}, {"3*-2", -6}, {"3*-pi", -3 * PI}, {"+-2", -2}, {"+-pi", -PI},
             {"1-2-3", -4}, {"8/4/2", 1}, {"-pi/2^2", -PI / 4}, {"- ( pi + 1 ) * .5", -(PI + 1) * 0.5}, {"1e-3", 1e-3}};
@@ -378,8 +420,15 @@ measure q -> c;
             {{Op::U, {}, X, 0, -1, "x"}, "circuit: gate 'x' takes 1 qubit, got 0"}, {{Op::U, {0, 1}, X, 0, -1, "x"}, "circuit: gate 'x' takes 1 qubit, got 2"},
             {{Op::CZ, {1, 1}, {}, 0, -1, "cz"}, "circuit: gate 'cz' acts on qubit 1 twice"}, {{Op::CCX, {2, 1, 1}, {}, 0, -1, "ccx"}, "circuit: gate 'ccx' acts on qubit 1 twice"},
             {{Op::BARRIER, {0, 3}, {}, 0, -1, "barrier"}, "circuit: gate 'barrier' acts on qubit 3, the circuit has 3 (numbered from 0)"},
+            {{Op::BARRIER, {2, 0, 1, 2}, {}, 0, -1, "barrier"}, "circuit: gate 'barrier' acts on qubit 2 twice"},
+            // the operations of compiled programs, and numbers beyond the list
+            {{Op::RZ, {0}, gates::RZ(0.3), 0.3, -1, "rz"}, "circuit: gate 'rz' is not a logical operation (Op 8)"}, {{Op::SX, {0}, gates::SX(), 0, -1, "sx"}, "circuit: gate 'sx' is not a logical operation (Op 9)"},
+            {{Op::X, {0}, X, 0, -1, "x"}, "circuit: gate 'x' is not a logical operation (Op 10)"}, {{Op(12), {0}, {}, 0, -1, "new"}, "circuit: gate 'new' is not a logical operation (Op 12)"},
+            {{Op(-1), {0}, {}, 0, -1, "old"}, "circuit: gate 'old' is not a logical operation (Op -1)"},
             {{Op::CP, {0, 1}, {}, std::nan(""), -1, "cp"}, "circuit: gate 'cp' has an angle or a matrix that is not finite"},
-            {{Op::U, {0}, gates::U3(0.1, 1e308, 1e308), 0, -1, "u3"}, "circuit: gate 'u3' has an angle or a matrix that is not finite"},
+            {{Op::U, {0}, M2{1, 0, 0, cplx(INFINITY, 0)}, 0, -1, "d"}, "circuit: gate 'd' has an angle or a matrix that is not finite"},
+            {{Op::U, {0}, M2{0, 0, 0, 0}, 0, -1, "zero"}, "circuit: gate 'zero' has a matrix that is not unitary"}, {{Op::U, {0}, M2{1, 1, 1, -1}, 0, -1, "h"}, "circuit: gate 'h' has a matrix that is not unitary"},
+            {{Op::U, {0}, M2{1.01, 0, 0, 1}, 0, -1, "a"}, "circuit: gate 'a' has a matrix that is not unitary"}, {{Op::U, {0}, M2{1, 0, 0, 1.01}, 0, -1, "d"}, "circuit: gate 'd' has a matrix that is not unitary"}, {{Op::U, {0}, M2{1, 1, 0, 0}, 0, -1, "row"}, "circuit: gate 'row' has a matrix that is not unitary"},
             {{Op::U, {0}, M2{cplx(INFINITY, 0), 0, 0, 1}, 0, -1, "a"}, "circuit: gate 'a' has an angle or a matrix that is not finite"},
             {{Op::U, {0}, M2{1, cplx(0, INFINITY), 0, 1}, 0, -1, "b"}, "circuit: gate 'b' has an angle or a matrix that is not finite"},
             {{Op::U, {0}, M2{1, 0, cplx(0, INFINITY), 1}, 0, -1, "c"}, "circuit: gate 'c' has an angle or a matrix that is not finite"}, {{Op::SWAP, {0, 3}, {}, 0, -1, "swap"}, "circuit: gate 'swap' acts on qubit 3, the circuit has 3 (numbered from 0)"},
@@ -395,7 +444,20 @@ measure q -> c;
             Circuit H; H.n = n; H.nclbits = bits;
             wrong += refusal([&] { (void)compile(H, G); }) != "circuit: a negative number of qubits or classical bits";
         }
+        Circuit rounded; rounded.n = 1; rounded.u(0, M2{0.707, 0.707, 0.707, -0.707}, "h");   // typed with three digits: accepted
+        wrong += !refusal([&] { check_circuit(rounded); }).empty();
         CHECK(wrong == 0, "%d hand-made circuits are not refused as expected", wrong);
+        // simulate_logical() gives the state before the final measurements: it refuses a circuit that has no such state
+        const auto simulated = [&](const std::string& more) { return refusal([&] { (void)simulate_logical(parse_qasm(head + "h q[0]; cx q[0],q[1]; barrier q; measure q[0] -> c[0]; " + more)); }); };
+        const std::string again = "simulate_logical: the circuit uses a qubit again after its measurement";
+        const auto reset = simulated("reset q[2]; reset q[1];");
+        CHECK(simulated("x q[0];") == again && simulated("cx q[1],q[0];") == again && simulated("measure q[0] -> c[1];") == again && reset == "simulate_logical: the circuit resets a qubit after a gate on it",
+              "measured qubits that are used again: '%s'; a reset: '%s'", simulated("x q[0];").c_str(), reset.c_str());
+        auto pair = parse_qasm(head + "reset q; reset q[0]; h q[0]; cx q[0],q[1]; measure q[0] -> c[0];");   // a reset of a fresh qubit does nothing
+        for (int k = 0; k < 2; ++k) pair.gates.push_back({Op::BARRIER, {0, 1}, {}, 0, -1, "barrier"});   // by hand: the reader keeps no qubits with a barrier
+        pair.measure(1, 1);
+        const auto bell = simulate_logical(pair);
+        CHECK(std::abs(std::norm(bell.amps()[0]) - 0.5) < 1e-12 && std::abs(std::norm(bell.amps()[3]) - 0.5) < 1e-12, "a Bell pair after resets, with barriers between its measurements: %.3f, %.3f", std::norm(bell.amps()[0]), std::norm(bell.amps()[3]));
         // run() counts the outcomes of at most 64 classical bits: the highest one is right, one more is refused
         const auto nm = noise_model(D, analyze(D));
         const auto outcome = [&](int bits, const std::string& more = "") {   // with more after the measurement of the last bit

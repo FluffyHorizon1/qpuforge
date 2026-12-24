@@ -168,8 +168,9 @@ Follow-up tests (#85). These cover all three items as tests. The defaults and th
   1.595e-4 per CZ, against 4.130e-4 at Ls = 3 (2.59x). This matches `results/cz_spectator_level_convergence.txt`. The
   term itself still uses Ls = 3.
 
-Runtime (g++ 14.2, Release, 8 threads): 17 s and 13 s. The sanitizer reduced mode takes 14 s and 16 s before
-sanitizer overhead.
+Runtime (g++ 14.2, Release, 8 threads): 17 s and 13 s. In the PR CI of #93 (run 49965880212), `cz_spectator_followups`
+in its sanitizer reduced mode took 48.08 s in `asan+ubsan (gcc)` and 21.09 s in `asan+ubsan (clang)`;
+`cz_spectator_ls4` is labelled `slow`, so the PR sanitizer jobs do not run it.
 
 ## Configuration
 

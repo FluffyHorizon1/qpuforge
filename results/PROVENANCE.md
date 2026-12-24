@@ -9,7 +9,8 @@ the commands below to reproduce them.
 | `designs/beta1/beta1_review.{json,txt}`, `beta1.json`, `BF49.gds` | `beta1_review 100000` (`.txt` = stdout and stderr) | same | g++ 13.3.0 | 4 (informational) | 2026-11-28T07:09:56Z | 2277 s (in parallel) |
 | `designs/gamma1/gamma1_review.{json,txt}`, `gamma1.json`, `GF97.gds` | `gamma1_review 100000` (`.txt` = stdout and stderr) | same | g++ 13.3.0 | 4 (informational) | 2026-11-28T07:08:45Z | 2205 s (in parallel) |
 | `designs/beta1/BETA-1.md`, `designs/gamma1/GAMMA-1.md` | `python3 tools/fill_spec.py beta`, `python3 tools/fill_spec.py gamma` (review JSON + template) | `fill_spec.py` and templates as committed with them | — | — | — | — |
-| `results/design_study.{csv,txt}` | `design_study > results/design_study.txt` from the repository root (default: 300 trajectories; the program writes the CSV itself) | `802ceb7d5cb230879c79d054633b23bc422938f5` | g++ 13.3.0 | 4 (informational) | 2026-11-27 (time not recorded) | 31 s |
+| `results/design_study.{csv,txt}` | `design_study > results/design_study.txt` from the repository root (default: 300 trajectories; the program writes the CSV itself). The compiler's default layout searches since this commit, so the QFT-6 column differs from the `802ceb7` run; the other columns do not | `7386a7cf906cff46d63f25d3ac8ae664629e9ef6` (clean tree) | g++ 13.3.0 | 3 (informational) | 2026-12-24T00:38:13Z | 51 s |
+| `results/run_ghz5_{tunable,fixed}.txt` | `qpuforge run examples/af9_tunable.json examples/ghz5.qasm --traj 400 --shots 25 --top 4 > results/run_ghz5_tunable.txt` from the repository root, and the same with `af9_fixed.json` for the other file (the last line of each is the time that the run took) | same | g++ 13.3.0 | 3 (informational) | 2026-12-24T00:39:18Z | under 1 s each |
 | `results/test_output.txt` | `test_qpuforge` (no arguments: every group in turn, in one process; 807 checks in 50 groups, 0 failed) | `b25b78c0d144541521420a9ed7ac645910c0ce60` (clean tree: `main` after #77) | g++ 13.3.0 | 4 (informational) | 2026-12-03T10:59:19Z | 1659 s |
 | `designs/alpha1-v11/layout_cells.json` | `qpuforge gds designs/alpha1-v11/alpha1_v11.json <out.gds> --cells <cells.json> --synthesize --from designs/alpha1-v11/layout_cells.json` (warm start from the previous committed cell file, `git show 0629252:designs/alpha1-v11/layout_cells.json`), output copied to the committed path | `xmon` with the SQUID ground lead (`layout.hpp` as in `b889856` minus the XY-line move, which does not enter the cells) | g++ 13.3.0 | 2 | 2026-11-28T05:00Z | 1318 s (two syntheses in parallel) |
 | `designs/beta1/layout_cells.json` (also used by GF-97) | same, with `designs/beta1/beta1.json` and the previous committed Beta-1 cell file | same | g++ 13.3.0 | 2 | 2026-11-28T05:00Z | 1301 s |
@@ -32,7 +33,7 @@ the commands below to reproduce them.
   The three reviews were regenerated from the clean tree `ae46662` (PR #28) with a build directory configured at that
   commit: each review JSON says `source_commit: ae46662…`, `source_tree_dirty: false`. Its review and layout code is the
   code of `56ba3e4`, where an earlier run of the same three reviews gave the same output except for the machine-dependent
-  fields. `results/design_study.*` does not use the pulse-level CZ or the layout and is kept from `802ceb7`.
+  fields. `results/design_study.*` uses neither the pulse-level CZ nor the mask layout and has its own row above.
   `results/test_output.txt` was not regenerated for PR #28; it has since been regenerated (the table above).
 - **Source stamp.** The review and study programs write the commit they were built from into their JSON
   (`provenance.source_commit`), and `provenance.source_tree_dirty`: `true` if tracked files differed from that commit
@@ -66,7 +67,7 @@ the commands below to reproduce them.
   XEB in trajectory order (`docs/design/deterministic-mc.md`). Every Monte Carlo number in the 0.4 outputs above is
   therefore bit-identical at any `OMP_NUM_THREADS`, and `openmp_threads` in each JSON is informational. The
   `determinism` and `determinism_env` CTest guards check this on reference workloads; rerunning `design_study` at
-  `OMP_NUM_THREADS=2` reproduces both `results/design_study.*` files byte for byte (checked 2026-11-28). The 0.3
+  `OMP_NUM_THREADS=2` reproduces both `results/design_study.*` files byte for byte (checked 2026-12-24). The 0.3
   outputs, and the earlier 0.4 outputs made at 2 threads, came from one RNG stream per thread (`seed`, thread id).
   Per-shot seeding draws a different, statistically equivalent sample, so the values differ from those within Monte
   Carlo error even where nothing else changed.

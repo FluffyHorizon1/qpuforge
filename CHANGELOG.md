@@ -476,6 +476,34 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
   correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
   defect could be left. Graphs with measurement errors only are still refused.
+- Compiler: the default layout no longer strands the tail of a chain. `compile()` placed the logical qubits greedily
+  from the chip's centre and nowhere else, which lays a chain out towards one edge and leaves its last qubits on the far
+  side: GHZ-5 on a five-qubit line took 3 SWAPs where the identity layout takes none, GHZ-n on a line of n qubits n - 2
+  from n = 4 on. The default now keeps the centre placement when the router needs no SWAP for it; otherwise it also
+  routes the identity layout and the greedy placement from every other physical qubit and takes the first of them all
+  with the fewest SWAPs, so it never takes more SWAPs than the centre placement or the identity. A circuit that fits one
+  piece of a chip in two pieces now compiles (both of those layouts put it across the gap). The search counts SWAPs and
+  nothing else, not the noise, the length of the schedule or the number of qubits to simulate: with fewer SWAPs the
+  schedule is usually shorter but can be longer, and the circuit can touch more physical qubits than before, or
+  fewer (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and
+  whether it fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement
+  needs no SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work
+  limit keeps it to every k-th qubit as a seed. Thirteen checks in `compiler` (17 in the group).
+
+  What moves: GHZ-n on a line of n qubits takes no SWAP; a GHZ state across the whole chip takes 3 SWAPs instead of 5 on
+  the 17-qubit presets, 9 instead of 13 on Beta-1 and 11 instead of 19 on Gamma-1; QFT-6 takes 12 instead of 13 on the
+  3×3 chip of the design study and 10 instead of 13 on the presets; the 48 random circuits of the `compiler` test take 7
+  to 14 % fewer. `qpuforge run` and `qpuforge budget` therefore print other figures for circuits that are not native to
+  the chip. No review, decoder or surgery number moves: those circuits are compiled with the trivial layout. Regenerated:
+  - `results/design_study.{csv,txt}`, which moves in its QFT-6 column only. On the tunable-coupler chip the
+    300-trajectory estimate goes 0.757 → 0.745 with a standard error of 0.023 on each, while the exact density-matrix
+    fidelity of the two compiled circuits goes 0.752 → 0.764. On the fixed-coupling chips both circuits use the same six
+    qubits; which logical qubit sits where, and when, then decides more than the one SWAP, because the ZZ interaction is
+    always on (exact: 0.014 → 0.009 at g = 6 MHz, 0.018 → 0.048 at 8 MHz, against 0.016 for a fully mixed state). The CSV
+    now quotes the variant name that contains a comma: that row had 13 fields under a header of 12.
+  - `results/run_ghz5_{tunable,fixed}.txt` (`qpuforge run` of GHZ-5 on a 3×3 chip): no SWAP instead of one, state fidelity
+    0.961 → 0.977 with tunable couplers and 0.848 → 0.942 with fixed ones. They now have a row in
+    `results/PROVENANCE.md`, and the fast tier of `tools/check_reproducibility.py` regenerates them.
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -638,6 +666,14 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `compiler.hpp`. **Behaviour change:** `compile()` with the default layout (`CompileOptions::layout == "auto"`) returns
+  a different `layout_initial`, and with it different SWAPs, schedule, number of simulated qubits and fidelity, wherever
+  the identity or the greedy placement from another physical qubit needs fewer SWAPs than the placement from the chip's
+  centre. A circuit that the centre placement routes without a SWAP compiles exactly as before, and `"trivial"` and
+  `"manual"` are unchanged. New in `compile_detail`: `chip_centre`; `greedy_layout(nl, gates, G, seed)`, the former
+  `auto_layout` with the seed as a parameter (from `chip_centre(G)`, with the gates that `lower()` returns, it is the old
+  default and can be passed as a manual layout); `bring_together`, the router's rule; `routed_swaps`; `auto_layout` is now
+  the search and has an optional `work_limit`; `layout_candidate_work`. `ChipGraph::connected(a, b)`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

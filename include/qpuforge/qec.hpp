@@ -1138,7 +1138,7 @@ struct MemorySetup {
     std::vector<std::pair<double, double>> det_xy;   // lattice position of each detector's stabiliser
     // herald footprints (HeraldSpec::footprint), by classical bit of a measure-qubit measurement: the decoder-graph
     // edges (union_find().edge index) of the single faults in that qubit's round, flagged 1 for the bit's own
-    // measurement-error edge. Built with the decoder.
+    // measurement-error edge. Built with the decoder, and again by apply_leakage_prior.
     std::vector<std::vector<std::pair<int, char>>> herald_edges;
     HeraldModel herald_model;                  // for HeraldSpec::derived; empty until prepare_herald_model(M)
     LeakagePrior leak_prior;                   // empty until apply_leakage_prior(M): the model then holds leakage faults
@@ -1146,12 +1146,11 @@ struct MemorySetup {
 
 // Footprint of each measure-qubit measurement in the decoder graph (see HeraldSpec): every single fault owned by the
 // measure qubit (a fault on one of its operations, or on either qubit of one of its CZs) after its previous
-// measurement and up to this one, plus this bit's readout flip.
-inline std::vector<std::vector<std::pair<int, char>>> herald_footprints(const FrameProgram& F, const std::vector<char>& is_data,
+// measurement and up to this one, plus this bit's readout flip. faults[i] is the signature of list[i].
+inline std::vector<std::vector<std::pair<int, char>>> herald_footprints(const FrameProgram& F, const std::vector<char>& is_data, const std::vector<frame_detail::FaultDesc>& list,
                                                                         const std::vector<FaultSignature>& faults, const MatchingDecoder& dec) {
     std::vector<std::vector<std::pair<int, char>>> out(std::size_t(std::max(F.nclbits, 1)));
-    const auto list = frame_detail::list_faults(F);
-    if (list.size() != faults.size()) throw std::runtime_error("herald_footprints: fault list does not match the program");
+    if (list.size() != faults.size()) throw std::runtime_error("herald_footprints: the signatures do not match the fault list");
     // measurements of each measure qubit: (moment, cbit), ascending
     std::vector<std::vector<std::pair<int, int>>> meas(std::size_t(F.n));
     for (std::size_t m = 0; m < F.moments.size(); ++m)
@@ -1464,12 +1463,13 @@ inline LeakFaults leak_faults(const FrameProgram& F, const std::vector<char>* is
         acc = acc * (1 - p) + p * (1 - acc);
         if (is_data) { double& q = out.silent[std::size_t(it->second)]; q = q * (1 - s) + s * (1 - q); }
     };
-    auto pauli = [&](int m, int q, int P, double p, double s) {
+    // on qubit q after moment m; other: the second qubit of the CZ it comes from, if any (it owns the fault too)
+    auto pauli = [&](int m, int q, int P, double p, double s, int other = -1) {
         if (p <= tiny) return;
-        FaultDesc d{m, 0, -1, 1, {P, 0}, {q, 0}, 0.0, "leakage"}; d.owner[0] = q;
+        FaultDesc d{m, 0, -1, 1, {P, 0}, {q, 0}, 0.0, "leakage"}; d.owner[0] = q; d.owner[1] = other;
         put(std::make_tuple(m, q, P), d, p, s);
     };
-    auto both = [&](int m, int q, double p, double s) { pauli(m, q, 1, p / 2, s / 2); pauli(m, q, 3, p / 2, s / 2); };
+    auto both = [&](int m, int q, double p, double s, int other = -1) { pauli(m, q, 1, p / 2, s / 2, other); pauli(m, q, 3, p / 2, s / 2, other); };
     auto flip = [&](int m, int cbit, int q, double p, double s) {
         if (p <= tiny) return;
         FaultDesc d{m, 1, cbit, 0, {0, 0}, {0, 0}, 0.0, "leakage"}; d.owner[0] = q;
@@ -1492,14 +1492,14 @@ inline LeakFaults leak_faults(const FrameProgram& F, const std::vector<char>* is
                 double &lb = al[std::size_t(o.b)], &sb = ql[std::size_t(o.b)];
                 const double aa = la, ab = lb, qa = sa, qb = sb;
                 flush(m, o.a); flush(m, o.b);
-                pauli(m, o.b, 3, 0.5 * (1 - t) * aa, 0.5 * (1 - t) * qa * on_a);   // it stays: Z on the partner
-                pauli(m, o.a, 3, 0.5 * (1 - t) * ab, 0.5 * (1 - t) * qb * on_b);
-                both(m, o.a, t * aa, t * qa * on_b); both(m, o.b, t * ab, t * qb * on_a);   // it hands the leakage over and returns
+                pauli(m, o.b, 3, 0.5 * (1 - t) * aa, 0.5 * (1 - t) * qa * on_a, o.a);   // it stays: Z on the partner
+                pauli(m, o.a, 3, 0.5 * (1 - t) * ab, 0.5 * (1 - t) * qb * on_b, o.b);
+                both(m, o.a, t * aa, t * qa * on_b, o.b); both(m, o.b, t * ab, t * qb * on_a, o.a);   // it hands the leakage over and returns
                 la = (1 - t) * aa + t * ab; lb = (1 - t) * ab + t * aa;
                 sa = (1 - t) * qa + t * qb; sb = (1 - t) * qb + t * qa;
                 if (o.pleak > 0) {                                               // injection: the partner is randomised
                     const bool a_leaks = o.mover == o.a;
-                    both(m, a_leaks ? o.b : o.a, o.pleak, o.pleak * (a_leaks ? on_a : on_b));
+                    both(m, a_leaks ? o.b : o.a, o.pleak, o.pleak * (a_leaks ? on_a : on_b), o.mover);
                     (a_leaks ? la : lb) += o.pleak; (a_leaks ? sa : sb) += o.pleak; out.events += o.pleak;
                 }
                 continue;
@@ -1872,7 +1872,7 @@ inline MemorySetup prepare_memory(const ChipDesign& D, const ChipReport& R, cons
         const auto faults = enumerate_faults(M.frame, M.exp);
         M.dem = build_dem(faults, int(M.exp.detectors.size()));
         M.decoder = std::make_unique<MatchingDecoder>(M.dem);
-        M.herald_edges = herald_footprints(M.frame, M.is_data, faults, *M.decoder);
+        M.herald_edges = herald_footprints(M.frame, M.is_data, frame_detail::list_faults(M.frame), faults, *M.decoder);
     }
     return M;
 }
@@ -1922,7 +1922,7 @@ inline LeakageDefects leakage_defects(const FrameProgram& F, const MemoryExperim
     const auto LE = frame_detail::leak_events(F, cutoff);        // first pass: the consequences, for their signatures
     out.injections = long(LE.weight.size());
     for (double w : LE.weight) out.events += w;
-    if (LE.req.empty()) return out;                              // no excitation has a consequence
+    if (LE.weight.empty()) return out;                           // (without consequences a leaked readout still replaces Pauli faults)
     // what every consequence flips as a Pauli in the circuit without leakage: detectors, and classical bits
     auto sig = fault_signatures(F, E, LE.req);
     const std::size_t ncl = std::size_t(std::max(F.nclbits, 1));
@@ -2102,10 +2102,11 @@ inline LeakagePrior build_leakage_prior(const FrameProgram& F, const MemoryExper
 // Add the leakage faults to the setup's detector error model and rebuild its decoder (LeakagePrior). heralds = nullptr:
 // blind. Otherwise herald-aware, for a decoder that uses the heralds of a readout with that fidelity and false rate
 // (HeraldSpec::fidelity, false_rate). The edges of the decoder graph keep their indices: the model keeps its edges in
-// place and new ones go to the end, and the decoder numbers edges in the order they come. The herald footprints
-// therefore stay valid. The herald model does too, unless leakage brings new edges or changes which of two parallel
-// edges the decoder keeps: it is then built again. A herald-aware prior for derived weights builds it if the setup has
-// none. A streaming decoder or a pointer to the setup's decoder taken before this call is out of date after it.
+// place and new ones go to the end, and the decoder numbers edges in the order they come. The herald model therefore
+// stays valid, unless leakage brings new edges or changes which of two parallel edges the decoder keeps: it is then
+// built again. A herald-aware prior for derived weights builds it if the setup has none. The herald footprints are built
+// again with the faults of leakage among those of a measure qubit's round. A streaming decoder or a pointer to the
+// setup's decoder taken before this call is out of date after it.
 inline void apply_leakage_prior(MemorySetup& M, const HeraldSpec* heralds = nullptr) {
     if (!M.decoder) throw std::runtime_error("apply_leakage_prior: the setup has no decoder");
     if (!M.leak_prior.empty()) throw std::runtime_error("apply_leakage_prior: the setup already holds a leakage prior");
@@ -2122,7 +2123,11 @@ inline void apply_leakage_prior(MemorySetup& M, const HeraldSpec* heralds = null
     HeraldModel H = M.herald_model;
     if (!H.empty() && !same_graph) H = build_herald_model(M.frame, M.exp, M.is_data, *dec, H.max_rounds, H.cutoff, H.min_prob);
     if (H.empty() && heralds && heralds->derived) H = build_herald_model(M.frame, M.exp, M.is_data, *dec);
-    M.dem = std::move(dem); M.decoder = std::move(dec); M.herald_model = std::move(H); M.leak_prior = std::move(P);
+    auto list = frame_detail::list_faults(M.frame);
+    const auto LF = frame_detail::leak_faults(M.frame);
+    list.insert(list.end(), LF.req.begin(), LF.req.end());
+    auto footprints = herald_footprints(M.frame, M.is_data, list, fault_signatures(M.frame, M.exp, list), *dec);
+    M.dem = std::move(dem); M.decoder = std::move(dec); M.herald_edges = std::move(footprints); M.herald_model = std::move(H); M.leak_prior = std::move(P);
 }
 
 // A herald-aware leakage prior holds what a silent readout leaves (LeakagePrior), so its weights fit only a decoder
@@ -2632,7 +2637,7 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
         // apply_leakage_prior changed this one, would mix the two
         const auto& a = opt.stream->global().edge; const auto& b = decoder.union_find().edge;
         bool same = a.size() == b.size();
-        for (std::size_t k = 0; same && k < a.size(); ++k) same = a[k].u == b[k].u && a[k].v == b[k].v && a[k].w == b[k].w;
+        for (std::size_t k = 0; same && k < a.size(); ++k) same = a[k].u == b[k].u && a[k].v == b[k].v && a[k].w == b[k].w && a[k].obs == b[k].obs;
         if (!same) throw std::runtime_error("run_memory_frame: heralds with a streaming decoder need one built from the setup's detector error model");
     }
     const LeakagePrior& LP = M.leak_prior;
@@ -2733,7 +2738,10 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                             const double rho = LP.empty() ? 0.0 : LP.herald_aware ? LP.rho[std::size_t(c)] : M.herald_model.prior[std::size_t(c)];
                             if (rho <= 0) { for (const auto& [e, q] : M.herald_model.cond[std::size_t(c)]) hacc.push_back({e, pi * q}); continue; }
                             if (pi <= rho) continue;
-                            for (const auto& [e, q] : M.herald_model.cond[std::size_t(c)]) hacc.push_back({e, (pi - rho) * q / (1 - 2 * rho * q)});
+                            for (const auto& [e, q] : M.herald_model.cond[std::size_t(c)]) {
+                                const double left = 1 - 2 * rho * q;     // 0: the prior alone makes the edge a coin flip, which it stays
+                                if (std::abs(left) > 1e-9) hacc.push_back({e, (pi - rho) * q / left});
+                            }
                         }
                         std::sort(hacc.begin(), hacc.end());
                         bool copied = false;

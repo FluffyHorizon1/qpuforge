@@ -86,14 +86,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `SpectatorDrive` drives any element of a register, spectators can sit behind other spectators (`anchor` >= 2), and
   `spectator_flux_line_drive` follows a flux-line tail in time. Bad input throws `std::invalid_argument`: fluxes that are
   not finite, pulse times, steps or padding that are not lengths, a drive of more than 1e7 ns, elements without the
-  levels they need, frequencies that are not those of the two pairs, two pulses on one element, a target CZ on a
-  spectator that does not exist. The level checks also cover `simulate_cz_spectators` and `carry_pulse`, which crashed
-  on some of these inputs.
+  levels they need, frequencies that are not those of the two pairs or of the coupler, couplings or a pulse left unset,
+  two pulses on one element, a target CZ on a spectator that does not exist. The level checks also cover
+  `simulate_cz_spectators` and `carry_pulse`, which crashed on some of these inputs.
 - `cz_spectator_study --simultaneous` -> `results/cz_simultaneous.{txt,json}` (Alpha-1 v1.1, 38 overlapping pairs): the
-  crosstalk is below 9e-6 for 31 of them. For the 7 with Y's mover about 40 MHz above X's target it is 1.6e-5 to 3.7e-5 of
-  leakage, which moves by its own size, and can change sign, within +-10 MHz. No budget, cache entry or CZ model version changes
-  (`docs/design/cz-spectators.md`).
-- Test groups `cz_simultaneous` (48 checks) and `cz_simultaneous_chip` (4 checks, also labelled `slow`), label `pulse`,
+  crosstalk is below 9e-6 for 31 of them. For the 7 with Y's mover about 40 MHz above X's target it is 1.6e-5 to 3.7e-5
+  of leakage. In the one case scanned it moves by its own size, and can change sign, within +-10 MHz. No budget, cache
+  entry or CZ model version changes (`docs/design/cz-spectators.md`).
+- Test groups `cz_simultaneous` (64 checks) and `cz_simultaneous_chip` (4 checks, also labelled `slow`), label `pulse`,
   both with the sanitizer reduced mode. The coverage job excludes `cz_simultaneous` (COVERAGE_EXCLUDE).
 - Tests for the q36 follow-ups (#85, refs #36), label `pulse`, on the Alpha-1 v1.1 pair 5-1 from the committed cache:
   group `cz_spectator_followups` (simultaneous CZ on the neighbouring pair 4-7, with spectator 4 following its own
@@ -505,6 +505,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- `carry_pulse` moves a pulse with a negative interaction flux by the mirror image of the positive pulse's shift; it was
+  moved the wrong way. `carry_pulse` and `spectator_cz_crossing` refuse `max_excitations` of 1 to 3, which leaves out
+  states that dress the |11>-|20> crossing (at 2 and 3 the shift is about 20% too small). No committed number uses either.
 - CI: `coverage (gcc)` is kept under its 60-minute job timeout. On CI the job's ctest started the tests strictly one
   after another although it passed `-j$(nproc)`, so on a slow runner the Test step alone took about 57 minutes and the
   job was cancelled at the cap (#94 `ecdcb2f`, #97 `7090098`); #95 `eb402fb` took 49 minutes. The six slowest tests

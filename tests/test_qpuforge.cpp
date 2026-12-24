@@ -6158,13 +6158,15 @@ static NeighbourCase neighbour_case(const SpectatorFixture& F, int xm, int xt, i
     return c;
 }
 // Largest difference of two computational blocks; a dressed state's sign is arbitrary, so off-diagonal entries by magnitude.
+// An entry that is not a number is infinitely far: std::max would drop it.
 static double block_distance(const std::vector<cplx>& A, const std::vector<cplx>& B) {
     if (A.size() != B.size()) return 1e9;
     const std::size_t d = std::size_t(std::lround(std::sqrt(double(A.size()))));
     double m = 0;
     for (std::size_t i = 0; i < d; ++i) for (std::size_t j = 0; j < d; ++j) {
         const auto &a = A[i * d + j], &b = B[i * d + j];
-        m = std::max(m, i == j ? std::abs(a - b) : std::abs(std::abs(a) - std::abs(b)));
+        const double x = i == j ? std::abs(a - b) : std::abs(std::abs(a) - std::abs(b));
+        m = std::max(m, std::isnan(x) ? std::numeric_limits<double>::infinity() : x);
     }
     return m;
 }
@@ -6331,7 +6333,9 @@ static void test_cz_simultaneous() {
         CHECK(S.levels() == std::vector<int>(7, 4) && S.max_excitations == 9, "neighbour_chain: 4 levels per qubit and coupler, summed to at most 9");
         auto bad = S; bad.spec[0].anchor = 2;
         SpectatorDrive W; W.h = {1.0}; W.flux = {{0.0, 0.0, 0.0}};
-        CHECK(refused([&] { spectator_detail::couplings(bad); }), "a spectator anchored on itself");
+        const bool on_itself = refused([&] { spectator_detail::couplings(bad); });
+        bad.spec[0].anchor = -1;
+        CHECK(on_itself && refused([&] { spectator_detail::couplings(bad); }), "a spectator anchored on itself, or on nothing");
         CHECK(refused([&] { simulate_cz_spectators_drive(S, W); }), "a step without a flux per element");
         W.flux = {spectator_idle_flux(S)};
         CHECK(refused([&] { simulate_cz_spectators_drive(S, W, {0.0, 0.0}); }), "a target of the wrong size");
@@ -6341,6 +6345,12 @@ static void test_cz_simultaneous() {
         const bool long_refused = refused([&] { simulate_cz_spectators_drive(S, W); });
         W.h = {1e9}; W.flux.resize(1);
         CHECK(long_refused && refused([&] { simulate_cz_spectators_drive(S, W); }), "a drive of more than 1e7 ns, in one step or in two");
+        auto drive_refused = [&](std::vector<double> h, std::size_t sets) {
+            SpectatorDrive V; V.h = std::move(h); V.flux.assign(sets, spectator_idle_flux(S));
+            return refused([&] { spectator_detail::check_drive(S, V); });
+        };
+        CHECK(!drive_refused({1.0, 0.0}, 2) && drive_refused({1.0, 1.0}, 1) && drive_refused({1.0}, 2) && drive_refused({1.0, -0.5}, 2) && drive_refused({std::nan("")}, 1),
+              "a step without fluxes, fluxes without a step, or a step whose length is negative or not a number");
         W.h = {1.0};
         auto lost = S; lost.pair.flux2_idle = std::nan("");
         CHECK(!refused([&] { spectator_detail::check_drive(S, W); }) && refused([&] { simulate_cz_spectators_drive(lost, W); }), "an idle flux that is not a number, with a drive that is in order");
@@ -6349,38 +6359,61 @@ static void test_cz_simultaneous() {
         CHECK(!pulses_refused({{0, 1, P}, {4, 5, P}}) && !pulses_refused({{2, 3, P}, {6, 5, P}}) && pulses_refused({{7, 1, P}}) && pulses_refused({{6, 7, P}}) && pulses_refused({{1, 0, P}}) &&
               pulses_refused({{4, 1, P}}) && pulses_refused({{0, 3, P}}), "a pulse on an element that does not exist, or on a qubit and a coupler that is not next to it");
         CHECK(pulses_refused({{0, 1, P}, {0, 1, P}}) && pulses_refused({{0, 1, P}, {2, 1, P}}) && pulses_refused({{4, 3, P}, {4, 5, P}}), "two pulses on one element");
-        auto levels_wrong = [&](int Lc, int Lq) { auto q = S; q.spec[0].Lc = Lc; q.spec[0].Lq = Lq; return refused([&] { q.levels(); }); };
-        CHECK(!levels_wrong(0, 0) && !levels_wrong(25, 25) && levels_wrong(26, 0) && levels_wrong(0, 26) && levels_wrong(-1, 0) && levels_wrong(0, -1),
-              "more levels than the 25 charge states of a transmon, or a negative number of them");
+        auto unanchored = S; unanchored.spec[1].anchor = 4;      // the element of spectator 0 instead of 2 + 0
+        CHECK(refused([&] { spectator_pulse_drive(unanchored, {{unanchored.anchor_element(4), 5, P}}, dt); }), "a pulse on the qubit of an anchor that does not exist");
+        auto levels_wrong = [&](auto&& change) { auto q = S; change(q); return refused([&] { q.levels(); }); };
+        CHECK(!levels_wrong([](auto& q) { q.spec[0].Lc = q.spec[0].Lq = 25; }) && levels_wrong([](auto& q) { q.spec[0].Lc = 26; }) && levels_wrong([](auto& q) { q.spec[0].Lq = 26; }) &&
+              levels_wrong([](auto& q) { q.pair.L1 = 26; }) && levels_wrong([](auto& q) { q.pair.Lc = 26; }) && levels_wrong([](auto& q) { q.pair.L2 = 26; }) &&
+              levels_wrong([](auto& q) { q.spec[0].q.ncut = 5; q.spec[0].Lq = 12; }), "more levels than a transmon has charge states (25, or 2 ncut + 1)");
+        CHECK(!levels_wrong([](auto& q) { q.spec[0].Lc = q.spec[0].Lq = 0; }) && levels_wrong([](auto& q) { q.spec[0].Lc = -1; }) && levels_wrong([](auto& q) { q.spec[0].Lq = -1; }), "a negative number of levels (0: the default)");
         FluxLineSpec L; L.tails.push_back({1e-3, -5.0});
         CHECK(refused([&] { spectator_flux_line_drive(S, P, L); }), "a tail with a negative time constant");
         L.tails[0].tau_ns = std::numeric_limits<double>::infinity();
         CHECK(refused([&] { spectator_flux_line_drive(S, P, L); }), "a tail that never decays (a static offset instead)");
         const double nan = std::nan(""), inf = std::numeric_limits<double>::infinity();
+        L.tails[0] = {nan, 200.0};
+        const bool amplitude_refused = refused([&] { spectator_flux_line_drive(S, P, L); });
+        L.tails[0] = {inf, 200.0};
+        CHECK(amplitude_refused && refused([&] { spectator_flux_line_drive(S, P, L); }), "a tail with an amplitude that is not finite");
         auto steps_refused = [&](double t_rise, double t_flat, double step) { CZPulse q = P; q.t_rise = t_rise; q.t_flat = t_flat; return refused([&] { cz_pulse_steps(q, step); }); };
         CHECK(!steps_refused(P.t_rise, 0, dt) && steps_refused(P.t_rise, P.t_flat, 0) && steps_refused(P.t_rise, P.t_flat, -dt) && steps_refused(P.t_rise, P.t_flat, nan) &&
               steps_refused(P.t_rise, P.t_flat, 1e-12), "a time step that is zero, negative, not a number or far too small");
         CHECK(steps_refused(0, P.t_flat, dt) && steps_refused(nan, P.t_flat, dt) && steps_refused(inf, P.t_flat, dt) && steps_refused(P.t_rise, -1, dt) &&
               steps_refused(P.t_rise, nan, dt) && steps_refused(P.t_rise, inf, dt) && steps_refused(P.t_rise, 2e7, dt) && steps_refused(2e7, P.t_flat, 10),
               "a pulse without a ramp, or with a flat top that is negative or not finite, or longer than 1e7 ns");
-        L.tails[0].tau_ns = 200;
+        L.tails[0] = {1e-3, 200.0};
         bool pads = true;
         for (double pad : {-1.0, 2e7, nan, inf}) pads = pads && refused([&] { spectator_pulse_drive(S, {{0, 1, P}}, dt, pad); }) && refused([&] { spectator_flux_line_drive(S, P, L, dt, 0.5, pad); });
         CHECK(pads && refused([&] { spectator_flux_line_drive(S, P, L, dt, 0.5, 20, 1e-12); }) && refused([&] { spectator_flux_line_drive(S, P, L, dt, 1e-12); }),
               "a padding that is not a length, a padding or a flat top cut into far too many steps");
+        CHECK(!refused([&] { spectator_flux_line_drive(S, P, L, dt, 0.5, 0, 0.5); }) && refused([&] { spectator_flux_line_drive(S, P, L, dt, nan); }) && refused([&] { spectator_flux_line_drive(S, P, L, dt, 0.5, 0, -1); }),
+              "a flat top or a padding cut into steps of no length");
         CHECK(!refused([&] { spectator_target_phases(2, true, {{0, 1}}); }) && refused([&] { spectator_target_phases(2, false, {{0, 2}}); }) &&
               refused([&] { spectator_target_phases(2, false, {{2, 0}}); }) && refused([&] { spectator_target_phases(2, false, {{-1, 0}}); }) && refused([&] { spectator_target_phases(2, false, {{0, -1}}); }) &&
               refused([&] { spectator_target_phases(2, false, {{1, 1}}); }) && refused([&] { spectator_target_phases(-1, true); }) && refused([&] { spectator_target_phases(29, true); }),
               "a target CZ on a spectator that does not exist, or on one spectator twice, or a number of spectators that cannot be");
         const auto c = neighbour_case(F, 5, 1, 1, 4, 7, 4);
         auto run = [&](int Ls, int nmax) { simulate_simultaneous_cz(c.X, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, Ls, 3, nmax, 0.7); };
-        CHECK(refused([&] { run(2, 7); }) && refused([&] { run(3, 2); }) && refused([&] { run(3, -7); }), "two levels for a gate that needs |2>, or a cap below the computational states");
+        CHECK(refused([&] { run(2, 7); }) && refused([&] { run(3, 2); }), "two levels for a gate that needs |2>, or a cap below the computational states");
         // numbers that are not those of the pairs: each would build some other qubit and give a plausible result
         auto numbers_refused = [&](auto&& spoil) { auto q = c; spoil(q); return refused([&] { neighbour_chain(q.X, q.f_xa, q.a_xa, q.N, F.D0.coupler); }); };
         CHECK(!numbers_refused([](auto&) {}) && numbers_refused([](auto& q) { q.N = NeighbourPair{}; }) && numbers_refused([](auto& q) { q.N.f_link *= 1e3; }) && numbers_refused([](auto& q) { q.N.f_other = 0; }) &&
-              numbers_refused([](auto& q) { q.N.a_other *= -1; }) && numbers_refused([](auto& q) { q.N.a_link *= 1e3; }) && numbers_refused([&](auto& q) { q.f_xa = nan; }) && numbers_refused([&](auto& q) { q.N.g12_y = inf; }),
-              "a neighbouring pair that is not filled in, or with numbers no qubit has (0, not finite, MHz for GHz, a wrong sign)");
-        CHECK(numbers_refused([](auto& q) { q.N.x_anchor = 0; }) && numbers_refused([](auto& q) { q.N.x_anchor = 2; }) && numbers_refused([](auto& q) { q.a_xa -= 0.01; }), "the link on X's other qubit, or on none");
+              numbers_refused([](auto& q) { q.N.f_other *= 1e3; }) && numbers_refused([](auto& q) { q.N.a_other *= -1; }) && numbers_refused([&](auto& q) { q.N.a_other = -inf; }) &&
+              numbers_refused([](auto& q) { q.N.a_link *= 1e3; }) && numbers_refused([&](auto& q) { q.f_xa = nan; }), "a neighbouring pair that is not filled in, or with numbers no qubit has (0, not finite, MHz for GHz, a wrong sign)");
+        CHECK(numbers_refused([](auto& q) { q.N.g12_link = NeighbourPair{}.g12_link; }) && numbers_refused([](auto& q) { q.N.g12_y = NeighbourPair{}.g12_y; }) && numbers_refused([&](auto& q) { q.N.g12_y = inf; }),
+              "a direct coupling that is not filled in or not finite");
+        CHECK(numbers_refused([](auto& q) { q.N.x_anchor = 0; }) && numbers_refused([](auto& q) { q.N.x_anchor = 2; }) && numbers_refused([](auto& q) { q.a_xa -= 0.01; }) &&
+              numbers_refused([&](auto& q) { q.X.flux2_idle = nan; }), "the link on X's other qubit, on none, or on one without an idle flux");
+        std::string said;
+        try { neighbour_chain(c.X, c.f_xa, c.a_xa - 0.01, c.N, F.D0.coupler); } catch (const std::invalid_argument& e) { said = e.what(); }
+        CHECK(said.find("X's target has ") != std::string::npos && said.find(" and " + std::to_string(c.a_xa - 0.01) + " given") != std::string::npos, "the message names the qubit found, then the one asked for: %s", said.c_str());
+        auto coupler_refused = [&](double f_max, double alpha) {
+            auto ce = F.D0.coupler; ce.f_max_GHz = f_max; ce.alpha_GHz = alpha;
+            return refused([&] { neighbour_chain(c.X, c.f_xa, c.a_xa, c.N, ce); });
+        };
+        const double fc = F.D0.coupler.f_max_GHz, ac = F.D0.coupler.alpha_GHz;
+        CHECK(!coupler_refused(fc, ac) && !coupler_refused(fc, -0.09) && coupler_refused(nan, ac) && coupler_refused(0, ac) && coupler_refused(1e3 * fc, ac) && coupler_refused(fc, 0) &&
+              coupler_refused(fc, -ac) && coupler_refused(fc, nan) && coupler_refused(fc, 1e3 * ac), "a coupler with numbers no transmon has");
         // a truncation that cannot hold the register's states: |1> of X's target, any state of a coupler
         auto levels_refused = [&](int Lc, int L2, int Lsc, double link) {
             auto X = c.X; X.Lc = Lc; X.L2 = L2;
@@ -6395,6 +6428,8 @@ static void test_cz_simultaneous() {
         auto flux_refused = [&](auto&& spoil) { auto q = c; spoil(q); return refused([&] { simulate_simultaneous_cz(q.X, q.Px, q.f_xa, q.a_xa, q.N, F.D0.coupler, 3, 3, 6, 0.7); }); };
         CHECK(flux_refused([&](auto& q) { q.Px.flux1_int = nan; }) && flux_refused([&](auto& q) { q.Px.fluxc_on = nan; }) && flux_refused([&](auto& q) { q.N.Py.flux1_int = inf; }) &&
               flux_refused([&](auto& q) { q.N.Py.fluxc_on = inf; }) && flux_refused([&](auto& q) { q.X.flux2_idle = nan; }), "two gates, a flux of a pulse or at idle that is not finite");
+        CHECK(flux_refused([](auto& q) { q.Px = CZPulse{}; }) && flux_refused([](auto& q) { q.N.Py = CZPulse{}; }) && flux_refused([](auto& q) { q.Px = CZPulse{}; q.X.fluxc_idle = 0.2; }) &&
+              flux_refused([](auto& q) { q.X.flux1_idle = q.Px.flux1_int; q.X.fluxc_idle = q.Px.fluxc_on; }), "two gates, one pulse not filled in (wherever its pair idles), or one that stays at idle");
         // the additive carry-over takes a chain: only the neighbour attached to the pair counts
         auto one = S, two = S;
         for (auto* q : {&one, &two}) { q->Ls = q->Lsc = 2; q->max_excitations = 6; }
@@ -6406,16 +6441,48 @@ static void test_cz_simultaneous() {
             auto q = one; auto p = P; spoil(q, p);
             return refused([&] { carry_pulse(q, p); }) && refused([&] { carry_pulse(q, p, nullptr, true); }) && refused([&] { spectator_cz_crossing(q, p.fluxc_on); });
         };
-        CHECK(carry_refused([](auto& q, auto&) { q.spec[0].anchor = 99; }) && carry_refused([](auto& q, auto&) { q.pair.L1 = 2; }) && carry_refused([](auto& q, auto&) { q.max_excitations = 1; }) &&
-              carry_refused([](auto& q, auto&) { q.spectator_coupling = -1; }) && carry_refused([&](auto&, auto& p) { p.fluxc_on = nan; }),
-              "a carry-over with an anchor that does not exist, without |20>, with a negative coupling scale or a flux that is not a number");
+        CHECK(carry_refused([](auto& q, auto&) { q.spec[0].anchor = 99; }) && carry_refused([](auto& q, auto&) { q.pair.L1 = 2; }) && carry_refused([](auto& q, auto&) { q.max_excitations = 3; }) &&
+              carry_refused([](auto& q, auto&) { q.spectator_coupling = -1; }) && carry_refused([&](auto& q, auto&) { q.spectator_coupling = inf; }) && carry_refused([&](auto&, auto& p) { p.fluxc_on = nan; }) &&
+              !refused([&] { auto q = one; q.max_excitations = 4; carry_pulse(q, P); }),
+              "a carry-over with an anchor that does not exist, without |20>, with a cap that moves the crossing, a wrong coupling scale or a flux that is not a number");
+        auto cap_refused = [&](int cap) {            // by the dense route, by the sparse one
+            auto q = one; q.max_excitations = cap;
+            return std::pair{refused([&] { spectator_dressed(q, q.pair.flux1_idle, q.pair.fluxc_idle); }), refused([&] { spectator_dressed_sparse(q); })};
+        };
+        const std::pair none{false, false}, both{true, true};
+        CHECK(cap_refused(-1) == none && cap_refused(0) == none && cap_refused(4) == both && cap_refused(5) == none, "dressed states of the pair and one spectator, with a cap below 5 levels");
+        // a pulse to a negative flux is the mirror image of one to a positive flux; a whole flux quantum away nothing changes
+        auto mirror = P, wound = P, unwound = P; mirror.flux1_int *= -1; wound.flux1_int -= 1; unwound.flux1_int = 1 - P.flux1_int;
+        double dp = 0, dm = 0, dw = 0, du = 0;
+        CHECK(carry_pulse(one, mirror, &dm).flux1_int == -carry_pulse(one, P, &dp).flux1_int && carry_pulse(one, mirror, nullptr, true).flux1_int == -carry_pulse(one, P, nullptr, true).flux1_int && dp != 0 && dm == -dp,
+              "a pulse to a negative flux, carried over by %.3e Phi0, to a positive one by %.3e", dm, dp);
+        carry_pulse(one, wound, &dw); carry_pulse(one, unwound, &du);
+        CHECK(dw == dp && du == dm, "a pulse to %.3f Phi0, carried over by %.3e; to %.3f by %.3e", wound.flux1_int, dw, unwound.flux1_int, du);
+        // a 0 that rounding missed is a 0: the end of a scan of the coupling, the difference of two durations
+        const double tiny = -3e-16;
+        auto off = one; off.spectator_coupling = tiny;
+        auto no_flat = P; no_flat.t_flat = tiny;
+        auto small = c.X; small.Lc = small.L2 = 2;
+        auto run_small = [&](int Lsc, int nmax, double link) { return simulate_simultaneous_cz(small, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, 3, Lsc, nmax, 5, link).err_both; };
+        auto runs = [&](double flux1, double fluxc) { auto p = c.Px; p.flux1_int = flux1; p.fluxc_on = fluxc; return !refused([&] { simulate_simultaneous_cz(small, p, c.f_xa, c.a_xa, c.N, F.D0.coupler, 3, 2, 6, 5); }); };
+        CHECK(runs(small.flux1_idle, c.Px.fluxc_on) && runs(c.Px.flux1_int, small.fluxc_idle), "a pulse that moves only its coupler, or only its qubit");
+        double doff = 1, derr = 1;                   // the crossing search itself is good to about 1e-8 Phi0
+        CHECK(!refused([&] { carry_pulse(off, P, &doff); }) && std::abs(doff) < 1e-7 && cz_pulse_steps(no_flat, dt).size() == 2 * std::size_t(std::ceil(P.t_rise / dt)) &&
+              !refused([&] { derr = std::abs(run_small(2, 6, tiny) - run_small(2, 6, 0)); }) && derr < 1e-6 && !refused([&] { spectator_pulse_drive(one, {{0, 1, P}}, dt, tiny); }),
+              "a coupling scale, a flat top or a padding of %.0e: carried over by %.1e Phi0, error off by %.1e", tiny, doff, derr);
+        auto full = one, uncapped = one; full.max_excitations = 0; uncapped.max_excitations = -1;
+        CHECK(carry_pulse(uncapped, P).flux1_int == carry_pulse(full, P).flux1_int && run_small(1, -1, 1) == run_small(1, 0, 1), "a negative cap is no cap");
         // an error inside the parallel loops reaches the caller; a result that is not a number does not pass as "no error"
         one.propagator = SpectatorPropagator::chebyshev;
         auto strong = one; strong.spec[0].G_as = 1e300;
         SpectatorDrive I; I.h = {1.0}; I.flux = {spectator_idle_flux(one)};
-        CHECK(!refused([&] { simulate_cz_spectators_drive(one, I); }) && refused([&] { simulate_cz_spectators_drive(strong, I); }), "a coupling far too large to propagate");
-        SpectatorCZResult r; r.leak_sigma = r.err_2q_sigma = {0.0}; r.err_2q_equiv = nan;
-        CHECK(std::isnan(spectator_term_of(r).err_2q) && refused([&] { spectator_term_of(SpectatorCZResult{}); }) && refused([&] { simulate_cz_spectators_drive(one, I, {0, 0, 0, 0, 0, 0, 0, nan}); }),
+        auto fails = [](auto&& f) { try { f(); } catch (const std::exception&) { return true; } return false; };      // "no convergence" counts too
+        CHECK(!fails([&] { simulate_cz_spectators_drive(one, I); }) && refused([&] { simulate_cz_spectators_drive(strong, I); }) &&
+              fails([&] { simulate_simultaneous_cz(c.X, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, 3, 3, 6, 0.7, 1e200, SpectatorPropagator::chebyshev); }), "a coupling far too large to propagate, with one gate and with two");
+        auto lost_coupling = one; lost_coupling.spec[0].G_as = nan;
+        CHECK(fails([&] { simulate_cz_spectators_drive(lost_coupling, I); }), "a coupling that is not a number");
+        SpectatorCZResult r, l; r.leak_sigma = r.err_2q_sigma = l.leak_sigma = l.err_2q_sigma = {0.0}; r.err_2q_equiv = nan; l.leak_full = nan;
+        CHECK(std::isnan(spectator_term_of(r).err_2q) && std::isnan(spectator_term_of(r).err_ctrl) && std::isnan(spectator_term_of(l).leak) && refused([&] { spectator_term_of(SpectatorCZResult{}); }) && refused([&] { simulate_cz_spectators_drive(one, I, {0, 0, 0, 0, 0, 0, 0, nan}); }),
               "a result or a target that is not a number, or an empty result");
         // a step too short to do anything, where the Bessel recurrence would overflow
         SpectatorDrive J = I; J.h.push_back(1e-100); J.flux.push_back(I.flux[0]); J.flux[1][0] += 0.1;

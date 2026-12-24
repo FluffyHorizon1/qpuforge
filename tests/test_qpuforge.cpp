@@ -183,6 +183,10 @@ static void test_zz_and_inverse_design() {
         CHECK(std::abs(p.zz_kHz - p.zz_pert_kHz) / std::abs(p.zz_pert_kHz) < 0.15, "ZZ exact vs perturbative");
         CHECK(std::abs(R.q[0].f01 - 5.4) < 1e-3 && std::abs(R.q[1].f01 - 4.8) < 1e-3, "inverse design f01 (%.4f, %.4f)", R.q[0].f01, R.q[1].f01);
         CHECK(std::abs(R.q[0].alpha + 0.22) < 2e-3, "inverse design alpha %.4f", R.q[0].alpha);
+        // each qubit keeps its name: the coupling pushes the upper one up and the lower one down by g^2 / (f0 - f1)
+        const double push = p.g_MHz * p.g_MHz * 1e-6 / (R.q[0].f01 - R.q[1].f01), d0 = R.q[0].f01_dressed - R.q[0].f01, d1 = R.q[1].f01_dressed - R.q[1].f01;
+        CHECK(std::abs(d0 / push - 1) < 0.1 && std::abs(d1 / push + 1) < 0.1, "dressed frequencies %.6f and %.6f GHz: moved by %.3f and %.3f times g^2/detuning",
+              R.q[0].f01_dressed, R.q[1].f01_dressed, d0 / push, d1 / push);
     }
     // ZZ scales as g^2
     GenSpec a; a.topology = "line"; a.rows = 1; a.cols = 2; a.g = 0.004; a.stagger = 0;
@@ -190,6 +194,75 @@ static void test_zz_and_inverse_design() {
     const double r = analyze(generate(b)).pairs[0].zz_kHz / analyze(generate(a)).pairs[0].zz_kHz;
     std::printf("  ZZ(2g)/ZZ(g) = %.3f (expect ~4)\n", r);
     CHECK(std::abs(r - 4) < 0.2, "ZZ ~ g^2");
+    // two qubits of exactly the same frequency: |01> and |10> mix half and half, and each stands for an eigenstate of its own
+    {
+        const double h = std::sqrt(0.5), u = std::sqrt(0.6), v = std::sqrt(0.3);
+        const auto even = dressed_columns({h, h, 0, -h, h, 0, 0, 0, 1}, 3, {2, 0, 1});
+        const std::vector<double> clash = {h, v, 0, u, v, 0, 0, 0, 1};   // both states prefer column 0, the second one with the larger weight
+        const auto both_first = dressed_columns(clash, 3, {0, 1}), other_order = dressed_columns(clash, 3, {1, 0});
+        CHECK(even[0] == 2 && even[1] + even[2] == 1 && both_first[0] == 1 && both_first[1] == 0 && other_order[0] == 0 && other_order[1] == 1,
+              "eigenvectors of three basis states: %d %d %d, of two: %d %d, in the other order: %d %d",
+              even[0], even[1], even[2], both_first[0], both_first[1], other_order[0], other_order[1]);
+        bool refused = false;
+        try { (void)dressed_columns({1.0}, 1, {0, 0}); } catch (const std::invalid_argument&) { refused = true; }
+        CHECK(refused, "two basis states on one eigenvector were accepted");
+        // a pair of equal transmons against one whose junctions differ by 1e-9 (2.6 Hz): the same ZZ, and dressed frequencies 2g apart
+        auto two = [](double dR) {
+            GenSpec e; e.topology = "line"; e.rows = 1; e.cols = 2; e.g = 0.005; e.f_hi = e.f_lo = 5.0; e.stagger = 0;
+            auto D = generate(e);
+            D.qubits[1].C_fF = D.qubits[0].C_fF; D.qubits[1].Rn_kOhm = D.qubits[0].Rn_kOhm * (1 + dR);
+            return analyze(D);
+        };
+        const auto E = two(0), N = two(1e-9);
+        const double split = std::abs(E.q[0].f01_dressed - E.q[1].f01_dressed) * 1e3;
+        std::printf("  two equal qubits, g %.3f MHz: ZZ %.4f kHz (2.6 Hz apart: %.4f kHz), dressed frequencies %.4f MHz apart\n", E.pairs[0].g_MHz, E.pairs[0].zz_kHz, N.pairs[0].zz_kHz, split);
+        CHECK(std::abs(E.q[0].f01 - E.q[1].f01) < 1e-12 && std::abs(N.q[0].f01 - N.q[1].f01) > 1e-9, "the qubits are %.2e and %.2e GHz apart, not 0 and 2.6e-9",
+              E.q[0].f01 - E.q[1].f01, N.q[0].f01 - N.q[1].f01);
+        CHECK(std::abs(E.pairs[0].zz_kHz - N.pairs[0].zz_kHz) < 1e-3 && std::abs(split - 2 * E.pairs[0].g_MHz) < 1e-3,
+              "equal qubits: ZZ %.4f kHz, 2.6 Hz apart %.4f kHz; dressed frequencies %.4f MHz apart", E.pairs[0].zz_kHz, N.pairs[0].zz_kHz, split);
+        // Frequency plans in which second neighbours have the same frequency: a line in the plain checkerboard plan, and a grid
+        // whose plan shifts every second row. Their direct coupling is weak, so is their ZZ, before and after the design is
+        // written to a file, which moves the last digits.
+        GenSpec c; c.topology = "line"; c.rows = 1; c.cols = 7; c.plan = 2;
+        GenSpec grid; grid.topology = "grid"; grid.rows = grid.cols = 3; grid.plan = 4; grid.g = 0.005;
+        for (const GenSpec& spec : {c, grid}) {
+            const auto D = generate(spec);
+            std::ostringstream text; design_to_json(D).dump(text);
+            const auto R0 = analyze(D), R1 = analyze(design_from_json(Json::parse(text.str())));
+            double moved = R0.pairs.size() == R1.pairs.size() ? 0 : 1e9, far = 0;
+            for (std::size_t k = 0; k < std::min(R0.pairs.size(), R1.pairs.size()); ++k) {
+                moved = std::max(moved, std::abs(R0.pairs[k].zz_idle_kHz - R1.pairs[k].zz_idle_kHz));
+                for (const auto* p : {&R0.pairs[k], &R1.pairs[k]}) if (!p->designed) far = std::max(far, std::abs(p->zz_idle_kHz));
+            }
+            CHECK(moved < 1e-3, "%s, plan %d: an idle ZZ moves by %.4f kHz when the design is written and read", spec.topology.c_str(), spec.plan, moved);
+            CHECK(far > 0 && far < 0.1, "%s, plan %d: idle ZZ %.4f kHz between qubits without a coupler", spec.topology.c_str(), spec.plan, far);
+        }
+        // The same with a coupler, where coupler_exchange_null parks it and in the pulse model. The coupler takes more weight from
+        // one of the two eigenstates, so both labels prefer the other one for a range of small differences too (0.4 MHz below).
+        auto levels = [](double f) { auto [ej, ec] = solve_EJ_EC(f, -0.22); return transmon_levels(ej, ec, 0.0, 4); };
+        auto parked = [&](double df) { return coupler_exchange_null(levels(5.2), levels(5.2 + df), 0.012, 0.120, 0.20); };
+        const auto same = parked(0);
+        double off = 0;
+        for (double df : {1e-9, 1e-5, 1e-4, 1e-2}) off = std::max(off, std::abs(parked(df).zz_kHz / same.zz_kHz - 1));
+        CHECK(same.ok && off < 0.01, "equal qubits with a parked coupler: ZZ %.2f kHz, up to %.2f %% off for qubits at most 10 MHz apart", same.zz_kHz, 100 * off);
+        const auto overlap = [](const std::vector<double>& x, const std::vector<double>& y) { return std::abs(std::inner_product(x.begin(), x.end(), y.begin(), 0.0)); };
+        auto pulse = [](double df) { return CZSystem::make(5.0, -0.22, 5.0 + df, -0.22, 8.5, -0.13, 0.1, 0.1, 0.006); };
+        const auto P = pulse(0), Q = pulse(1e-5);
+        const auto d = P.dressed(P.flux1_idle, P.fluxc_idle, P.flux2_idle);
+        CHECK(overlap(d.vec[1], d.vec[2]) < 1e-9 && std::abs(d.zz - Q.zz(Q.fluxc_idle)) < 1e-8, "equal qubits in the pulse model: overlap of |01> and |10> %.1e, ZZ %.4f kHz, 10 kHz apart %.4f kHz",
+              overlap(d.vec[1], d.vec[2]), d.zz * 1e6, Q.zz(Q.fluxc_idle) * 1e6);
+        SpectatorCZSystem S;   // the same pair beside a spectator that is not coupled to it: the pair's ZZ is the pulse model's
+        S.pair = P; S.spec.push_back(make_spectator(-1, 0, 5.0, -0.22, 5.6, -0.22, CouplerElement{}, 0.006)); S.spectator_coupling = 0;
+        const auto s = spectator_dressed(S, P.flux1_idle, P.fluxc_idle);
+        const double zz = s.E[6] - s.E[4] - s.E[2] + s.E[0];
+        CHECK(s.block[2] == s.block[4] && overlap(s.vec[2], s.vec[4]) < 1e-9 && std::abs(zz - d.zz) < 1e-8, "equal qubits beside a spectator: overlap %.1e, ZZ %.4f kHz, without it %.4f kHz",
+              overlap(s.vec[2], s.vec[4]), zz * 1e6, d.zz * 1e6);
+        double worst = 0;   // the weights the spectator model reports are those of the pair's own states
+        const std::size_t bare[4] = {std::size_t(P.index(0, 0, 0)), std::size_t(P.index(0, 0, 1)), std::size_t(P.index(1, 0, 0)), std::size_t(P.index(1, 0, 1))};
+        for (std::size_t k = 0; k < 4; ++k) worst = std::max(worst, std::abs(s.weight[2 * k] - d.vec[k][bare[k]] * d.vec[k][bare[k]]));
+        CHECK(worst < 1e-9, "a weight beside a spectator is %.1e off the pair's own", worst);
+        std::printf("  with a coupler: ZZ %.2f kHz where coupler_exchange_null parks it, %.2f kHz in the pulse model, %.2f kHz beside a spectator\n", same.zz_kHz, d.zz * 1e6, zz * 1e6);
+    }
 }
 
 static ChipDesign small_chip(int rows, int cols) {

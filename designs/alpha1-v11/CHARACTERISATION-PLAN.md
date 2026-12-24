@@ -46,7 +46,8 @@ Notes on the stages that most often go wrong:
 ## 2. The data file
 
 One JSON file per cooldown. Leave out anything that was not measured: the gate report then lists that criterion as
-"not in the data" and the model keeps its own value for that quantity.
+"not in the data" and the model keeps its own value for that quantity (T2 and the gate errors are formed again if what
+they follow from was measured, section 3).
 
 ```json
 {
@@ -89,8 +90,9 @@ One JSON file per cooldown. Leave out anything that was not measured: the gate r
 
 ## 3. How the model uses the numbers
 
-`model_from_measurement` replaces the design's predicted values with the measured ones and leaves everything else
-alone. Gate errors need one step of care: the emulator adds decoherence and leakage itself, so only the remainder of a
+`model_from_measurement` replaces the design's predicted values with the measured ones. T2 and the gate errors that were
+not measured themselves are formed again from the measured values, and so is the chip summary; everything else stays the
+design's. Gate errors need one step of care: the emulator adds decoherence and leakage itself, so only the remainder of a
 measured gate error is passed on as control error.
 
 - Single qubit: control error = `err_1q` − (t/3)(1/T1 + 1/Tφ)

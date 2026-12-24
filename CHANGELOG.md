@@ -608,6 +608,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
   that a wrong value would fail.
+- `tools/check_reproducibility.py compare` reported two correct runs of the surgery study as different when a decode
+  time had another number of digits (73.37 µs in one run, 112.45 µs in the other): the mask of section 4's decode_us
+  column kept the padding in front of the number. The padding is now masked with it, and `ci_tools_masking` checks this
+  and that a changed error count still counts as a difference.
 
 ### Changed
 - `qpuforge qec --decoder uf-parallel`: commit, buffer and gap default to the chip's code distance (they were 3 rounds

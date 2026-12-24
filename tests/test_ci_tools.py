@@ -214,7 +214,18 @@ def test_masking():
         return fail("text files that differ only in the review-complete line did not match")
     if module.compare_files("text logical unmasked", ta, tu):
         return fail("text files that differ in the logical-error line were treated as equal")
-    print("masking: runtime_s and review-complete lines masked; eps and logical-error lines not")
+    # Rows of the surgery study from two runs: the second row's decode time gains a digit, so its column loses a space.
+    sa = os.path.join(DATA, "a_surgery_study.txt")
+    sb = os.path.join(DATA, "b_masked_surgery_study.txt")
+    su = os.path.join(DATA, "b_unmasked_surgery_study.txt")
+    if not module.compare_files("surgery decode times masked", sa, sb):
+        return fail("surgery study rows that differ only in decode times and runtime did not match")
+    if module.compare_files("surgery error count unmasked", sb, su):
+        return fail("surgery study rows that differ in an error count were treated as equal")
+    print(
+        "masking: runtime_s, review-complete lines and the surgery study's decode times masked; "
+        "eps, logical-error lines and the surgery study's error counts not"
+    )
     return 0
 
 

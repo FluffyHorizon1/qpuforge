@@ -74,7 +74,8 @@ def norm_text(data):
 def norm_surgery_text(data):
     """results/surgery_study.txt: also the wall-clock figures the study prints (informational, not reproducible)."""
     text = data.decode('utf-8', 'replace')
-    text = re.sub(r'(?m)(\d\.\d{5}\+-\d\.\d{5}\s+\d+\s+\d+\s+\d+\s+)[0-9.]+$', r'\1N', text)   # section 4: decode_us
+    # Section 4: decode_us, with the padding of its right-aligned column (a time may gain or lose a digit).
+    text = re.sub(r'(?m)(\d\.\d{5}\+-\d\.\d{5}\s+\d+\s+\d+\s+\d+)\s+[0-9.]+$', r'\1 N', text)
     text = re.sub(r'decode time [0-9.]+-[0-9.]+x', 'decode time N-Nx', text)
     text = re.sub(r'(?m)^runtime \d+ s$', 'runtime N s', text)
     return norm_text(text.encode())

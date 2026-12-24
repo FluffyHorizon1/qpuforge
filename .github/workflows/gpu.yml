@@ -54,7 +54,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 install -y cmake g++
           # Ubuntu 24.04's archive always has nvidia-cuda-toolkit. apt failing
           # here is a broken install, not "no CUDA device". Fail the job and
-          # say so; do not fall through to the no-nvcc skip.
+          # say so. There is no no-nvcc skip to fall through to: a missing nvcc fails too.
           if ! sudo apt-get -o Acquire::Retries=5 install -y nvidia-cuda-toolkit; then
             echo "::warning::nvidia-cuda-toolkit apt install failed. This is an install failure, not a missing CUDA device and not the no-nvcc skip."
             exit 1

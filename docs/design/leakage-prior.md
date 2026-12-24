@@ -93,7 +93,8 @@ of leakage do not fit that form.
 2. **A leaked qubit's readout does not show what its partners carry.** The signature of a consequence is that of a Pauli
    in a circuit without leakage. In the sampler a CZ with a leaked qubit passes no frame, and the leaked qubit reads
    \|1⟩ whatever its frame says. A fault on a data qubit therefore does not reach the readout of a neighbour that is
-   leaked at their CZ.
+   leaked at their CZ. For the faults of the same excitation an edge could hold this; the prior does not do it (see
+   Limits).
 
 `leakage_defects` computes the detection events that leakage causes without the edge form, to measure what this costs.
 It follows the excitations one by one (`frame_detail::leak_events`). The course of an excitation is a list of steps. At
@@ -325,9 +326,14 @@ single difference of two to three standard errors in the tables of sections 2 an
 
 - **First order.** One excitation at a time, as for the derived herald weights.
 - **Independent faults with the signatures of a circuit without leakage.** The two points of "What an edge model cannot
-  hold". The prior has the right probability for each consequence and the wrong joint statistics. A consequence that a
-  later leaked readout overrides stays on the edge of its full signature, also when a herald reports that readout. This
-  concerns mainly DQLR that transfers the leakage.
+  hold". The prior has the right probability for each consequence and the wrong joint statistics.
+- **Consequences that a leaked readout overrides are on the wrong edge.** If the excitation is on a measure qubit when
+  that qubit is read out, the readout no longer shows what an earlier consequence of the same excitation did to it. The
+  consequence then belongs on the edge without that flip, but the prior keeps it on the edge of its full signature, also
+  when a herald reports the readout. This matters for DQLR that transfers the leakage: the data qubit returns randomised
+  right before the round in which its measure qubit is read out leaked. Without heralds the prior gains nothing in that
+  case (section 3), and in trial runs that are not part of the committed study it does gain once these consequences are
+  on the edge without the flip. With the other schemes, and on Gamma-1 as designed, few consequences are concerned.
 - **A leaked readout counts as a certain flip** if the bit's noiseless value is 0. In the sampler the bit reads 1, which
   is no flip if earlier faults have already turned that stabiliser's value. The longer the memory, the more often that
   is so, and the prior is then too high for these edges. `leakage_defects` has the effect, an edge probability cannot.
@@ -366,3 +372,6 @@ excitation. A decoder that keeps them together would not need a prior of the wro
 decoding pass that raises the other edges of an excitation once the first pass has used some of them, as the correlated
 decoder of lattice surgery does for the two Pauli types, and a search that takes "one excitation with this course" as a
 single hypothesis with its own cost. Neither is implemented.
+
+A smaller step, for DQLR that transfers the leakage, is to put the consequences that a leaked readout overrides on their
+own edge (see Limits).

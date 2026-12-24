@@ -3533,9 +3533,14 @@ static void test_surgery_stream() {
             wrong2 += s.edge_span() != 2 || s.decode({10, 14}, ss) != 32 || ss.committed != std::vector<Pair>{{10, 14}} || s.decode({10, 14, nd}, ss) != (32 | 4) ||
                       s.commit_end(s.committing_window(s.global().edge_index(10, 14))) <= 5;
         }
-        const int short2 = refused([&] { StreamingUnionFind(nd + 1, E2, rd, 4, 3); }, "an edge spans 2 rounds") + refused([&] { StreamingUnionFind(nd + 1, E2, rd, ParallelWindows{2, 1, 2}); }, "an edge spans 2 rounds") +
-                           refused([&] { StreamingUnionFind(nd + 1, E2, rd, ParallelWindows{2, 2, 1}); }, "an edge spans 2 rounds");
-        CHECK(wrong2 == 0 && short2 == 3, "an edge over two rounds: wrong in %ld of %ld layouts; %d of 3 layouts with one round of look-ahead refused", wrong2, layouts2, short2);
+        for (const ParallelWindows& p : {ParallelWindows{2, 2, 2}, ParallelWindows{3, 2, 4}}) {
+            const StreamingUnionFind s(nd + 1, E2, rd, p); ++layouts2;
+            wrong2 += s.decode({10, 14}, ss) != 32 || ss.residual != 0 || s.committing_window(s.global().edge_index(10, 14)) < 0;
+        }
+        // (with commit 1 and gap 2 the edge from round 5 to round 7 would reach over the commit region of round 6, from one seam into the next)
+        int short2 = refused([&] { StreamingUnionFind(nd + 1, E2, rd, 4, 3); }, "an edge spans 2 rounds");
+        for (const ParallelWindows& p : {ParallelWindows{2, 1, 2}, ParallelWindows{2, 2, 1}, ParallelWindows{1, 2, 2}}) short2 += refused([&] { StreamingUnionFind(nd + 1, E2, rd, p); }, "an edge spans 2 rounds");
+        CHECK(wrong2 == 0 && short2 == 4, "an edge over two rounds: wrong in %ld of %ld layouts; %d of 4 layouts too short for it refused", wrong2, layouts2, short2);
         // offsets: refused outside [0, commit)
         int off = 0;
         for (int o : {-1, 2, 3}) off += refused([&] { StreamingUnionFind(nd + 1, E, rd, 4, 2, o); }, "0 <= offset < commit");
@@ -3583,13 +3588,14 @@ static void test_surgery_stream() {
     struct Case { std::string name; SurgerySetup M; double t_ro{0}; };
     std::vector<Case> cases;
     for (const auto& [op, in] : std::vector<std::pair<std::string, std::string>>{{"zz", "00"}, {"zz", "++"}, {"xx", "++"}, {"cnot", "00"}, {"cnot", "++"}}) {
-        SurgeryRounds rr; rr.pre = 2; rr.post = 3;
+        SurgeryRounds rr; rr.pre = 3; rr.post = 3;   // with 3 rounds before and after, the ZZ and CNOT graphs on |00> have edges over two rounds
         const auto E = surgery_experiment(op, 3, in, 0, rr);
         const auto C = bare_surgery_chip(E.sched.lat);
         cases.push_back({op + " |" + in + ">", prepare_surgery(C.D, C.R, C.nm, E, in[0] == '+' ? 'X' : 'Z'), C.D.t_readout_ns});
     }
     {
         long layouts = 0, bad_regions = 0, edges = 0, bad_commit = 0, bad_info = 0, syndromes = 0, uncleared = 0, bad_mask = 0, whole_differs = 0, late_changes = 0, probes = 0;
+        int spans = 0;                 // operations whose graph has an edge over two rounds
         long loose = 0, bounded = 0;   // (layout, observable) pairs with a final round before the readout; those where no probe at that round changes the prediction
         for (const auto& c : cases) {
             const auto& M = c.M;
@@ -3600,7 +3606,8 @@ static void test_surgery_stream() {
             for (const auto& e : M.jdem.edges) if (e.b >= 0) span = std::max(span, std::abs(rd[std::size_t(e.a)] - rd[std::size_t(e.b)]));
             std::vector<StreamingUnionFind> S;
             for (auto [w, cm, o] : std::vector<std::array<int, 3>>{{3, 1, 0}, {5, 3, 0}, {5, 3, 1}, {5, 3, 2}, {6, 2, 1}, {R + 9, R + 1, 0}}) S.push_back(surgery_stream_decoder(M, w, cm, o));
-            for (const ParallelWindows& p : {ParallelWindows{2, 2, 2}, ParallelWindows{1, 3, 2}}) S.push_back(surgery_stream_decoder(M, p));
+            for (const ParallelWindows& p : {ParallelWindows{2, 2, 2}, ParallelWindows{3, 2, 4}}) S.push_back(surgery_stream_decoder(M, p));
+            spans += span == 2;
             for (const auto& s : S) {
                 ++layouts;
                 const int nw = s.n_windows();
@@ -3682,7 +3689,8 @@ static void test_surgery_stream() {
         }
         std::printf("  %zu operations at d = 3, %ld window layouts: %ld with wrong windows; %ld edges, %ld committed by another window than their rounds say or with another mask; "
                     "%ld with wrong final rounds or times\n", cases.size(), layouts, bad_regions, edges, bad_commit, bad_info);
-        CHECK(bad_regions == 0 && bad_commit == 0 && bad_info == 0, "surgery windows: %ld wrong window layouts, %ld wrong edge commits, %ld wrong final rounds", bad_regions, bad_commit, bad_info);
+        CHECK(bad_regions == 0 && bad_commit == 0 && bad_info == 0 && spans == 2, "surgery windows: %ld wrong window layouts, %ld wrong edge commits, %ld wrong final rounds; %d graphs with an edge over two rounds",
+              bad_regions, bad_commit, bad_info, spans);
         std::printf("  %ld random syndromes: %ld not cleared, %ld predictions that are not the XOR of the committed masks, %ld where one whole-shot window differs from batch\n",
                     syndromes, uncleared, bad_mask, whole_differs);
         CHECK(uncleared == 0 && bad_mask == 0 && whole_differs == 0, "surgery windows: %ld uncleared, %ld wrong masks, %ld whole-shot windows differ from batch", uncleared, bad_mask, whole_differs);
@@ -3690,15 +3698,15 @@ static void test_surgery_stream() {
                     probes, late_changes, loose, bounded);
         CHECK(probes > 0 && late_changes == 0 && loose == 0, "final rounds: %ld of %ld later flips change a final prediction; %ld of %ld final rounds are later than needed", late_changes, probes, loose, bounded);
     }
-    // 4. the merge outcome is final long before the readout: at d = 3 with 2 rounds before the merge, m_ZZ is carried by
+    // 4. the merge outcome is final long before the readout: at d = 3 with 3 rounds before the merge, m_ZZ is carried by
     //    edges up to one round after the merge starts, whatever follows, while the patches' logicals reach the readout
     {
         const auto& M = cases[0].M;
         const auto A = surgery_arrival(M, cases[0].t_ro);
         const int merge = M.exp.phase_first_round[1], split = M.exp.phase_first_round[2], R = M.exp.total_rounds;
         const auto I = surgery_stream_info(M, surgery_stream_decoder(M, 3, 1), &A);
-        const auto aligned = surgery_stream_info(M, surgery_stream_decoder(M, 5, 3, 2), &A);   // commits [0, 1), [1, 4), ...: the start of the merge ends a commit region
-        CHECK(M.exp.observables[std::size_t(M.obs[0])].name == "m_ZZ" && merge == 2 && split == 5 && I.last_edge_round[0] == merge + 1 && I.final_round[0] == merge + 3 && aligned.final_round[0] == split &&
+        const auto aligned = surgery_stream_info(M, surgery_stream_decoder(M, 5, 3, 1), &A);   // commits [0, 2), [2, 5), ...: a commit region ends with the last round that carries m_ZZ
+        CHECK(M.exp.observables[std::size_t(M.obs[0])].name == "m_ZZ" && merge == 3 && split == 6 && I.last_edge_round[0] == merge + 1 && I.final_round[0] == merge + 3 && aligned.final_round[0] == split &&
               I.last_edge_round[1] == R && I.last_edge_round[2] == R && I.final_round[1] == R && I.final_ns[0] < A.round_ns[std::size_t(R)] && A.observable_ns[0] <= A.round_ns[std::size_t(merge)] &&
               A.observable_ns[0] > A.round_ns[std::size_t(merge) - 1] && I.final_ns[0] == A.round_ns[std::size_t(merge) + 3],
               "m_ZZ: merge at round %d, last edge at %d, final at %d (aligned commit region %d)", merge, I.last_edge_round[0], I.final_round[0], aligned.final_round[0]);
@@ -3802,6 +3810,16 @@ static void test_surgery_stream() {
         // 7. refused inputs
         const auto other = surgery_stream_decoder(cases[3].M, 6, 3);
         const auto A3 = surgery_arrival(cases[3].M, cases[3].t_ro);
+        // setups that agree in every size: ZZ on |00> and XX on |++>, the CNOT on |00> and on |++> (which also take the same time)
+        int twins = 0, twins_refused = 0;
+        for (const auto& [a, b] : std::vector<Pair>{{0, 2}, {2, 0}, {3, 4}, {4, 3}}) {
+            const auto &Ma = cases[std::size_t(a)].M, &Mb = cases[std::size_t(b)].M;
+            const auto Sa = surgery_stream_decoder(Ma, 6, 3), Sb = surgery_stream_decoder(Mb, 6, 3);
+            const auto Ab = surgery_arrival(Mb, cases[std::size_t(b)].t_ro);
+            twins += Ma.jdem.n_det == Mb.jdem.n_det && Ma.obs.size() == Mb.obs.size();
+            twins_refused += refused([&] { run_surgery_stream(Ma, {&Sb}, 10, 1); }, "built for another setup") + refused([&] { surgery_stream_info(Ma, Sa, &Ab); }, "arrival times belong to another setup");
+        }
+        CHECK(twins == 4 && twins_refused == 8, "decoders and arrival times of another operation of the same size: %d of 8 refused (%d pairs of the same size)", twins_refused, twins);
         SurgeryStreamOptions no_arrival; no_arrival.models = {none};
         SurgeryStreamOptions no_unit = o, no_units = o; no_unit.units = {1, 0}; no_units.units.clear();
         const int no = refused([&] { run_surgery_stream(M, {&other}, 10, 1); }, "another setup") + refused([&] { run_surgery_stream(M, {nullptr}, 10, 1); }, "null layout") +

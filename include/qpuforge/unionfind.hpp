@@ -431,8 +431,8 @@ struct StreamScratch {
 // depend on each other and can be decoded at the same time. Seam windows hold the G rounds between two consecutive
 // commit regions (and the rounds after the last one); both of their time boundaries are closed (edges into the
 // committed regions are dropped), they decode the syndrome left by the first layer's commits, and they commit
-// everything. A seam depends only on the two first-layer windows beside it. The constructor refuses a buffer or gap
-// shorter than the longest edge span (one round here), and a seam in which a detector that lost an edge at the seam's
+// everything. A seam depends only on the two first-layer windows beside it. The constructor refuses a commit, buffer or
+// gap shorter than the longest edge span (one round here), and a seam in which a detector that lost an edge at the seam's
 // closed time boundary reaches no boundary vertex: its share of a chain crossing that boundary could not be cleared.
 // That happens when the detector graph has no spatial boundary in the seam's rounds, e.g. with measurement errors only.
 struct ParallelWindows {
@@ -493,13 +493,15 @@ public:
         // buffer >= 1: an edge committed by a first-layer window (it touches the commit region) stays inside that window;
         // gap >= 1: seams are not empty. Both must also be at least the longest edge span S (edge-span check below): an
         // edge that touches a commit region reaches at most S rounds out of it, so it stays inside the window's buffer
-        // (buffer >= S) and never touches another commit region (gap >= S), and no edge is committed twice.
+        // (buffer >= S) and never touches another commit region (gap >= S), and no edge is committed twice. The commit must
+        // be at least S as well: an edge that reaches over a whole commit region has its ends in two seams, each of which
+        // drops it, so no window would commit it.
         if (p.commit < 1 || p.buffer < 1 || p.gap < 1) throw std::runtime_error("StreamingUnionFind: parallel windows need commit, buffer and gap >= 1");
         if (int(det_round.size()) != n_det) throw std::runtime_error("StreamingUnionFind: det_round size");
         span_ = longest_span(edges, det_round);
-        if (p.buffer < span_ || p.gap < span_)
-            throw std::runtime_error("StreamingUnionFind: an edge spans " + std::to_string(span_) + " rounds, so parallel windows need buffer and gap >= " + std::to_string(span_) +
-                                     " (got buffer " + std::to_string(p.buffer) + ", gap " + std::to_string(p.gap) + ")");
+        if (p.commit < span_ || p.buffer < span_ || p.gap < span_)
+            throw std::runtime_error("StreamingUnionFind: an edge spans " + std::to_string(span_) + " rounds, so parallel windows need commit, buffer and gap >= " + std::to_string(span_) +
+                                     " (got commit " + std::to_string(p.commit) + ", buffer " + std::to_string(p.buffer) + ", gap " + std::to_string(p.gap) + ")");
         R_ = 0; for (int r : det_round) R_ = std::max(R_, r);
         W_ = int(std::min<long long>(std::numeric_limits<int>::max(), (long long)p.commit + 2LL * p.buffer));
         // a commit, buffer or gap longer than the shot gives the same windows as one of R + 1 rounds: lay out with those,

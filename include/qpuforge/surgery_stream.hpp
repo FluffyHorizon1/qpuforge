@@ -19,10 +19,10 @@
 //              the windows on a decoder schedule (UFCostModel, ListSchedule) to give the time at which each
 //              observable's prediction is final.
 //
-// The decision time is what a conditional logical operation would have to wait for. Nothing here applies such an
-// operation: the Pauli corrections of the protocols in surgery.hpp never need to be applied (they are tracked in the
-// frame and a later decode can still revise them), and the library has no logical gate that is not a Pauli or a
-// measurement. See docs/design/windowed-surgery-decoding.md.
+// The decision time is what a logical gate that depends on an outcome would have to wait for. Nothing here applies such a
+// gate: the only operations that depend on an outcome in the protocols of surgery.hpp are Pauli corrections, which never
+// need to be applied (they are tracked in the frame, and a later decode can still revise them).
+// See docs/design/windowed-surgery-decoding.md.
 #pragma once
 #include "surgery.hpp"
 
@@ -32,7 +32,7 @@ namespace qpuforge {
 struct SurgeryArrival {
     std::vector<double> bit_ns;          // per classical bit: the end of its measurement
     std::vector<double> detector_ns;     // per decoded detector: when the last of its bits has been measured
-    std::vector<double> round_ns;        // per round 0 .. total_rounds: when its last decoded detector is complete
+    std::vector<double> round_ns;        // per round r = 0 .. total_rounds: when every decoded detector of rounds 0 .. r is complete
     std::vector<double> observable_ns;   // per decoded observable: when the last of its own bits has been measured
 };
 
@@ -70,7 +70,8 @@ inline SurgeryArrival surgery_arrival(const SurgerySetup& M, double t_readout_ns
         if (r < 0 || r > M.exp.total_rounds) throw std::runtime_error("surgery_arrival: detector round out of range");
         A.round_ns[std::size_t(r)] = std::max(A.round_ns[std::size_t(r)], A.detector_ns[d]);
     }
-    // a round without a decoded detector is complete when the round before it is
+    // running maximum: a region can finish its last round after another has been read out (the CNOT's ancilla), and a round
+    // may have no decoded detector
     for (std::size_t r = 1; r < A.round_ns.size(); ++r) A.round_ns[r] = std::max(A.round_ns[r], A.round_ns[r - 1]);
     for (int k : M.obs) A.observable_ns.push_back(latest(M.exp.observables[std::size_t(k)].bits));
     return A;
@@ -108,8 +109,25 @@ struct SurgeryStreamInfo {
 
 inline SurgeryStreamInfo surgery_stream_info(const SurgerySetup& M, const StreamingUnionFind& S, const SurgeryArrival* A = nullptr) {
     const int N = M.jdem.n_det, nw = S.n_windows();
-    if (S.global().n_detectors() != N) throw std::runtime_error("surgery_stream_info: the decoder was built for another setup");
-    if (A && (A->detector_ns.size() != std::size_t(N) || A->observable_ns.size() != M.obs.size())) throw std::runtime_error("surgery_stream_info: the arrival times belong to another setup");
+    // the decoder must hold this setup's joint graph and rounds (its priors may be those of another noise model), and the
+    // arrival times must be those of its program: sizes alone do not tell apart the inputs of one operation, or ZZ and XX
+    int end = 0; for (int i = 0; i < nw; ++i) end = std::max(end, S.window_end(i));
+    bool same = S.global().n_detectors() == N && S.global().edge.size() == M.jdem.edges.size() && end == M.exp.total_rounds + 1;
+    for (std::size_t e = 0; same && e < M.jdem.edges.size(); ++e) {
+        const int g = S.global().edge_index(M.jdem.edges[e].a, M.jdem.edges[e].b);
+        same = g >= 0 && S.global().edge[std::size_t(g)].obs == M.jdem.edges[e].obs;
+    }
+    if (!same) throw std::runtime_error("surgery_stream_info: the decoder was built for another setup");
+    if (A) {
+        double last = 0; for (double t : A->bit_ns) last = std::max(last, t);
+        bool mine = A->detector_ns.size() == std::size_t(N) && M.view.detectors.size() == std::size_t(N) && A->observable_ns.size() == M.obs.size() && std::abs(last - M.prog.duration_ns) <= 1e-6;
+        for (std::size_t d = 0; mine && d < std::size_t(N); ++d) {
+            double t = 0;
+            for (int c : M.view.detectors[d]) { mine = mine && c >= 0 && std::size_t(c) < A->bit_ns.size(); if (mine) t = std::max(t, A->bit_ns[std::size_t(c)]); }
+            mine = mine && t == A->detector_ns[d];
+        }
+        if (!mine) throw std::runtime_error("surgery_stream_info: the arrival times belong to another setup");
+    }
     const auto& rd = M.view.detector_round;
     SurgeryStreamInfo I;
     I.n_windows = nw; I.rounds = M.exp.total_rounds;
@@ -161,6 +179,9 @@ inline SurgeryStreamInfo surgery_stream_info(const SurgerySetup& M, const Stream
 // of `units` the windows of the shot are placed on K identical decoder units that are idle at the start of the shot
 // (ListSchedule): a window is released when its last detector has been measured (SurgeryArrival) and the windows it
 // depends on are done. A model whose costs are all zero is the decoder that takes no time.
+// The times are those of the program. The patches are read out while the last syndrome round is, so the final readout
+// (round total_rounds) adds no round of time, and the last windows arrive together. run_stream_profile (qec.hpp) counts the
+// readout of a memory experiment as one more round of time: its waits are not comparable with these.
 struct SurgeryStreamOptions {
     std::vector<UFCostModel> models;
     const SurgeryArrival* arrival{nullptr};   // needed with models
@@ -181,7 +202,9 @@ struct SurgeryStreamResult {
     std::vector<long> worse, better;       // per observable: shots this layout gets wrong and batch right; the reverse
     long any_worse{0}, any_better{0};      // the same for "at least one observable wrong"
     long differ{0};                        // shots whose prediction differs from batch in any observable
-    long residual_shots{0};                // shots whose committed correction left a detector uncleared (0 for an accepted layout)
+    long residual_shots{0};                // shots whose committed correction left a detector uncleared. 0 if every part of every
+                                           // window's graph reaches a boundary, as with the full noise models; the constructor
+                                           // checks that for parallel windows only (with reset errors alone, sliding windows can fail it)
     long windows{0}, windows_empty{0};     // window decodes; those without a defect (counted only with cost models)
     // with cost models. window_cycles[m]: cycles of each window decode. decision_cycles[at(m, u, k)]: per shot, cycles from
     // the start of the program until the decoded value of observable k is final on units[u] decoder units: its own bits

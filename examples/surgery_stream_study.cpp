@@ -9,17 +9,20 @@
 //   1. each operation at d = 3 and 5 (the CNOT with shots / 2; also the ZZ measurement at d = 7, shots / 2): its joint
 //      graph, the rounds whose edges carry each decoded observable, and on the same shots, against batch union-find on
 //      the joint graph:
-//        step 1, L   windows that commit one round and hold L more: every correction is made with L rounds of look-ahead
+//        step 1, L   windows that commit one round and hold L more: every correction is made with L rounds of look-ahead,
+//                    except in the last window, which commits its L + 1 rounds together with the readout
 //        prefix, L   for a merge outcome: everything up to L rounds past the last edge that carries it in one window, so
 //                    that nothing before was committed early
-//        2d/d        sliding windows of 2d rounds that commit d, at every offset of the commit boundaries
-//        d/d/d       parallel windows (commit, buffer and gap of d rounds)
+//        2d/d        sliding windows of 2d rounds that commit d, at every offset of the commit boundaries (d = 7: offset 0
+//                    and the one with a boundary right after the last edge that carries the merge outcome)
+//        d/d/d       parallel windows (commit, buffer and gap of d rounds; not at d = 7)
 //      L stops where the merge outcome would be decided with the readout: later rounds would be idle rounds as before
 //      with the time at which each outcome is final: for a decoder that takes no time and for the two decoder models of
 //      docs/design/streaming-union-find-fpga.md
 //   2. the price of a round of waiting: the logical error per round of an idle patch, in both bases, from memory
 //      experiments on the same physics with batch union-find
-//   3. both together: the error of a step that waits for the merge outcome, against the look-ahead it is decided with
+//   3. both together: what it costs a step that waits for the merge outcome to decide it with L rounds of look-ahead,
+//      as the errors it adds to batch union-find's plus the logical errors of the patches that wait
 // Everything here is a simulation; the decoder times are a cost model, not a synthesis or a measurement.
 #include "qpuforge/qpuforge.hpp"
 #include "review_io.hpp"
@@ -43,6 +46,12 @@ static std::string label(const Job& j) { return (j.op == "zz" ? "ZZ |" : j.op ==
 struct Layout { std::string family; int look_ahead{-1}; StreamingUnionFind S; };   // look_ahead: rounds held past the committed ones (-1: not a sweep)
 
 static double sem(double p, long n) { return n > 0 ? std::sqrt(std::max(p * (1 - p), 0.0) / double(n)) : 0.0; }
+static std::string rate(long errors, long n) {   // no error seen: the count, not a rate with a standard error of zero
+    char c[64];
+    if (errors) std::snprintf(c, sizeof c, "%.3e +- %.1e", double(errors) / double(n), sem(double(errors) / double(n), n));
+    else std::snprintf(c, sizeof c, "0 of %ld shots", n);
+    return c;
+}
 static Json stats(const StreamProfile::Hist& h, double scale) {
     Json s = Json::object();
     s.set("mean", StreamProfile::mean(h) * scale); s.set("p999", double(StreamProfile::quantile(h, 0.999)) * scale); s.set("max", double(StreamProfile::max(h)) * scale);
@@ -52,6 +61,7 @@ static Json stats(const StreamProfile::Hist& h, double scale) {
 int main(int argc, char** argv) {
     const auto t_start = std::chrono::steady_clock::now();
     const auto opt = review::parse(argc, argv, 100000);
+    if (opt.shots < 2) { std::fprintf(stderr, "surgery_stream_study: needs at least 2 shots per point\n"); return 1; }
     const std::string txt_path = opt.path("results/surgery_stream_study.txt"), json_path = opt.path("results/surgery_stream_study.json");
     g_txt = std::fopen(txt_path.c_str(), "w");
     if (!g_txt) { std::fprintf(stderr, "cannot write %s\n", txt_path.c_str()); return 1; }
@@ -67,13 +77,17 @@ int main(int argc, char** argv) {
     out("Rounds are counted from 0; the final readout of the patches is the last one. Every layout and batch union-find decode the same shots.\n");
     out("Errors: probability that the decoded value is wrong; x: over batch union-find on the same shots; (+a -b): shots only this layout, only batch gets wrong.\n");
     out("\"final\": the last round that must have been measured before the value can no longer change, relative to the last merged round (+1: one round later).\n");
-    out("Layouts: W/C+O sliding windows of W rounds that commit C, commit boundaries shifted by O; \"step 1, L\": 1+L/1; \"prefix, L\": one window up to L rounds past the\n");
-    out("last edge that carries the merge outcome; par C/B/G parallel windows (commit, buffer, gap).\n");
+    out("Layouts: W/C+O sliding windows of W rounds that commit C, commit boundaries at the rounds k C - O (O rounds earlier); \"aligned\": a boundary right after the last edge\n");
+    out("that carries the merge outcome; \"prefix, L\": one window up to L rounds past that edge; \"step 1, L\": 1+L/1; par C/B/G parallel windows (commit, buffer, gap).\n");
+    out("The last window of \"step 1, L\" commits its L + 1 rounds together with the readout: at small L its columns for the patches understate the cost per round of a longer program.\n");
     out("Decoder models at %.0f MHz: S serial, block RAM; P parallel growth (docs/design/streaming-union-find-fpga.md), units idle at the start of the shot.\n", none.clock_mhz);
-    out("Work: decode cycles of all windows as a share of the program's duration (one unit), S / P.\n");
+    out("Work: decode cycles of all windows as a share of the program's duration (one unit), S / P. Above 100 %% the decoder falls behind for as long as the program runs:\n");
+    out("its times, marked *, are set by the rounds since the idle start (d before the merge) and have no steady state.\n");
 
-    struct Sweep { int L; long errors; int wait; double wait_p; };                 // wait: rounds after the last merged round; wait_p: in rounds, with model P
-    struct Decision { std::string op, name; int d; long shots, batch; std::vector<Sweep> at; };
+    // an outcome decided with L rounds of look-ahead: shots wrong; those only this layout, only batch gets wrong; its final round after the last
+    // merged one; and the wait after the end of the merge in ns, model P, mean over the shots (no wait if it is final before)
+    struct Sweep { int L; long errors, worse, better; int final; double wait_ns; };
+    struct Decision { std::string op, name; int d; char basis; long shots, batch; std::vector<Sweep> at; };
     std::vector<Decision> decisions;
     Json jruns = Json::array();
     bool ok = true;
@@ -92,7 +106,10 @@ int main(int argc, char** argv) {
         int mk = -1;
         for (std::size_t k = 0; k < no; ++k) if (E.observables[std::size_t(M.obs[k])].name.rfind("m_", 0) == 0) mk = int(k);
         const int split = E.phase_first_round[2], last_merged = split - 1;
-        const double merge_end = A.round_ns[std::size_t(last_merged)], round_ns = A.round_ns[std::size_t(RT) - 1] / double(RT);
+        // the merge ends when every face of its last round has been measured, whichever type it is
+        double merge_end = 0;
+        for (const auto& [key, bit] : E.face_bit) if (key.second == last_merged) merge_end = std::max(merge_end, A.bit_ns[std::size_t(bit)]);
+        const double round_ns = A.round_ns[std::size_t(RT) - 1] / double(RT);
         int long_edges = 0, span = 0; double long_p = 0;
         for (const auto& e : M.jdem.edges) if (e.b >= 0) {
             const int s = std::abs(rd[std::size_t(e.a)] - rd[std::size_t(e.b)]);
@@ -104,7 +121,7 @@ int main(int argc, char** argv) {
         lays.push_back({"whole shot", -1, surgery_stream_decoder(M, RT + 1 + std::max(span, 1), RT + 1)});
         const auto whole = surgery_stream_info(M, lays[0].S, &A);
         std::vector<int> Ls;
-        for (int L = 2; L <= 2 * d - 2; ++L) if (L <= d + 1 || L % 2 == 0) Ls.push_back(L);
+        for (int L = std::max(span, 1); L <= 2 * d - 2; ++L) if (L <= d + 1 || L % 2 == 0) Ls.push_back(L);   // a window must look ahead at least as far as an edge spans
         for (int L : Ls) lays.push_back({"step 1", L, surgery_stream_decoder(M, 1 + L, 1)});
         // the first merge starts at round d and its outcome is carried by edges up to round d + 1: a commit boundary after that round
         const int first_commit = d + 2, aligned = (d - first_commit % d) % d;
@@ -130,10 +147,11 @@ int main(int argc, char** argv) {
         out("; seed %llu, %ld shots\n   carried by edges of rounds:", (unsigned long long)seed, shots);
         for (std::size_t k = 0; k < no; ++k) out("%s %s %d-%d", k ? "," : "", b.names[k].c_str(), whole.first_edge_round[k], whole.last_edge_round[k]);
         out("\n   batch union-find:");
-        for (std::size_t k = 0; k < no; ++k) { const double p = double(b.batch_errors[k]) / double(shots); out("%s %s wrong %.3e +- %.1e", k ? "," : "", b.names[k].c_str(), p, sem(p, shots)); }
-        out("; any %.3e; one window over the whole shot: %ld shots differ\n", double(b.batch_any) / double(shots), b.differ);
-        if (mk >= 0) out("   %s: its own bits are measured at %.2f us, the merge ends (last merged round measured) at %.2f us, the readout at %.2f us\n",
-                         b.names[std::size_t(mk)].c_str(), A.observable_ns[std::size_t(mk)] / 1e3, merge_end / 1e3, A.round_ns.back() / 1e3);
+        for (std::size_t k = 0; k < no; ++k) out("%s %s wrong %s", k ? "," : "", b.names[k].c_str(), rate(b.batch_errors[k], shots).c_str());
+        out("; any %s; one window over the whole shot: %ld shots differ\n", rate(b.batch_any, shots).c_str(), b.differ);
+        if (mk >= 0) out("   %s: its own bits are measured at %.2f us, the merge ends (every face of its last round measured) at %.2f us, the program (patches read out) at %.2f us\n",
+                         b.names[std::size_t(mk)].c_str(), A.observable_ns[std::size_t(mk)] / 1e3, merge_end / 1e3, M.prog.duration_ns / 1e3);
+        if (mk >= 0 && Ls.front() > d - 2) out("   no row decides with the last merged round (L = %d): a window must look ahead %d rounds here, as far as the longest edge\n", d - 2, Ls.front());
 
         const auto ratio = [](long a, long c) { char s[32]; if (c > 0) std::snprintf(s, sizeof s, "x%.3f", double(a) / double(c)); else std::snprintf(s, sizeof s, "x  -"); return std::string(s); };
         const auto dec_us = [&](const SurgeryStreamResult& x, std::size_t m, std::size_t u, int k) { return StreamProfile::mean(x.decision_cycles[x.at(m, u, std::size_t(k))]) * us_per_cycle; };
@@ -159,8 +177,8 @@ int main(int argc, char** argv) {
             char c[64]; std::snprintf(c, sizeof c, "%s (+%ld -%ld)", ratio(x.any_errors, x.batch_any).c_str(), x.any_worse, x.any_better);
             out(" %-25s %3.0f%% / %2.0f%%\n", c, 100 * load(x, 1), 100 * load(x, 2));
         }
-        // decision times of the merge outcome (after the end of the merge) and of the last outcome (after the readout)
-        out("   time until the value is final, mean / 99.9th percentile, us: %safter the readout\n", mk >= 0 ? "the merge outcome after the end of the merge | the last outcome " : "the last outcome ");
+        // decision times of the merge outcome (after the end of the merge) and of the last outcome (after the end of the program)
+        out("   time until the value is final, mean / 99.9th percentile, us: %safter the end of the program\n", mk >= 0 ? "the merge outcome after the end of the merge | the last outcome " : "the last outcome ");
         for (std::size_t l = 1; l < r.size(); ++l) {
             if (lays[l].family == "prefix") continue;
             const auto& x = r[l];
@@ -169,25 +187,30 @@ int main(int argc, char** argv) {
             for (std::size_t u : us) {
                 if (u) out("               ");
                 if (x.parallel) out(" K=%d", units[u]);
-                if (mk >= 0) out("  no decode time %+6.2f,  S %+6.2f / %+6.2f,  P %+6.2f / %+6.2f |", dec_us(x, 0, u, mk) - merge_end / 1e3, dec_us(x, 1, u, mk) - merge_end / 1e3, dec_q(x, 1, u, mk) - merge_end / 1e3,
+                const char late = load(x, 1) > units[u] ? '*' : ' ';
+                if (mk >= 0) out("  no decode time %+6.2f,  S %+6.2f / %+6.2f%c,  P %+6.2f / %+6.2f |", dec_us(x, 0, u, mk) - merge_end / 1e3, dec_us(x, 1, u, mk) - merge_end / 1e3, dec_q(x, 1, u, mk) - merge_end / 1e3, late,
                                  dec_us(x, 2, u, mk) - merge_end / 1e3, dec_q(x, 2, u, mk) - merge_end / 1e3);
                 double v[4] = {0, 0, 0, 0};
                 for (std::size_t k = 0; k < no; ++k) { v[0] = std::max(v[0], dec_us(x, 1, u, int(k))); v[1] = std::max(v[1], dec_q(x, 1, u, int(k))); v[2] = std::max(v[2], dec_us(x, 2, u, int(k))); v[3] = std::max(v[3], dec_q(x, 2, u, int(k))); }
-                const double e = A.round_ns.back() / 1e3;
-                out("  S %5.2f / %5.2f,  P %5.2f / %5.2f\n", v[0] - e, v[1] - e, v[2] - e, v[3] - e);
+                const double e = M.prog.duration_ns / 1e3;
+                out("  S %5.2f / %5.2f%c,  P %5.2f / %5.2f\n", v[0] - e, v[1] - e, late, v[2] - e, v[3] - e);
             }
         }
         if (mk >= 0) {
-            Decision q; q.op = label(jb); q.name = b.names[std::size_t(mk)]; q.d = d; q.shots = shots; q.batch = b.batch_errors[std::size_t(mk)];
-            for (std::size_t l = 1; l < r.size(); ++l) if (lays[l].family == "prefix")
-                q.at.push_back({lays[l].look_ahead, r[l].errors[std::size_t(mk)], surgery_stream_info(M, lays[l].S).final_round[std::size_t(mk)] - last_merged,
-                                (dec_us(r[l], 2, 0, mk) * 1e3 - merge_end) / round_ns});
+            Decision q; q.op = label(jb); q.name = b.names[std::size_t(mk)]; q.d = d; q.basis = M.basis; q.shots = shots; q.batch = b.batch_errors[std::size_t(mk)];
+            for (std::size_t l = 1; l < r.size(); ++l) if (lays[l].family == "prefix") {
+                double wait = 0; long n = 0;
+                for (const auto& [v, c] : r[l].decision_cycles[r[l].at(2, 0, std::size_t(mk))]) { wait += double(c) * std::max(double(v) * 1e3 * us_per_cycle - merge_end, 0.0); n += c; }
+                q.at.push_back({lays[l].look_ahead, r[l].errors[std::size_t(mk)], r[l].worse[std::size_t(mk)], r[l].better[std::size_t(mk)],
+                                surgery_stream_info(M, lays[l].S).final_round[std::size_t(mk)] - last_merged, wait / double(n)});
+            }
             decisions.push_back(q);
         }
 
         Json j = Json::object();
         j.set("op", jb.op); j.set("inputs", jb.in); j.set("d", d); j.set("seed", double(seed)); j.set("shots", double(shots));
-        j.set("qubits", E.circuit.n); j.set("rounds", RT); j.set("duration_ns", M.prog.duration_ns); j.set("round_ns", round_ns); j.set("merge_end_ns", merge_end);
+        j.set("qubits", E.circuit.n); j.set("rounds", RT); j.set("duration_ns", M.prog.duration_ns); j.set("round_ns", round_ns);
+        if (mk >= 0) j.set("merge_end_ns", merge_end);   // (the CNOT has two merges and no outcome to wait for)
         Json ph = Json::array(); for (int f : E.phase_first_round) ph.push(f);
         j.set("phase_first_round", ph);
         j.set("detectors", N); j.set("edges", int(M.jdem.edges.size())); j.set("longest_edge_rounds", span); j.set("edges_over_two_rounds", long_edges); j.set("edges_over_two_rounds_p", long_p);
@@ -258,7 +281,8 @@ int main(int argc, char** argv) {
     // ---------------------------------------------------------------- 2. the price of a round of waiting
     const int mem_rounds = opt.smoke ? 10 : 50;
     out("\n2. The price of waiting: logical error per round of an idle Beta-1 patch, memory experiments of %d rounds, batch union-find\n", mem_rounds);
-    std::map<int, std::pair<double, double>> price;   // d -> (error per round and patch, both bases, its standard error)
+    struct Price { double z{0}, x{0}, both{0}, err{0}, round_ns{0}; };   // per round of round_ns: flips of the Z and of the X logical, their sum and its standard error
+    std::map<int, Price> price;
     Json jw = Json::array();
     for (int d : opt.smoke ? std::vector<int>{3} : std::vector<int>{3, 5, 7}) {
         const long mem_shots = opt.smoke ? opt.shots : d == 7 ? 50000 : 100000;
@@ -266,39 +290,52 @@ int main(int argc, char** argv) {
         if (D.coupler.physical) calibrate_chip_cz(D, R, false, opt.cache);
         const auto nm = noise_model(D, R);
         FrameRunOptions fo; fo.method = DecodeMethod::UnionFind;
-        double sum = 0, var = 0;
+        Price p; double var = 0;
         Json j = Json::object(); j.set("d", d); j.set("rounds", mem_rounds); j.set("shots", double(mem_shots));
         out("   d = %d, %ld shots per basis:", d, mem_shots);
         for (char basis : {'Z', 'X'}) {
             const std::uint64_t seed = std::uint64_t(8000 + 100 * d + (basis == 'X'));
             const auto m = run_memory_frame(prepare_memory(D, R, nm, mem_rounds, basis), mem_shots, seed, fo);
-            const double se = m.p_logical_sem / (mem_rounds * std::pow(std::max(1 - 2 * m.eps_per_round, 1e-12), mem_rounds - 1));   // dP/d eps = R (1 - 2 eps)^(R - 1)
-            sum += m.eps_per_round; var += se * se;
+            // dP/d eps = R (1 - 2 eps)^(R - 1); with no failure seen, one failure stands in for the error
+            const double p_se = m.logical_errors ? sem(m.p_logical, mem_shots) : 1.0 / double(mem_shots), se = p_se / (mem_rounds * std::pow(std::max(1 - 2 * m.eps_per_round, 1e-12), mem_rounds - 1));
+            (basis == 'Z' ? p.z : p.x) = m.eps_per_round; p.both += m.eps_per_round; var += se * se; p.round_ns += m.round_ns / 2;
             out(" memory-%c %.3e +- %.1e (%ld failures),", basis, m.eps_per_round, se, m.logical_errors);
-            Json b = Json::object(); b.set("eps_per_round", m.eps_per_round); b.set("eps_err", se); b.set("failures", double(m.logical_errors)); b.set("seed", double(seed));
+            Json b = Json::object(); b.set("eps_per_round", m.eps_per_round); b.set("eps_err", se); b.set("failures", double(m.logical_errors)); b.set("seed", double(seed)); b.set("round_ns", m.round_ns);
             j.set(std::string("memory_") + basis, b);
         }
-        price[d] = {sum, std::sqrt(var)};
-        out(" together %.3e +- %.1e\n", sum, std::sqrt(var));
-        j.set("eps_both", sum); j.set("eps_both_err", std::sqrt(var));
+        p.err = std::sqrt(var);
+        price[d] = p;
+        out(" together %.3e +- %.1e per round of %.0f ns\n", p.both, p.err, p.round_ns);
+        j.set("eps_both", p.both); j.set("eps_both_err", p.err); j.set("round_ns", p.round_ns);
         jw.push(j);
     }
 
     // ---------------------------------------------------------------- 3. deciding early against waiting
-    out("\n3. A step that waits for the merge outcome (a conditional gate): error of the outcome decided L rounds past its last edge (\"prefix\" above) plus the\n");
-    out("   idle rounds of n patches between the end of the merge and the decision, at the price of 2 (rounds measured, then the mean decode time of model P)\n");
+    out("\n3. A step that waits for the merge outcome (a conditional gate). Decided L rounds past its last edge (\"prefix\" above), the outcome is wrong more often than with batch\n");
+    out("   union-find, and n patches idle from the end of the merge until the decision (rounds measured, then the decode time of model P, mean over the shots). The cost of the\n");
+    out("   decision is the sum: errors added (paired: every row decodes the same shots) + n x the wait x the price of 2 +- both standard errors. It leaves out what no L changes:\n");
+    out("   batch union-find's own errors, which include the logical errors that the two patches collect in the d rounds before the merge\n");
     Json jd = Json::array();
     for (const auto& q : decisions) {
-        if (!price.count(q.d)) continue;
-        const auto [eps, eps_err] = price[q.d]; (void)eps_err;
-        out("   %s, %s, d = %d (batch: %.3e)\n      L   final   outcome wrong          wait, rounds   with the wait of n = 1 / 2 / 10 patches\n", q.op.c_str(), q.name.c_str(), q.d, double(q.batch) / double(q.shots));
-        Json j = Json::object(); j.set("op", q.op); j.set("name", q.name); j.set("d", q.d); j.set("batch_error", double(q.batch) / double(q.shots));
+        const auto it = price.find(q.d);
+        if (it == price.end()) continue;
+        const Price& pr = it->second;
+        const double before = 2 * q.d * (q.basis == 'Z' ? pr.z : pr.x);
+        out("   %s, %s, d = %d: batch wrong %s, of which about %.1e from the rounds before the merge\n", q.op.c_str(), q.name.c_str(), q.d, rate(q.batch, q.shots).c_str(), before);
+        out("      L   final   wrong                   errors added             wait, us (rounds)   cost with n = 1            n = 2                    n = 10\n");
+        Json j = Json::object(); j.set("op", q.op); j.set("name", q.name); j.set("d", q.d); j.set("shots", double(q.shots)); j.set("batch_errors", double(q.batch)); j.set("before_the_merge", before);
         Json at = Json::array();
         for (const auto& a : q.at) {
-            const double p = double(a.errors) / double(q.shots), w = std::max(a.wait_p, 0.0);
-            out("     %2d    %+3d    %.3e +- %.1e   %6.2f         %.3e / %.3e / %.3e\n", a.L, a.wait, p, sem(p, q.shots), w, p + eps * w, p + 2 * eps * w, p + 10 * eps * w);
-            Json o = Json::object(); o.set("look_ahead", a.L); o.set("final_after_merge_rounds", a.wait); o.set("error", p); o.set("error_sem", sem(p, q.shots)); o.set("wait_rounds", w);
-            o.set("with_wait_1", p + eps * w); o.set("with_wait_2", p + 2 * eps * w); o.set("with_wait_10", p + 10 * eps * w);
+            const double n = double(q.shots), added = double(a.worse - a.better) / n, added_se = std::sqrt(double(std::max(a.worse + a.better, 1L))) / n, w = a.wait_ns / pr.round_ns;
+            out("     %2d    %+3d    %-22s  %+.2e +- %.1e   %5.2f (%4.2f)     ", a.L, a.final, rate(a.errors, q.shots).c_str(), added, added_se, a.wait_ns / 1e3, w);
+            Json o = Json::object(); o.set("look_ahead", a.L); o.set("final_after_merge_rounds", a.final); o.set("errors", double(a.errors)); o.set("worse_than_batch", double(a.worse)); o.set("better_than_batch", double(a.better));
+            o.set("errors_added", added); o.set("errors_added_se", added_se); o.set("wait_ns", a.wait_ns); o.set("wait_rounds", w);
+            for (int patches : {1, 2, 10}) {
+                const double c = added + patches * pr.both * w, se = std::hypot(added_se, patches * pr.err * w);
+                out("  %.2e +- %.1e ", c, se);
+                o.set("cost_" + std::to_string(patches), c); o.set("cost_" + std::to_string(patches) + "_se", se);
+            }
+            out("\n");
             at.push(o);
         }
         j.set("decided", at);

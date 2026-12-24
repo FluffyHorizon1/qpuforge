@@ -3761,8 +3761,129 @@ static long record_distinct(const ShotRecord& r) {
     auto v = r.syndrome; std::sort(v.begin(), v.end());
     return long(std::unique(v.begin(), v.end()) - v.begin());
 }
+// A leaked qubit's readout is an assignment: it reads |1> whatever the frame says. Given that a measure qubit is leaked
+// at its readout, what the herald model says of the bit's own flip and of the two detectors the bit feeds, against the
+// sampler with leakage as the only noise and a herald on every leaked readout and on no other. Readouts with noiseless
+// value 0 that feed two detectors. The detectors are compared on shots with exactly one excitation, which is what the
+// model describes; det_tol is what an edge model can miss there (it takes consequences that exclude each other as
+// independent faults).
+static void check_leaked_readout(const char* name, const MemorySetup& M, long shots, std::uint64_t seed, double det_tol) {
+    const auto H = build_herald_model(M.frame, M.exp, M.is_data, *M.decoder, 8, 1e-3, 0.0);          // no edge pruned
+    const auto& uf = M.decoder->union_find();
+    auto F = M.frame;
+    F.p1 = 0; F.dqlr_err = 0;
+    for (auto& m : F.moments) { for (auto& o : m.ops) o.p = 0; m.ctrl2.clear(); m.zz.clear(); m.deco.clear(); }
+    const std::size_t ncl = std::size_t(F.nclbits), nq = std::size_t(F.n);
+    std::vector<std::vector<int>> dets_of(ncl);
+    for (std::size_t d = 0; d < M.exp.detectors.size(); ++d) for (int c : M.exp.detectors[d]) dets_of[std::size_t(c)].push_back(int(d));
+    // the model: the probability on the bit's own edge, and how often each of its detectors fires if the faults on the
+    // edges are independent
+    struct Row { bool on{false}; double own{0}, fire[2]{0, 0}; long n{0}, flips{0}, n1{0}, fired[2]{0, 0}; };
+    std::vector<Row> row(ncl);
+    double lo = 1, hi = 0;
+    for (const auto& m : F.moments) for (const auto& o : m.ops) {
+        if (o.op != Op::MEASURE || M.is_data[std::size_t(o.a)] || o.ref != 0) continue;
+        const std::size_t c = std::size_t(o.cbit); const auto& dd = dets_of[c];
+        if (dd.size() != 2 || H.prior[c] <= 0) continue;
+        Row& r = row[c]; r.on = true;
+        const int own = uf.edge_index(dd[0], dd[1]);
+        double sign[2] = {1, 1};
+        for (const auto& [e, q] : H.cond[c]) {
+            const auto& ed = uf.edge[std::size_t(e)];
+            if (e == own) r.own = q;
+            for (int k : {0, 1}) if (ed.u == dd[std::size_t(k)] || ed.v == dd[std::size_t(k)]) sign[k] *= 1 - 2 * q;
+        }
+        for (int k : {0, 1}) r.fire[k] = 0.5 * (1 - sign[k]);
+        lo = std::min(lo, r.own); hi = std::max(hi, r.own);
+    }
+    // which consequences would flip the leaked bit itself without leakage (the assignment replaces that flip): the chain
+    // carries the measured operator back through the circuit, the reference propagates every consequence forward
+    MemoryExperiment bitwise;
+    bitwise.detectors.resize(ncl);
+    for (std::size_t c = 0; c < ncl; ++c) bitwise.detectors[c] = {int(c)};
+    const auto LC = frame_detail::leak_chain(M.frame, M.is_data, 8, 1e-3);
+    const auto bits = fault_signatures(M.frame, bitwise, LC.req);
+    long replaced = 0, wrong = 0;
+    for (std::size_t c = 0; c < ncl; ++c) for (const auto& k : LC.cons[c]) {
+        const auto& d = LC.req[std::size_t(k.req)]; const auto& b = bits[std::size_t(k.req)].dets;
+        replaced += k.replaced; wrong += k.replaced != (!(d.kind == 1 && d.cbit == int(c)) && std::binary_search(b.begin(), b.end(), int(c)));
+    }
+    CHECK(wrong == 0 && replaced > 0 && H.unmoved_mass < 0.05 * H.kept_mass, "leaked readout, %s: %ld consequences would flip the leaked bit, %ld marked wrongly; %.1f of %.1f left on the edge without leakage",
+          name, replaced, wrong, H.unmoved_mass, H.kept_mass);
+    // a detector is the parity of its bits: a bit listed twice more leaves the experiment, and so the model, as it was
+    {
+        auto E2 = M.exp;
+        const std::size_t nd = E2.detectors.size();
+        long added = 0;
+        for (std::size_t c = 0; c < H.cond.size(); ++c) {
+            if (H.cond[c].empty()) continue;
+            auto& det = E2.detectors[dets_of[c].empty() || (c & 1) ? c % nd : std::size_t(dets_of[c][0])];   // one that has the bit, or any
+            det.push_back(int(c)); det.push_back(int(c)); ++added;
+        }
+        const auto H2 = build_herald_model(M.frame, E2, M.is_data, *M.decoder, 8, 1e-3, 0.0);
+        long differ = 0;
+        for (std::size_t c = 0; c < H.cond.size(); ++c) differ += H2.cond[c] != H.cond[c];
+        const bool same = differ == 0 && H2.prior == H.prior && H2.unmoved_mass == H.unmoved_mass && H2.dropped_mass == H.dropped_mass && H2.kept_mass == H.kept_mass;
+        CHECK(added > 50 && same, "leaked readout, %s: %ld bits listed twice more in a detector change the model for %ld bits (unmoved %.3f against %.3f)",
+              name, added, differ, H2.unmoved_mass, H.unmoved_mass);
+    }
+    HeraldSpec sure; sure.on = true; sure.fidelity = 1; sure.false_rate = 0;
+    std::vector<std::uint8_t> x(nq), z(nq), L(nq), flips(ncl);
+    std::vector<int> heralded;
+    for (long s = 0; s < shots; ++s) {
+        for (auto* v : {&x, &z, &L, &flips}) std::fill(v->begin(), v->end(), std::uint8_t(0));
+        heralded.clear();
+        long excitations = 0, heralds = 0, heralds_true = 0; double leak_d = 0, leak_m = 0;
+        frame_detail::ShotHooks h; h.herald = &sure; h.heralded = &heralded; h.heralds = &heralds; h.heralds_true = &heralds_true;
+        Xoshiro256 rng(frame_shot_seed(seed, std::uint64_t(s)));
+        frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, excitations, leak_d, leak_m, h);
+        for (int c : heralded) {
+            Row& r = row[std::size_t(c)];
+            if (!r.on) continue;
+            ++r.n; r.flips += flips[std::size_t(c)];
+            if (excitations != 1) continue;
+            ++r.n1;
+            for (int k : {0, 1}) { int v = 0; for (int b : M.exp.detectors[std::size_t(dets_of[std::size_t(c)][std::size_t(k)])]) v ^= flips[std::size_t(b)]; r.fired[k] += v; }
+        }
+    }
+    long readouts = 0, n = 0, n1 = 0; double off = 0, model[2] = {0, 0}, sampled[2] = {0, 0};
+    for (const auto& r : row) {
+        if (!r.on) continue;
+        ++readouts; n += r.n; n1 += r.n1;
+        if (r.n > 0) off = std::max(off, std::abs(r.own - double(r.flips) / double(r.n)));
+        for (int k : {0, 1}) { model[k] += double(r.n1) * r.fire[k]; sampled[k] += double(r.fired[k]); }
+    }
+    for (int k : {0, 1}) { model[k] /= double(std::max(n1, 1L)); sampled[k] /= double(std::max(n1, 1L)); }
+    std::printf("  leaked readout, %s: own flip %.6f to %.6f in the model over %ld readouts, at most %.1e from the sampled frequency (%ld leaked readouts); its two detectors fire with %.3f and %.3f in the model, %.3f and %.3f sampled\n",
+                name, lo, hi, readouts, off, n, model[0], model[1], sampled[0], sampled[1]);
+    CHECK(readouts > 50 && n > 1000 && off < 1e-9 && lo > 1 - 1e-9 && hi < 1 + 1e-9, "leaked readout, %s: own flip %.9f to %.9f over %ld readouts, %.2e from the sampler over %ld",
+          name, lo, hi, readouts, off, n);
+    CHECK(n1 > 500 && std::abs(model[0] - sampled[0]) < det_tol && std::abs(model[1] - sampled[1]) < det_tol, "leaked readout, %s: detectors fire with %.3f / %.3f, sampled %.3f / %.3f (%ld)",
+          name, model[0], model[1], sampled[0], sampled[1], n1);
+}
 static void test_herald_weights() {
     std::puts("[herald weights] weights derived from the leakage model: the model's leak probabilities against the sampler, logical gain against the fixed factors");
+    // the chain on a circuit with known answers. Data qubit 1 leaks at a gate, hands the leakage to measure qubit 0 at a
+    // CZ with transport 1/4, and the two meet again after qubit 0 is read. If qubit 0 is leaked at its readout, the
+    // leakage moved at the first CZ: qubit 1 came back randomised, and qubit 0 has no Z from it. At the second CZ the
+    // leakage stays with probability 3/4, and only then qubit 1 gets a Z (with probability 1/2).
+    {
+        FrameProgram F;
+        F.n = 2; F.nclbits = 1; F.leakage = true; F.leak_1q = 1e-3; F.transport = 0.25; F.seep_rate = {0.0, 0.0};
+        FrameProgram::FOp gate, cz, read;
+        gate.op = Op::SX; gate.a = 1; cz.op = Op::CZ; cz.a = 0; cz.b = 1; read.op = Op::MEASURE; read.a = 0; read.cbit = 0; read.ref = 0;
+        for (const auto& o : {gate, cz, read, cz}) { F.moments.emplace_back(); F.moments.back().ops.push_back(o); }
+        const auto LC = frame_detail::leak_chain(F, {0, 1}, 8, 1e-3);
+        using At = std::tuple<int, int, int>;                    // (moment, qubit, Pauli), or (moment, -1, 0) for the flipped bit
+        std::map<At, double> got;
+        for (const auto& k : LC.cons[0]) { const auto& d = LC.req[std::size_t(k.req)]; got[d.kind == 1 ? At{d.moment, -1, 0} : At{d.moment, d.q[0], d.P[0]}] += k.p; }
+        const std::map<At, double> want = {{At{1, 1, 1}, 0.5}, {At{1, 1, 3}, 0.5}, {At{2, -1, 0}, 1.0}, {At{3, 1, 3}, 0.375}, {At{3, 0, 1}, 0.125}, {At{3, 0, 3}, 0.125}};
+        double off = got.size() == want.size() ? 0.0 : 1.0;
+        for (const auto& [at, p] : want) off = std::max(off, got.count(at) ? std::abs(got[at] - p) : 1.0);
+        std::printf("  chain on two qubits, transport 0.25: leaked at the readout with probability %.2e; Z on the partner %.3f at a CZ where the leakage may stay, %.3f where it moved\n",
+                    LC.prior[0], got[At{3, 1, 3}], got[At{1, 0, 3}]);
+        CHECK(off < 1e-12 && std::abs(LC.prior[0] - 2.5e-4) < 1e-15, "chain on two qubits: %zu consequences, off by %.3g; prior %.6g", got.size(), off, LC.prior[0]);
+    }
     const auto D = surface_chip(5); const auto R = analyze(D);
     const auto nm = stressed_leakage(D, R, 2e-3);
     auto M = prepare_memory(D, R, nm, 10);
@@ -3785,6 +3906,7 @@ static void test_herald_weights() {
     CHECK(std::abs(model_true / mc_true - 1) < 0.05, "leak probability at readout: model %.4f vs sampled %.4f true heralds per shot", model_true, mc_true);
     CHECK(H.worst_unexplained < 0.05 && H.dropped_mass < 0.02 * H.kept_mass, "leakage chain: %.3f unexplained, %.2f of %.1f without an edge", H.worst_unexplained,
           H.dropped_mass, H.kept_mass);
+    check_leaked_readout("measure qubits leak", M, 20000, 517, 0.2);
     // 2. logical gain on the same syndromes, exact matching and union-find
     FrameRunOptions ub = blind, uf = fixed, ud = der; ub.method = uf.method = ud.method = DecodeMethod::UnionFind;
     const auto qb = run_memory_frame(M, shots, 515, ub), qf = run_memory_frame(M, shots, 515, uf), qd = run_memory_frame(M, shots, 515, ud);
@@ -3871,6 +3993,37 @@ static void test_dqlr_herald() {
           tb.leak_frac_data, tb.leak_frac_meas, db.leak_frac_data, db.leak_frac_meas);
     CHECK(10 * td.logical_errors < 7 * tb.logical_errors, "the heralds of transferred leakage do not lower the logical error by 30%% (%ld vs %ld)", td.logical_errors, tb.logical_errors);
     CHECK(Mt.herald_model.worst_unexplained < 0.01, "transfer: %.3f of a herald unexplained", Mt.herald_model.worst_unexplained);
+    // the heralded readout itself: with the reset alone the leakage reaches it from a data qubit at a CZ, with the
+    // transfer mostly from a removal pulse, whose data qubit returns randomised just before the round of that readout
+    {
+        auto nr = nm; nr.dqlr = false;
+        check_leaked_readout("data qubits leak, reset alone", prepare_memory(D, R, nr, 10), 40000, 617, 0.2);
+        check_leaked_readout("data qubits leak, DQLR that transfers", Mt, 20000, 617, 0.1);
+    }
+    // With the transfer every excitation is read exactly once: the pulse hands a data qubit's to a measure qubit, and the
+    // reset after the readout ends it. So the consequences the chain finds for each readout, weighted with the
+    // probability that its qubit is leaked and added up over the readouts, are the probabilities per shot of
+    // leak_faults (which combines them as independent faults: a difference of second order, 2e-3 here). Pulses that
+    // never fail and no seepage, which would end some excitations unread; first half of the memory, whose excitations
+    // are read before it ends.
+    {
+        auto F = Mt.frame;
+        F.dqlr_eff = 1; std::fill(F.seep_rate.begin(), F.seep_rate.end(), 0.0);
+        const auto LC = frame_detail::leak_chain(F, Mt.is_data, 8, 1e-6); const auto LF = frame_detail::leak_faults(F);
+        auto key = [](const frame_detail::FaultDesc& f) { return std::make_tuple(f.kind, f.kind == 0 ? f.moment : f.cbit, f.q[0], f.P[0]); };
+        std::map<std::tuple<int, int, int, int>, double> sum;
+        for (std::size_t c = 0; c < LC.cons.size(); ++c) for (const auto& k : LC.cons[c]) sum[key(LC.req[std::size_t(k.req)])] += LC.prior[c] * k.p;
+        int half = int(F.moments.size());                        // the first readout of round 5
+        for (std::size_t m = 0; m < F.moments.size(); ++m) for (const auto& o : F.moments[m].ops) if (o.op == Op::MEASURE && o.cbit / int(Mt.code.stabs.size()) == 5) half = std::min(half, int(m));
+        double least = 1e9, most = 0; long n = 0;
+        for (const auto& f : LF.req) {
+            if (f.moment >= half) continue;
+            const double ratio = sum[key(f)] / f.p;
+            least = std::min(least, ratio); most = std::max(most, ratio); ++n;
+        }
+        std::printf("  the chain summed over the readouts against leak_faults: %ld consequences of the first 5 rounds, ratio %.4f to %.4f\n", n, least, most);
+        CHECK(n > 1000 && least > 0.995 && most < 1.005, "chain against leak_faults: ratio %.5f to %.5f over %ld consequences", least, most, n);
+    }
     // transfer off: bit for bit the sampler of before (the flag alone changes nothing without DQLR)
     auto n0 = stressed_leakage(D, R, 2e-3), n1 = n0; n1.dqlr_transfer = true;
     ShotRecord x0, x1; FrameRunOptions o0, o1; o0.record = &x0; o1.record = &x1;

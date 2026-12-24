@@ -62,7 +62,8 @@ inline M2 RY(double t) { return {std::cos(t / 2), -std::sin(t / 2), std::sin(t /
 inline M2 RZ(double t) { return {std::exp(-I1 * (t / 2)), 0, 0, std::exp(I1 * (t / 2))}; }
 inline M2 P(double l) { return {1, 0, 0, std::exp(I1 * l)}; }
 inline M2 U3(double t, double p, double l) {
-    return {std::cos(t / 2), -std::exp(I1 * l) * std::sin(t / 2), std::exp(I1 * p) * std::sin(t / 2), std::exp(I1 * (p + l)) * std::cos(t / 2)};
+    const cplx ep = std::exp(I1 * p), el = std::exp(I1 * l);   // not exp(i (p + l)): the sum of two large angles is rounded, or overflows
+    return {std::cos(t / 2), -el * std::sin(t / 2), ep * std::sin(t / 2), ep * el * std::cos(t / 2)};
 }
 // sqrt(Y) and sqrt(W), W = (X+Y)/sqrt2 — the Google XEB single-qubit set
 inline M2 SY() { return RY(PI / 2); }

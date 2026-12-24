@@ -88,7 +88,7 @@ static const UsageBlock kUsageCommands[] = {
      "  qpuforge surgery [--op zz|xx|cnot] [--d 3,5] [--input 00|01|++|+-|..] [--readout Z|X] [--chip beta1|alpha1_v11]\n"
      "                [--shots N] [--seed S] [--merge-rounds R] [--pre R] [--post R] [--samples N] [--cache file]\n"
      "                [--gap G] [--shift S | --bus DEPTH] [--decoder separate|joint|uf|joint-uf|correlated|correlated-uf|all]\n"
-     "                [--hints filtered|unfiltered] [--decoder uf-stream [--window R] [--commit R] [--offset R] [--units K]]\n"
+     "                [--hints filtered|unfiltered] [--decoder uf-stream [--window R] [--commit R] [--offset R]]\n"
      "                [--decoder uf-parallel [--commit R] [--buffer R] [--seam R] [--units K]]\n"
      "                (--readout: cnot only; --pre 0 merges from the first round; --merge-rounds 0 = d rounds;\n"
      "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches;\n"
@@ -104,10 +104,11 @@ static const UsageBlock kUsageCommands[] = {
      "                all = these six on the same shots, with decode times\n"
      "                --decoder uf-stream: joint-uf over a sliding window of --window rounds (2 d), committing --commit (d);\n"
      "                the commit boundaries fall --offset rounds early (default: one right after the last edge that carries\n"
-     "                the merge outcome, which is then final soonest). uf-parallel: joint-uf in parallel windows, each\n"
-     "                committing --commit rounds with --buffer rounds on both sides, then the --seam rounds between them\n"
-     "                (default d each). Both next to joint-uf on the same shots, with the time at which each value is final:\n"
-     "                two cost models of a decoder with --units units (1), nothing synthesised\n"
+     "                the merge outcome, which is then final soonest; 0 where every value needs the readout, as in the CNOT).\n"
+     "                uf-parallel: joint-uf in parallel windows, each committing --commit rounds with --buffer rounds on both\n"
+     "                sides, then the --seam rounds between them (default d each), on --units decoder units (1). Both after\n"
+     "                joint-uf on the same shots, with the time at which each value is final on two decoder cost models\n"
+     "                (nothing synthesised)\n"
      "                --hints (two-pass decoders): which of the edges named by an edge of the first correction are made\n"
      "                cheaper. filtered (default) = those with a fired detector at an end (all, where none has one), never\n"
      "                two of them into the boundary or into one detector that did not fire, weighed against each other;\n"
@@ -1191,11 +1192,9 @@ static int cmd_surgery(const Args& a) {
     if (dsel != "uf-stream")
         for (const char* o : {"--window", "--offset"})
             if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-stream");
-    if (!windows)
-        for (const char* o : {"--commit", "--units"})
-            if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-stream or uf-parallel");
-    if (dsel != "uf-parallel")
-        for (const char* o : {"--buffer", "--seam"})
+    if (!windows && a.has("--commit")) throw UsageError("--commit needs --decoder uf-stream or uf-parallel");
+    if (dsel != "uf-parallel")   // sliding windows wait for one another, so a second decoder unit would stay idle
+        for (const char* o : {"--buffer", "--seam", "--units"})
             if (a.has(o)) throw UsageError(std::string(o) + " needs --decoder uf-parallel");
     if (dsel == "uf-stream")
         for (int d : ds) {   // the defaults follow the distance
@@ -1233,6 +1232,19 @@ static int cmd_surgery(const Args& a) {
         if (D.coupler.physical) calibrate_chip_cz(D, R, false, a.text("--cache"));
         const auto nm = noise_model(D, R);
         const auto M = prepare_surgery(D, R, nm, E, basis, correlated);
+        std::unique_ptr<StreamingUnionFind> S;   // built before the run: a layout too short for the graph stops here
+        if (windows) {
+            const int w = int(a.integer("--window", 2 * d)), c = int(a.integer("--commit", d)), b = int(a.integer("--buffer", d)), s = int(a.integer("--seam", d));
+            int span = 0;
+            for (const auto& e : M.jdem.edges) if (e.b >= 0) span = std::max(span, std::abs(M.view.detector_round[std::size_t(e.a)] - M.view.detector_round[std::size_t(e.b)]));
+            const std::string why = "at d = " + std::to_string(d) + " an edge of the operation's graph spans " + std::to_string(span) + " round" + (span == 1 ? "" : "s") + ", so ";
+            if (dsel == "uf-stream" && w - c < span)
+                throw std::runtime_error(why + "--window (" + std::to_string(w) + ") must exceed --commit (" + std::to_string(c) + ") by at least " + std::to_string(span));
+            if (dsel == "uf-parallel" && std::min({c, b, s}) < span)
+                throw std::runtime_error(why + "--commit (" + std::to_string(c) + "), --buffer (" + std::to_string(b) + ") and --seam (" + std::to_string(s) + ") must be at least " + std::to_string(span));
+            S = std::make_unique<StreamingUnionFind>(dsel == "uf-parallel" ? surgery_stream_decoder(M, ParallelWindows{c, b, s})
+                                                                           : surgery_stream_decoder(M, w, c, a.has("--offset") ? int(a.integer("--offset", 0)) : surgery_stream_offset(M, c)));
+        }
         const auto rs = run_surgery_decoders(M, shots, seed, modes, -1, copt);
         const auto& r = rs[0];
         std::printf("  %s, Pauli-frame Monte Carlo, %ld shots, %c-type detectors (%d), duration %.2f us\n", D.name.c_str(), shots, basis, r.n_detectors, r.total_ns / 1e3);
@@ -1257,13 +1269,7 @@ static int cmd_surgery(const Args& a) {
                 std::printf("    against %s on the same shots: %ld predictions differ; any wrong fixed in %ld shots, broken in %ld\n", surgery_decoder_name(rs[0].decoder), q.differ,
                             q.any_fixed, q.any_broken);
         }
-        if (windows) {
-            const int commit = int(a.integer("--commit", d));
-            const auto S = dsel == "uf-parallel" ? surgery_stream_decoder(M, ParallelWindows{commit, int(a.integer("--buffer", d)), int(a.integer("--seam", d))})
-                                                 : surgery_stream_decoder(M, int(a.integer("--window", 2 * d)), commit,
-                                                                          a.has("--offset") ? int(a.integer("--offset", 0)) : surgery_stream_offset(M, commit));
-            print_surgery_windows(M, S, D.t_readout_ns, shots, seed, int(a.integer("--units", 1)));
-        }
+        if (S) print_surgery_windows(M, *S, D.t_readout_ns, shots, seed, int(a.integer("--units", 1)));
     }
     return bad ? 3 : 0;
 }

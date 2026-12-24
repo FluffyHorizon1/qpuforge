@@ -132,7 +132,7 @@ qpuforge new chip.json --preset beta1                       # Beta-1 (distance 5
 qpuforge new chip.json --preset gamma1                      # Gamma-1 (distance 7, 97 qubits)
 qpuforge qec chip.json --basis both --rounds 14 --cache results/cz_cache.json   # memory in the Z and the X basis
 qpuforge surgery --op cnot --d 3,5 --input 00 --cache results/cz_cache.json     # lattice surgery (also --op zz, --op xx)
-qpuforge surgery --op zz --d 3 --gap 3 --decoder all --cache results/cz_cache.json   # through a routing strip, every decoder
+qpuforge surgery --op zz --d 3 --gap 3 --decoder all --cache results/cz_cache.json   # through a routing strip, the six decoders of a whole operation
 qpuforge surgery --op zz --d 3 --pre 3 --post 3 --decoder uf-stream --cache results/cz_cache.json   # in sliding windows: when the outcome is final
 qpuforge qec chip.json --bursts --cache results/cz_cache.json                   # + logical-error floor from impacts
 qpuforge synth-chip chip.json data.json --seed 3 --cache results/cz_cache.json  # virtual chip -> characterisation file

@@ -164,7 +164,7 @@ qpuforge_cli_test(surgery_bad_hints "qpuforge surgery: --hints expects filtered 
 qpuforge_cli_test(surgery_window_needs_stream "qpuforge surgery: --window needs --decoder uf-stream" surgery --decoder uf-parallel --window 6 --shots 0)
 qpuforge_cli_test(surgery_offset_needs_stream "qpuforge surgery: --offset needs --decoder uf-stream" surgery --decoder uf-parallel --offset 1 --shots 0)
 qpuforge_cli_test(surgery_commit_needs_windows "qpuforge surgery: --commit needs --decoder uf-stream or uf-parallel" surgery --decoder joint-uf --commit 2 --shots 0)
-qpuforge_cli_test(surgery_units_needs_windows "qpuforge surgery: --units needs --decoder uf-stream or uf-parallel" surgery --units 2 --shots 0)
+qpuforge_cli_test(surgery_units_needs_parallel "qpuforge surgery: --units needs --decoder uf-parallel" surgery --decoder uf-stream --units 2 --shots 0)
 qpuforge_cli_test(surgery_seam_needs_parallel "qpuforge surgery: --seam needs --decoder uf-parallel" surgery --decoder uf-stream --seam 2 --shots 0)
 qpuforge_cli_test(surgery_commit_below_window "qpuforge surgery: --commit \\(6\\) must be smaller than --window \\(6\\) at d = 3" surgery --d 5,3 --decoder uf-stream --commit 6 --shots 0)
 qpuforge_cli_test(surgery_offset_below_commit "qpuforge surgery: --offset \\(3\\) must be smaller than --commit \\(3\\) at d = 3" surgery --decoder uf-stream --offset 3 --shots 0)
@@ -240,7 +240,7 @@ qpuforge_cli_test(surgery_shift_and_bus "qpuforge surgery: --shift and --bus exc
 qpuforge_cli_test(surgery_cnot_bus "qpuforge surgery: --shift and --bus apply to --op zz and xx only" surgery --op cnot --bus 3 --shots 0)
 qpuforge_cli_test(surgery_shallow_band "qpuforge surgery: a route with bends needs a band at least 3 deep \\(gap >= 3\\) \\(--op zz --input 00\\)"
   surgery --shift 4 --shots 0)
-# runs that decode shots: every decoder choice once, and all of them on the same shots (in this order). They read a
+# runs that decode shots: the six choices that `all` runs, once each, and all of them on the same shots (in this order). They read a
 # copy of results/cz_cache.json (a full cache: nothing is calibrated and the copy is not rewritten).
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/results/cz_cache.json ${CLI_OUT}_surgery_cz_cache.json COPYONLY)
 qpuforge_cli_test(ok_surgery_decoders_all
@@ -271,6 +271,10 @@ qpuforge_cli_test(ok_surgery_stream_whole "sliding windows of 9 rounds committin
 qpuforge_cli_test(ok_surgery_parallel "parallel windows committing 2 rounds with 2 on both sides, seams of 3 rounds \\(par 2/2/3\\): 4 windows.* m_ZZ .*with 2 units at 250 MHz"
   surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-parallel --commit 2 --buffer 2 --seam 3 --units 2 --cache ${CLI_OUT}_surgery_cz_cache.json)
 set_tests_properties(cli_ok_surgery_stream cli_ok_surgery_stream_whole cli_ok_surgery_parallel PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|uncleared")
+# this graph has an edge over two rounds. A layout too short for it stops before the shots, with this command's option names
+qpuforge_cli_test(surgery_seam_too_short "error: at d = 3 an edge of the operation's graph spans 2 rounds, so --commit \\(3\\), --buffer \\(3\\) and --seam \\(1\\) must be at least 2"
+  surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-parallel --seam 1 --cache ${CLI_OUT}_surgery_cz_cache.json)
+set_tests_properties(cli_surgery_seam_too_short PROPERTIES FAIL_REGULAR_EXPRESSION "logical error")
 qpuforge_cli_test(ok_synth_chip "wrote .*cli_synth.json: 17 qubits"
   synth-chip ${CLI_CHIP} ${CLI_OUT}_synth.json --seed 1 --shots 50 --rounds 2 --z-only --hidden-dephasing-us 0 --cache ${CLI_OUT}_unused_cache.json)
 qpuforge_cli_test(ok_hwgate "wrote .*cli_gate.json"   # exit 3 (gate not passed) is ignored by the pass regex

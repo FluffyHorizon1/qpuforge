@@ -141,7 +141,10 @@ qpuforge surgery --op zz --d 3 --pre 3 --post 3 --shots 200000 --seed 7300 --dec
   `--buffer` and `--seam` change them. (`--seam` is the `gap` of `ParallelWindows`; `--gap` is the routing strip here.)
 - Without `--offset`, `surgery_stream_offset` puts a commit boundary right after the last edge that carries the merge
   outcome. If every value needs the readout, as in the CNOT, the offset is 0.
-- `--units` is the number of decoder units.
+- `--units` is the number of decoder units of the parallel layout. Sliding windows wait for one another, so a second
+  unit would stay idle, and `uf-stream` does not take the option.
+- A layout must fit the longest edge of the graph (see **Buffer** above). If it does not, the command stops before the
+  shots and names the options.
 - With the default schedule, one round before and after the merge, a window of 2d rounds holds a whole ZZ or XX
   measurement, and the command says so. `--pre` and `--post` add the rounds that make windows useful.
 - With the schedule and the seeds of the study the command prints the study's figures.
@@ -317,7 +320,8 @@ Test group `surgery_stream` (24 checks, about 3 s), on bare coupling graphs with
   existing decoders is byte-identical with and without the changes to `unionfind.hpp`.
 
 On the command line, CTest runs both window decoders on a ZZ measurement and checks the layout and the round and time at
-which the outcome is final, and it checks that a misplaced or impossible option is a usage error.
+which the outcome is final. It also checks the refusals: an option of another decoder or out of range is a usage error,
+and a layout too short for the graph stops before the shots.
 
 The study repeats two of them on every shot of every point: one window over the whole shot equals batch union-find,
 and every correction clears its syndrome.

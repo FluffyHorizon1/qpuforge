@@ -117,6 +117,8 @@ qpuforge_cli_test(bad_choice "qpuforge new: --arch expects fixed or tunable, got
   new ${CLI_OUT}.json --line 2 --arch tunabel)
 qpuforge_cli_test(bad_noise_source "qpuforge run: --off: 'contrl' is not one of .*\\(did you mean 'control'\\?\\)" run ${CLI_CHIP} ghz:3 --off zz,contrl)
 qpuforge_cli_test(bad_circuit "qpuforge run: circuit 'ghz:three': ghz:N needs a whole number N >= 1" run ${CLI_CHIP} ghz:three)
+# (a circuit file that the reader refuses is an error while running, exit status 2)
+qpuforge_cli_test(bad_circuit_file "error: qasm: h takes 1 qubit, got 2 in 'h q\\[0\\],q\\[1\\]'" run ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/h_two_operands.qasm)
 qpuforge_cli_test(repeated_option "qpuforge run: option '--traj' given more than once" run ${CLI_CHIP} ghz:3 --traj 2 --traj 3)
 qpuforge_cli_test(extra_argument "qpuforge analyze: unexpected argument 'extra.json'" analyze ${CLI_CHIP} extra.json)
 qpuforge_cli_test(missing_argument "qpuforge run: missing <circuit>" run ${CLI_CHIP})

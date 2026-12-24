@@ -6,8 +6,9 @@
 > slots of the 1150 µm row the worst T1 is 5.6× instead of 10.25×, and 15 of the 17 qubits miss 10×. The case for a
 > 1150 µm pitch rested on these figures and has to be made again.
 >
-> Still valid: the tuning mutual M and the flux reach, the amplitude rule for T1 (point 1 of "What the verification
-> found"), and the mechanisms under "Pitfalls". The tables and logs stay as the record of the study. They reproduce with the
+> Still valid: the amplitude rule for T1 (point 1 of "What the verification found") and the mechanisms under "Pitfalls".
+> The tuning mutual M and the flux reach hold for one film only. The top chip, which this note leaves out, lowers M: on a
+> 1050 µm study design from 1.40 to about 0.73 pH, that is from 0.74 to 1.4 mA for Φ0/2 (two separate solvers). The tables and logs stay as the record of the study. They reproduce with the
 > `layout.hpp` of `bf946a4`, not with the corrected one.
 
 Status: **study and handover note, December 2026. Nothing here is in the committed mask, cells, reviews or results, and

@@ -387,7 +387,9 @@ registered as expected failures until the corrected geometry lands (they pass on
 
 ## Not modelled / open
 
-- Full-wave electromagnetics of any part of the chip; the top chip and the bumps beyond the lumped estimates above.
+- Full-wave electromagnetics of any part of the chip; the top chip and the bumps beyond the lumped estimates above. The
+  top chip's ground lowers the tuning mutual M, on a 1050 µm study design from 1.40 to about 0.73 pH: the gate on I(Φ0/2)
+  holds for one film only, and a mask that passes it can miss the 2 mA with both chips.
 - The apertures of the solve window other than the owner's etch are clipped bounded holes: from a 300 to a 500 µm margin
   an own line's M_cm moves by up to 0.01 pH, a neighbour's pick-up by up to 0.025 pH.
 - Couplers other than the measure qubit's first along x and first along y in the line budget (above).

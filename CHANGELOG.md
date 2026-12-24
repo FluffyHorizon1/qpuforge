@@ -342,6 +342,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   for each the error per observable, the shots with any observable wrong, the shots that differ from, are fixed or are
   broken relative to the first decoder, and the decode time per shot. `SurgeryResult` gains `decoder`, `decode_ns`,
   `differ`, `any_fixed` and `any_broken`.
+- `surgery.hpp`, correlated union-find: `SurgeryDecoder::CorrelatedUF` and `decode_correlated`, the one two-pass
+  decoder behind it and `SurgeryDecoder::Correlated` (the second pass is a parameter). `CorrelatedOptions` holds the
+  rules for the edges that one first-pass edge names: `HintSupport` (an edge needs a fired detector at one of its
+  ends; a group in which no edge has one passes whole), `exclusive` (no two of them into one detector that did not
+  fire, or into the boundary) and `HintWeights` (weighed against the likeliest of them). Its other switches are
+  variants that the study measures and that are not the default: more than two passes, hints from every fully grown
+  edge of the first pass, softened hints. `CorrelatedOptions::unfiltered()` is the decoder before the rules.
+- `surgery.hpp`: `sweep_single_faults` and `sweep_fault_pairs` decode chosen faults with and without the hints, which
+  shows a loss of distance that a Monte Carlo run at the chip's own noise hides. `run_surgery_decoders` takes options
+  per decoder (`SurgeryDecoderSpec`), so one run compares several rules shot by shot, and `SurgeryResult::worse_than`
+  counts the shots that one decoder gets wrong and another right. `run_correlated_profile` counts the operations of
+  both passes and of the hint transfer between them, and prices them with `UFCostModel` (new members `hint_fixed`,
+  `hint_row`, `hint_pair`, `hint_kept`).
+- CLI: `qpuforge surgery --decoder correlated-uf` (also in `all`) and `--hints filtered|unfiltered` for the two-pass
+  decoders.
+- `examples/correlated_uf_study.cpp`, `results/correlated_uf_study.{txt,json}` and
+  `docs/design/correlated-union-find.md`.
+- Tests: group `correlated_uf` (63 checks, label `qec`) and 13 more checks in `surgery_joint` (84 now). The
+  thread-count determinism digest and the GPU sampler's test cover the new decoder (the GPU test has not run on a
+  device since). CLI guards for the two options, and a smoke run of the study (`smoke_correlated_uf_study`).
 - `surgery.hpp`, routing: `surgery_parity`, `surgery_cnot`, `surgery_experiment` and `surgery_cnot_reference` take a
   `gap` (odd, default 1). With `gap` > 1 the patches are joined through a routing strip, d wide and `gap` long, which
   is merged with both patches for the measurement and read out at the split. Strips are straight.
@@ -478,40 +498,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `materials apply --out` on a real design now, before the DFT bridge writes sidecars. Two `materials` checks (36 in the
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
-- `surgery.hpp`, correlated union-find: `SurgeryDecoder::CorrelatedUF` and `decode_correlated`, the one two-pass
-  decoder behind it and `SurgeryDecoder::Correlated` (the second pass is a parameter). `CorrelatedOptions` holds the
-  rules for the edges that one first-pass edge names: `HintSupport` (an edge needs a fired detector at one of its
-  ends; a group in which no edge has one passes whole), `exclusive` (no two of them into one detector that did not
-  fire, or into the boundary) and `HintWeights` (weighed against the likeliest of them). Its other switches are
-  variants that the study measures and that are not the default: more than two passes, hints from every fully grown
-  edge of the first pass, softened hints. `CorrelatedOptions::unfiltered()` is the decoder before the rules.
-- `surgery.hpp`: `sweep_single_faults` and `sweep_fault_pairs` decode chosen faults with and without the hints, which
-  shows a loss of distance that a Monte Carlo run at the chip's own noise hides. `run_surgery_decoders` takes options
-  per decoder (`SurgeryDecoderSpec`), so one run compares several rules shot by shot, and `SurgeryResult::worse_than`
-  counts the shots that one decoder gets wrong and another right. `run_correlated_profile` counts the operations of
-  both passes and of the hint transfer between them, and prices them with `UFCostModel` (new members `hint_fixed`,
-  `hint_row`, `hint_pair`, `hint_kept`).
-- CLI: `qpuforge surgery --decoder correlated-uf` (also in `all`) and `--hints filtered|unfiltered` for the two-pass
-  decoders.
-- `examples/correlated_uf_study.cpp`, `results/correlated_uf_study.{txt,json}` and
-  `docs/design/correlated-union-find.md`.
-- Tests: group `correlated_uf` (62 checks, label `qec`) and 13 more checks in `surgery_joint` (84 now). The
-  thread-count determinism digest and the GPU sampler's test cover the new decoder (the GPU test has not run on a
-  device since). CLI guards for the two options, and a smoke run of the study (`smoke_correlated_uf_study`).
-
 ### Fixed
-- Two-pass correlated decoding (`SurgeryDecoder::Correlated`, `qpuforge surgery --decoder correlated`): the edges that
-  one edge of the first correction names are alternatives, and all of them were made cheaper as if they were
-  independent. At d = 3 some single faults were then decoded wrongly that joint matching decodes rightly. With the
-  rules above no fault of the detector error model is, at any point of `results/correlated_uf_study.txt`. (Leakage is
-  not in that model. A single leakage event can still be decoded wrongly with hints and rightly without.)
-  `results/surgery_study.txt` was made with the earlier decoder and stands: `surgery_study` is pinned to it.
-- `run_surgery_decoders` timed every decoder on a shot straight after the decoders before it in the list had decoded
-  the same shot, so its time depended on its place in the list. Each decoder is now timed over blocks of shots on its
-  own. The decode times in `results/surgery_study.txt` are from before. What a joint matching
-  decoder saves over one per observable was 1.9–3.7× there and is 1.6–2.4× with the new timing
-  (`results/correlated_uf_study.txt`, section 1; for the XX measurement at d = 5 with Alpha-1 v1.1 physics 3.7× then,
-  2.1× now). README, ROADMAP and the Gamma-1 spec have the new figure.
 - CI: `coverage (gcc)` is kept under its 60-minute job timeout. On CI the job's ctest started the tests strictly one
   after another although it passed `-j$(nproc)`, so on a slow runner the Test step alone took about 57 minutes and the
   job was cancelled at the cap (#94 `ecdcb2f`, #97 `7090098`); #95 `eb402fb` took 49 minutes. The six slowest tests
@@ -593,6 +580,18 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that logical (5c, Limitations). The decoder bullets now give the ranges the study prints (the correlated decoder's
   d = 3 band and its decode-time ratio were misquoted), and the claim that the correlated decoder keeps its gain
   through strips is backed by the strip table.
+- Two-pass correlated decoding (`SurgeryDecoder::Correlated`, `qpuforge surgery --decoder correlated`): the edges that
+  one edge of the first correction names are alternatives, and all of them were made cheaper as if they were
+  independent. At d = 3 some single faults were then decoded wrongly that joint matching decodes rightly. With the
+  rules above no fault of the detector error model is, at any point of `results/correlated_uf_study.txt`. (Leakage is
+  not in that model. A single leakage event can still be decoded wrongly with hints and rightly without.)
+  `results/surgery_study.txt` was made with the earlier decoder and stands: `surgery_study` is pinned to it.
+- `run_surgery_decoders` timed every decoder on a shot straight after the decoders before it in the list had decoded
+  the same shot, so its time depended on its place in the list. Each decoder is now timed over blocks of shots on its
+  own. The decode times in `results/surgery_study.txt` are from before. What a joint matching
+  decoder saves over one per observable was 1.9–3.7× there and is 1.6–2.4× with the new timing
+  (`results/correlated_uf_study.txt`, section 1; for the XX measurement at d = 5 with Alpha-1 v1.1 physics 3.7× then,
+  2.1× now). README, ROADMAP and the Gamma-1 spec have the new figure.
 - ROADMAP: the fabrication yield of the "2 × d5 + routing" lattices was quoted as 98–99 % for every lattice; it had
   been run on three lattices at 0.5 % junction spread. Section 6 now runs it on every d = 5 lattice at 0.5 % and 2 %.
 - `qpuforge surgery`: inputs it cannot run (`--input 0`, mixed bases such as `0+`, a CNOT whose inputs leave no
@@ -719,6 +718,24 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
+  `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
+  `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
+- `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
+  `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
+  `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
+  out unchanged). GPU builds: the C interface `frame_gpu_abi.h` is at version 2 (herald fields, `qf_gpu_impact`, an
+  extra `qf_gpu_sample` argument); `frame_gpu::sample` takes optional `frame_gpu::Hooks`.
+- `layout.hpp`: the cell-level control-line budget of the reviews is `CellLineBudget` (was `LineBudget`; same members,
+  same `line_budget(D, R, S, mo)`, `line_budget_summary`, `line_budget_json` overloads); `LineBudget` is #28's chip-level
+  budget. `extract_capacitance` takes an optional `PanelSolution*` (was `excite` and `std::vector<PanelCharge>*`), as in #28.
+- `surgery.hpp`: `prepare_surgery` has a sixth parameter `correlated` (default `false`), `run_surgery_frame` a fourth
+  parameter `decoder` (default `SurgeryDecoder::Separate`), and `surgery_parity`, `surgery_cnot`, `surgery_experiment`
+  and `surgery_cnot_reference` a last parameter `gap` (default 1). Calls written for the earlier signatures compile
+  and give the same results. `SurgerySetup` and `SurgeryResult` have new members; `SurgerySetup` holds a
+  `std::unique_ptr` more and stays move-only. New names in `qpuforge`: `SurgeryFault`, `JointEdge`, `JointDEM`,
+  `SurgeryDecoder`, `build_joint_dem`, `surgery_faults`, `surgery_fault_signatures_of`, `surgery_decoder_name`,
+  `run_surgery_decoders`; `surgery_fault_signatures` has an overload taking a fault list.
 - `surgery.hpp`, two-pass decoding. **`SurgeryDecoder::Correlated` applies the hint rules of `CorrelatedOptions` by
   default**, so its failures differ from before on the same seed; `CorrelatedOptions::unfiltered()` gives the earlier
   decoder shot for shot. `run_surgery_decoders` and `run_surgery_frame` have a new last parameter `correlated` (a
@@ -737,24 +754,6 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
 - `qec.hpp`: `FaultSignature` (and `SurgeryFault` in `surgery.hpp`) has the new member `channel`, the number of the noise
   channel that the mechanism is an outcome of. The fault enumerations set it; two mechanisms with one number exclude
   each other. -1, the default, stands for a mechanism of its own.
-- `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
-  `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
-  `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
-- `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a new parameter `gpu` (default -1: on if
-  `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
-  `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
-  out unchanged). GPU builds: the C interface `frame_gpu_abi.h` is at version 2 (herald fields, `qf_gpu_impact`, an
-  extra `qf_gpu_sample` argument); `frame_gpu::sample` takes optional `frame_gpu::Hooks`.
-- `layout.hpp`: the cell-level control-line budget of the reviews is `CellLineBudget` (was `LineBudget`; same members,
-  same `line_budget(D, R, S, mo)`, `line_budget_summary`, `line_budget_json` overloads); `LineBudget` is #28's chip-level
-  budget. `extract_capacitance` takes an optional `PanelSolution*` (was `excite` and `std::vector<PanelCharge>*`), as in #28.
-- `surgery.hpp`: `prepare_surgery` has a sixth parameter `correlated` (default `false`), `run_surgery_frame` a fourth
-  parameter `decoder` (default `SurgeryDecoder::Separate`), and `surgery_parity`, `surgery_cnot`, `surgery_experiment`
-  and `surgery_cnot_reference` a last parameter `gap` (default 1). Calls written for the earlier signatures compile
-  and give the same results. `SurgerySetup` and `SurgeryResult` have new members; `SurgerySetup` holds a
-  `std::unique_ptr` more and stays move-only. New names in `qpuforge`: `SurgeryFault`, `JointEdge`, `JointDEM`,
-  `SurgeryDecoder`, `build_joint_dem`, `surgery_faults`, `surgery_fault_signatures_of`, `surgery_decoder_name`,
-  `run_surgery_decoders`; `surgery_fault_signatures` has an overload taking a fault list.
 - `compiler.hpp`: `CompileOptions` has a third member, `retime` (empty by default: `compile()` is unchanged for every
   caller that does not set it), and `ScheduledOp` is a new name in `qpuforge`.
 - `surgery.hpp`: `SurgerySchedule::just_in_time` (default `true`) changes the compiled schedule of every surgery

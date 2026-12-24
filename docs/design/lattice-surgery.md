@@ -477,33 +477,33 @@ mean decode time per shot on one thread (wall time, indicative only):
 
 | Operation (d = 5) | Separate matching | Joint matching | Joint union-find | Correlated matching | Correlated union-find |
 |---|---|---|---|---|---|
-| Alpha-1 v1.1, ZZ on \|00⟩ | 1.32 % (20 µs) | 1.32 % (6 µs) | 1.47 % (6 µs) | 0.93 % (73 µs) | 1.00 % (11 µs) |
-| Alpha-1 v1.1, CNOT on \|00⟩ | 4.43 % (85 µs) | 4.43 % (34 µs) | 4.77 % (19 µs) | 2.59 % (490 µs) | 2.80 % (40 µs) |
-| Beta-1, ZZ on \|00⟩ | 0.27 % (11 µs) | 0.27 % (4 µs) | 0.29 % (4 µs) | 0.20 % (30 µs) | 0.21 % (7 µs) |
-| Beta-1, XX on \|++⟩ | 0.28 % (10 µs) | 0.28 % (4 µs) | 0.30 % (4 µs) | 0.15 % (29 µs) | 0.17 % (6 µs) |
-| Beta-1, CNOT on \|00⟩ | 0.62 % (33 µs) | 0.62 % (13 µs) | 0.66 % (11 µs) | 0.40 % (154 µs) | 0.41 % (19 µs) |
-| Beta-1, CNOT on \|++⟩ | 0.63 % (31 µs) | 0.63 % (12 µs) | 0.69 % (11 µs) | 0.37 % (153 µs) | 0.39 % (18 µs) |
+| Alpha-1 v1.1, ZZ on \|00⟩ | 1.32 % (32 µs) | 1.32 % (9 µs) | 1.47 % (8 µs) | 0.93 % (112 µs) | 1.00 % (16 µs) |
+| Alpha-1 v1.1, CNOT on \|00⟩ | 4.43 % (119 µs) | 4.43 % (52 µs) | 4.77 % (28 µs) | 2.59 % (691 µs) | 2.80 % (61 µs) |
+| Beta-1, ZZ on \|00⟩ | 0.27 % (16 µs) | 0.27 % (5 µs) | 0.29 % (5 µs) | 0.20 % (44 µs) | 0.21 % (9 µs) |
+| Beta-1, XX on \|++⟩ | 0.28 % (16 µs) | 0.28 % (5 µs) | 0.30 % (5 µs) | 0.15 % (45 µs) | 0.17 % (9 µs) |
+| Beta-1, CNOT on \|00⟩ | 0.62 % (50 µs) | 0.62 % (22 µs) | 0.66 % (18 µs) | 0.40 % (251 µs) | 0.41 % (32 µs) |
+| Beta-1, CNOT on \|++⟩ | 0.63 % (48 µs) | 0.63 % (21 µs) | 0.69 % (19 µs) | 0.37 % (249 µs) | 0.39 % (32 µs) |
 
 - **Joint matching gives the same prediction as the separate decoders in every one of the 1,600,000 shots** (16
   points, both chips, d = 3 and 5). The reason is in the model: no edge of these 16 joint graphs has mechanisms with
   different observable masks (with the joining qubits prepared as soon as possible, one or two edges at d = 3 had, with
   a total probability below 1e-7). The disagreement on ties that the PR #21 note expected does not occur at these
   sizes. What joint decoding buys here is consistency by construction and time: one matching instead of two or three,
-  1.9–3.3× less decode time.
+  2.1–3.5× less decode time.
 - Joint and separate union-find also agree shot for shot. Union-find gets some observable wrong 1.01–1.12 times as
   often as matching.
 - **Correlated matching lowers "any observable wrong" to 0.54–0.86 of joint matching**: 0.79–0.86 at d = 3 and
   0.54–0.74 at d = 5. With Beta-1 physics at d = 5 a CNOT on |00⟩ goes from 0.62 % to 0.40 % (341 shots fixed, 120
   broken, of 100,000). The gain grows with distance, as expected when the decoder uses more of the information.
-- **Its cost: 6–16 times the decode time of joint matching** (d = 5 CNOT with Beta-1 physics: 154 µs per shot against
-  13.1 µs; with Alpha-1 v1.1 physics 490 µs against 34 µs). The second pass rebuilds shortest paths over the defects and
+- **Its cost: 7–15 times the decode time of joint matching** (d = 5 CNOT with Beta-1 physics: 251 µs per shot against
+  21.8 µs; with Alpha-1 v1.1 physics 691 µs against 52 µs). The second pass rebuilds shortest paths over the defects and
   the ends of every re-weighted edge for each shot. As it stands it is an offline reference, not a real-time
   candidate: a 12-round CNOT lasts 9 µs.
 - **Correlated union-find keeps most of that gain with no matching at all.** It gets some observable wrong 0.56–0.86
   times as often as joint union-find, and 1.02–1.09 times as often as correlated matching (d = 5 CNOT on |00⟩ with
   Beta-1 physics: 0.41 %, against 0.66 % for joint union-find and 0.40 % for correlated matching). In software it
-  takes 1.5–2.2 times the time of joint union-find and is 2.1–12.8 times faster than correlated matching (Beta-1,
-  d = 5 CNOT: 19 µs against 154 µs). What it would cost in hardware is in the next subsection.
+  takes 1.7–2.2 times the time of joint union-find and is 1.9–11.8 times faster than correlated matching (Beta-1,
+  d = 5 CNOT: 32 µs against 251 µs). What it would cost in hardware is in the next subsection.
 
 ### Union-find decoders on a hardware cost model
 
@@ -742,7 +742,7 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   with the patches' orders and the U buses 3 and 4 deep) has at least one, since the two faults of a cycle of length 2
   flip the same detectors and different observables; the study does not count mixed edges in 5c and 5d.
 - The correlated decoders' first pass is union-find, not matching; weights are lowered and never raised; the edge
-  masks are not updated. Correlated matching is 6–16 times slower than joint matching (see Results). The cycle counts
+  masks are not updated. Correlated matching is 7–15 times slower than joint matching (see Results). The cycle counts
   of correlated union-find are those of the software decoder under the two stated cost models: nothing was synthesised,
   and the re-weighting cost (one cycle per table entry) is an assumption.
 - Mechanisms that flip more than two decoded detectors stay out of every graph. With the joining qubits prepared just

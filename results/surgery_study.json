@@ -1,15 +1,15 @@
 {
   "schema": "qpuforge-surgery-study",
   "provenance": {
-    "source_commit": "852f2248fbc01333d20a1e1b8be7c2cebde24434",
+    "source_commit": "2070311997881f95e8c6773468baa6e7059228b9",
     "source_tree_dirty": false,
     "compiler": "g++ 13.3.0",
     "openmp_threads": 4,
-    "date_utc": "2026-12-18T02:53:35Z",
+    "date_utc": "2026-12-24T02:34:23Z",
     "seeds": "frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X; tableau check seed 77; routing strips: 3000 + 100 d + 10 k + strip length, k = 4 ZZ |++>, 5 XX |00>; merged rounds: 5000 + 100 d + 10 k + merged rounds (d merged rounds: the routing seed); routes with bends: 7000 + 1000 r + 100 d + 10 k + depth, r = 1 S, 2 U, 3 S with the patches' CZ orders, 4 U with the patches' CZ orders, k = 0 ZZ |00>, 1 ZZ |++>, 2 XX |00> (straight strips: the routing seed); fabrication Monte Carlo seed 7",
     "cz_model_version": 4,
-    "cz_cache": "study6_out/cz_cache.json",
-    "arguments": "100000 --out study6_out",
+    "cz_cache": "results/cz_cache.json",
+    "arguments": "100000",
     "smoke": false
   },
   "shots": 100000,
@@ -641,7 +641,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 450, 450, 1564, 1804],
-          "decode_ns_per_shot": 970.51192
+          "decode_ns_per_shot": 1660.75026
         },
         {
           "decoder": "joint matching",
@@ -657,7 +657,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 450, 450, 1564, 1804],
-          "decode_ns_per_shot": 508.56582
+          "decode_ns_per_shot": 783.23765
         },
         {
           "decoder": "separate union-find",
@@ -673,7 +673,7 @@
           "any_wrong_fixed": 132,
           "any_wrong_broken": 291,
           "differs_from": [450, 450, 0, 0, 1837, 1683],
-          "decode_ns_per_shot": 2343.5867
+          "decode_ns_per_shot": 4041.08297
         },
         {
           "decoder": "joint union-find",
@@ -689,7 +689,7 @@
           "any_wrong_fixed": 132,
           "any_wrong_broken": 291,
           "differs_from": [450, 450, 0, 0, 1837, 1683],
-          "decode_ns_per_shot": 652.09378
+          "decode_ns_per_shot": 1079.48953
         },
         {
           "decoder": "correlated joint matching",
@@ -705,7 +705,7 @@
           "any_wrong_fixed": 1061,
           "any_wrong_broken": 429,
           "differs_from": [1564, 1564, 1837, 1837, 0, 373],
-          "decode_ns_per_shot": 3691.77504
+          "decode_ns_per_shot": 5675.87532
         },
         {
           "decoder": "correlated joint union-find",
@@ -721,7 +721,7 @@
           "any_wrong_fixed": 1112,
           "any_wrong_broken": 601,
           "differs_from": [1804, 1804, 1683, 1683, 373, 0],
-          "decode_ns_per_shot": 1405.34595
+          "decode_ns_per_shot": 2218.63498
         }
       ]
     },
@@ -776,7 +776,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 359, 359, 1479, 1676],
-          "decode_ns_per_shot": 1039.55869
+          "decode_ns_per_shot": 1466.63696
         },
         {
           "decoder": "joint matching",
@@ -792,7 +792,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 359, 359, 1479, 1676],
-          "decode_ns_per_shot": 491.69791
+          "decode_ns_per_shot": 687.58204
         },
         {
           "decoder": "separate union-find",
@@ -808,7 +808,7 @@
           "any_wrong_fixed": 99,
           "any_wrong_broken": 238,
           "differs_from": [359, 359, 0, 0, 1699, 1595],
-          "decode_ns_per_shot": 2630.85337
+          "decode_ns_per_shot": 3959.43737
         },
         {
           "decoder": "joint union-find",
@@ -824,7 +824,7 @@
           "any_wrong_fixed": 99,
           "any_wrong_broken": 238,
           "differs_from": [359, 359, 0, 0, 1699, 1595],
-          "decode_ns_per_shot": 748.22117
+          "decode_ns_per_shot": 1043.24445
         },
         {
           "decoder": "correlated joint matching",
@@ -840,7 +840,7 @@
           "any_wrong_fixed": 977,
           "any_wrong_broken": 435,
           "differs_from": [1479, 1479, 1699, 1699, 0, 349],
-          "decode_ns_per_shot": 3784.1937
+          "decode_ns_per_shot": 5354.28923
         },
         {
           "decoder": "correlated joint union-find",
@@ -856,7 +856,7 @@
           "any_wrong_fixed": 1018,
           "any_wrong_broken": 584,
           "differs_from": [1676, 1676, 1595, 1595, 349, 0],
-          "decode_ns_per_shot": 1509.02839
+          "decode_ns_per_shot": 2092.79543
         }
       ]
     },
@@ -909,7 +909,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 668, 668, 4635, 5000],
-          "decode_ns_per_shot": 4753.7788
+          "decode_ns_per_shot": 7273.33062
         },
         {
           "decoder": "joint matching",
@@ -924,7 +924,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 668, 668, 4635, 5000],
-          "decode_ns_per_shot": 2413.37532
+          "decode_ns_per_shot": 3473.59
         },
         {
           "decoder": "separate union-find",
@@ -939,7 +939,7 @@
           "any_wrong_fixed": 224,
           "any_wrong_broken": 411,
           "differs_from": [668, 668, 0, 0, 4982, 4857],
-          "decode_ns_per_shot": 6208.43097
+          "decode_ns_per_shot": 8884.10712
         },
         {
           "decoder": "joint union-find",
@@ -954,7 +954,7 @@
           "any_wrong_fixed": 224,
           "any_wrong_broken": 411,
           "differs_from": [668, 668, 0, 0, 4982, 4857],
-          "decode_ns_per_shot": 2397.82941
+          "decode_ns_per_shot": 3325.15829
         },
         {
           "decoder": "correlated joint matching",
@@ -969,7 +969,7 @@
           "any_wrong_fixed": 3001,
           "any_wrong_broken": 1477,
           "differs_from": [4635, 4635, 4982, 4982, 0, 730],
-          "decode_ns_per_shot": 16064.96587
+          "decode_ns_per_shot": 22753.06424
         },
         {
           "decoder": "correlated joint union-find",
@@ -984,7 +984,7 @@
           "any_wrong_fixed": 3091,
           "any_wrong_broken": 1727,
           "differs_from": [5000, 5000, 4857, 4857, 730, 0],
-          "decode_ns_per_shot": 4691.59531
+          "decode_ns_per_shot": 6659.80061
         }
       ]
     },
@@ -1037,7 +1037,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 530, 530, 4386, 4671],
-          "decode_ns_per_shot": 4884.31174
+          "decode_ns_per_shot": 6893.21595
         },
         {
           "decoder": "joint matching",
@@ -1052,7 +1052,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 530, 530, 4386, 4671],
-          "decode_ns_per_shot": 2449.40592
+          "decode_ns_per_shot": 3288.16352
         },
         {
           "decoder": "separate union-find",
@@ -1067,7 +1067,7 @@
           "any_wrong_fixed": 149,
           "any_wrong_broken": 351,
           "differs_from": [530, 530, 0, 0, 4680, 4552],
-          "decode_ns_per_shot": 7047.37907
+          "decode_ns_per_shot": 8801.15708
         },
         {
           "decoder": "joint union-find",
@@ -1082,7 +1082,7 @@
           "any_wrong_fixed": 149,
           "any_wrong_broken": 351,
           "differs_from": [530, 530, 0, 0, 4680, 4552],
-          "decode_ns_per_shot": 2871.84628
+          "decode_ns_per_shot": 3387.63858
         },
         {
           "decoder": "correlated joint matching",
@@ -1097,7 +1097,7 @@
           "any_wrong_fixed": 2842,
           "any_wrong_broken": 1388,
           "differs_from": [4386, 4386, 4680, 4680, 0, 623],
-          "decode_ns_per_shot": 16975.03694
+          "decode_ns_per_shot": 23443.16554
         },
         {
           "decoder": "correlated joint union-find",
@@ -1112,7 +1112,7 @@
           "any_wrong_fixed": 2893,
           "any_wrong_broken": 1605,
           "differs_from": [4671, 4671, 4552, 4552, 623, 0],
-          "decode_ns_per_shot": 5060.48475
+          "decode_ns_per_shot": 6692.46338
         }
       ]
     },
@@ -1167,7 +1167,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 344, 344, 845, 944],
-          "decode_ns_per_shot": 19853.70025
+          "decode_ns_per_shot": 32194.96118
         },
         {
           "decoder": "joint matching",
@@ -1183,7 +1183,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 344, 344, 845, 944],
-          "decode_ns_per_shot": 6042.15305
+          "decode_ns_per_shot": 9160.11403
         },
         {
           "decoder": "separate union-find",
@@ -1199,7 +1199,7 @@
           "any_wrong_fixed": 90,
           "any_wrong_broken": 243,
           "differs_from": [344, 344, 0, 0, 1028, 952],
-          "decode_ns_per_shot": 21458.27193
+          "decode_ns_per_shot": 30183.69101
         },
         {
           "decoder": "joint union-find",
@@ -1215,7 +1215,7 @@
           "any_wrong_fixed": 90,
           "any_wrong_broken": 243,
           "differs_from": [344, 344, 0, 0, 1028, 952],
-          "decode_ns_per_shot": 5922.13023
+          "decode_ns_per_shot": 8171.21003
         },
         {
           "decoder": "correlated joint matching",
@@ -1231,7 +1231,7 @@
           "any_wrong_fixed": 613,
           "any_wrong_broken": 222,
           "differs_from": [845, 845, 1028, 1028, 0, 216],
-          "decode_ns_per_shot": 73370.14393
+          "decode_ns_per_shot": 112449.66788
         },
         {
           "decoder": "correlated joint union-find",
@@ -1247,7 +1247,7 @@
           "any_wrong_fixed": 626,
           "any_wrong_broken": 303,
           "differs_from": [944, 944, 952, 952, 216, 0],
-          "decode_ns_per_shot": 11247.09716
+          "decode_ns_per_shot": 16484.78683
         }
       ]
     },
@@ -1302,7 +1302,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 347, 347, 922, 1026],
-          "decode_ns_per_shot": 20446.04373
+          "decode_ns_per_shot": 35055.66584
         },
         {
           "decoder": "joint matching",
@@ -1318,7 +1318,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 347, 347, 922, 1026],
-          "decode_ns_per_shot": 6253.32694
+          "decode_ns_per_shot": 9938.54316
         },
         {
           "decoder": "separate union-find",
@@ -1334,7 +1334,7 @@
           "any_wrong_fixed": 98,
           "any_wrong_broken": 239,
           "differs_from": [347, 347, 0, 0, 1117, 1021],
-          "decode_ns_per_shot": 22664.65372
+          "decode_ns_per_shot": 33828.20178
         },
         {
           "decoder": "joint union-find",
@@ -1350,7 +1350,7 @@
           "any_wrong_fixed": 98,
           "any_wrong_broken": 239,
           "differs_from": [347, 347, 0, 0, 1117, 1021],
-          "decode_ns_per_shot": 6189.05101
+          "decode_ns_per_shot": 8988.48993
         },
         {
           "decoder": "correlated joint matching",
@@ -1366,7 +1366,7 @@
           "any_wrong_fixed": 685,
           "any_wrong_broken": 224,
           "differs_from": [922, 922, 1117, 1117, 0, 246],
-          "decode_ns_per_shot": 74796.33055
+          "decode_ns_per_shot": 117263.54898
         },
         {
           "decoder": "correlated joint union-find",
@@ -1382,7 +1382,7 @@
           "any_wrong_fixed": 706,
           "any_wrong_broken": 303,
           "differs_from": [1026, 1026, 1021, 1021, 246, 0],
-          "decode_ns_per_shot": 11709.84215
+          "decode_ns_per_shot": 18178.9235
         }
       ]
     },
@@ -1435,7 +1435,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 1062, 1062, 3329, 3590],
-          "decode_ns_per_shot": 85082.64724
+          "decode_ns_per_shot": 118955.71831
         },
         {
           "decoder": "joint matching",
@@ -1450,7 +1450,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 1062, 1062, 3329, 3590],
-          "decode_ns_per_shot": 34205.48636
+          "decode_ns_per_shot": 51819.37663
         },
         {
           "decoder": "separate union-find",
@@ -1465,7 +1465,7 @@
           "any_wrong_fixed": 348,
           "any_wrong_broken": 691,
           "differs_from": [1062, 1062, 0, 0, 3785, 3658],
-          "decode_ns_per_shot": 45956.61556
+          "decode_ns_per_shot": 66932.92227
         },
         {
           "decoder": "joint union-find",
@@ -1480,7 +1480,7 @@
           "any_wrong_fixed": 348,
           "any_wrong_broken": 691,
           "differs_from": [1062, 1062, 0, 0, 3785, 3658],
-          "decode_ns_per_shot": 18910.85663
+          "decode_ns_per_shot": 27963.64898
         },
         {
           "decoder": "correlated joint matching",
@@ -1495,7 +1495,7 @@
           "any_wrong_fixed": 2568,
           "any_wrong_broken": 727,
           "differs_from": [3329, 3329, 3785, 3785, 0, 588],
-          "decode_ns_per_shot": 489816.51769
+          "decode_ns_per_shot": 690934.29202
         },
         {
           "decoder": "correlated joint union-find",
@@ -1510,7 +1510,7 @@
           "any_wrong_fixed": 2593,
           "any_wrong_broken": 959,
           "differs_from": [3590, 3590, 3658, 3658, 588, 0],
-          "decode_ns_per_shot": 40015.759
+          "decode_ns_per_shot": 60921.069
         }
       ]
     },
@@ -1563,7 +1563,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 991, 991, 3270, 3516],
-          "decode_ns_per_shot": 78213.01702
+          "decode_ns_per_shot": 113365.21595
         },
         {
           "decoder": "joint matching",
@@ -1578,7 +1578,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 991, 991, 3270, 3516],
-          "decode_ns_per_shot": 30877.66711
+          "decode_ns_per_shot": 48563.50022
         },
         {
           "decoder": "separate union-find",
@@ -1593,7 +1593,7 @@
           "any_wrong_fixed": 311,
           "any_wrong_broken": 659,
           "differs_from": [991, 991, 0, 0, 3718, 3597],
-          "decode_ns_per_shot": 42653.61403
+          "decode_ns_per_shot": 63991.47422
         },
         {
           "decoder": "joint union-find",
@@ -1608,7 +1608,7 @@
           "any_wrong_fixed": 311,
           "any_wrong_broken": 659,
           "differs_from": [991, 991, 0, 0, 3718, 3597],
-          "decode_ns_per_shot": 18500.84094
+          "decode_ns_per_shot": 28009.87634
         },
         {
           "decoder": "correlated joint matching",
@@ -1623,7 +1623,7 @@
           "any_wrong_fixed": 2505,
           "any_wrong_broken": 727,
           "differs_from": [3270, 3270, 3718, 3718, 0, 574],
-          "decode_ns_per_shot": 490151.29502
+          "decode_ns_per_shot": 709848.28013
         },
         {
           "decoder": "correlated joint union-find",
@@ -1638,7 +1638,7 @@
           "any_wrong_fixed": 2536,
           "any_wrong_broken": 935,
           "differs_from": [3516, 3516, 3597, 3597, 574, 0],
-          "decode_ns_per_shot": 38232.70585
+          "decode_ns_per_shot": 60112.87965
         }
       ]
     },
@@ -1693,7 +1693,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 132, 132, 481, 540],
-          "decode_ns_per_shot": 663.6821
+          "decode_ns_per_shot": 1199.3668
         },
         {
           "decoder": "joint matching",
@@ -1709,7 +1709,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 132, 132, 481, 540],
-          "decode_ns_per_shot": 293.4623
+          "decode_ns_per_shot": 484.01286
         },
         {
           "decoder": "separate union-find",
@@ -1725,7 +1725,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 90,
           "differs_from": [132, 132, 0, 0, 544, 493],
-          "decode_ns_per_shot": 2171.06167
+          "decode_ns_per_shot": 3956.42906
         },
         {
           "decoder": "joint union-find",
@@ -1741,7 +1741,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 90,
           "differs_from": [132, 132, 0, 0, 544, 493],
-          "decode_ns_per_shot": 655.36473
+          "decode_ns_per_shot": 1032.81183
         },
         {
           "decoder": "correlated joint matching",
@@ -1757,7 +1757,7 @@
           "any_wrong_fixed": 341,
           "any_wrong_broken": 128,
           "differs_from": [481, 481, 544, 544, 0, 104],
-          "decode_ns_per_shot": 2041.77218
+          "decode_ns_per_shot": 3503.60333
         },
         {
           "decoder": "correlated joint union-find",
@@ -1773,7 +1773,7 @@
           "any_wrong_fixed": 352,
           "any_wrong_broken": 176,
           "differs_from": [540, 540, 493, 493, 104, 0],
-          "decode_ns_per_shot": 954.35112
+          "decode_ns_per_shot": 1815.30498
         }
       ]
     },
@@ -1828,7 +1828,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 173, 173, 460, 564],
-          "decode_ns_per_shot": 609.71144
+          "decode_ns_per_shot": 1051.39257
         },
         {
           "decoder": "joint matching",
@@ -1844,7 +1844,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 173, 173, 460, 564],
-          "decode_ns_per_shot": 274.15302
+          "decode_ns_per_shot": 454.71616
         },
         {
           "decoder": "separate union-find",
@@ -1860,7 +1860,7 @@
           "any_wrong_fixed": 57,
           "any_wrong_broken": 111,
           "differs_from": [173, 173, 0, 0, 564, 472],
-          "decode_ns_per_shot": 2009.02631
+          "decode_ns_per_shot": 3426.04381
         },
         {
           "decoder": "joint union-find",
@@ -1876,7 +1876,7 @@
           "any_wrong_fixed": 57,
           "any_wrong_broken": 111,
           "differs_from": [173, 173, 0, 0, 564, 472],
-          "decode_ns_per_shot": 564.44189
+          "decode_ns_per_shot": 939.89563
         },
         {
           "decoder": "correlated joint matching",
@@ -1892,7 +1892,7 @@
           "any_wrong_fixed": 323,
           "any_wrong_broken": 126,
           "differs_from": [460, 460, 564, 564, 0, 144],
-          "decode_ns_per_shot": 2109.40844
+          "decode_ns_per_shot": 3352.67004
         },
         {
           "decoder": "correlated joint union-find",
@@ -1908,7 +1908,7 @@
           "any_wrong_fixed": 354,
           "any_wrong_broken": 199,
           "differs_from": [564, 564, 472, 472, 144, 0],
-          "decode_ns_per_shot": 999.26586
+          "decode_ns_per_shot": 1687.67025
         }
       ]
     },
@@ -1961,7 +1961,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 213, 213, 1377, 1495],
-          "decode_ns_per_shot": 2187.49887
+          "decode_ns_per_shot": 4176.79018
         },
         {
           "decoder": "joint matching",
@@ -1976,7 +1976,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 213, 213, 1377, 1495],
-          "decode_ns_per_shot": 1171.38378
+          "decode_ns_per_shot": 1857.74512
         },
         {
           "decoder": "separate union-find",
@@ -1991,7 +1991,7 @@
           "any_wrong_fixed": 68,
           "any_wrong_broken": 140,
           "differs_from": [213, 213, 0, 0, 1497, 1413],
-          "decode_ns_per_shot": 4571.72125
+          "decode_ns_per_shot": 7200.2763
         },
         {
           "decoder": "joint union-find",
@@ -2006,7 +2006,7 @@
           "any_wrong_fixed": 68,
           "any_wrong_broken": 140,
           "differs_from": [213, 213, 0, 0, 1497, 1413],
-          "decode_ns_per_shot": 1814.89783
+          "decode_ns_per_shot": 2671.42974
         },
         {
           "decoder": "correlated joint matching",
@@ -2021,7 +2021,7 @@
           "any_wrong_fixed": 899,
           "any_wrong_broken": 458,
           "differs_from": [1377, 1377, 1497, 1497, 0, 201],
-          "decode_ns_per_shot": 7501.53281
+          "decode_ns_per_shot": 12343.49415
         },
         {
           "decoder": "correlated joint union-find",
@@ -2036,7 +2036,7 @@
           "any_wrong_fixed": 924,
           "any_wrong_broken": 547,
           "differs_from": [1495, 1495, 1413, 1413, 201, 0],
-          "decode_ns_per_shot": 2942.13155
+          "decode_ns_per_shot": 4744.8319
         }
       ]
     },
@@ -2089,7 +2089,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 135, 135, 1223, 1305],
-          "decode_ns_per_shot": 2118.00208
+          "decode_ns_per_shot": 3807.11829
         },
         {
           "decoder": "joint matching",
@@ -2104,7 +2104,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 135, 135, 1223, 1305],
-          "decode_ns_per_shot": 1104.22652
+          "decode_ns_per_shot": 1679.02244
         },
         {
           "decoder": "separate union-find",
@@ -2119,7 +2119,7 @@
           "any_wrong_fixed": 47,
           "any_wrong_broken": 84,
           "differs_from": [135, 135, 0, 0, 1288, 1249],
-          "decode_ns_per_shot": 4194.62632
+          "decode_ns_per_shot": 6559.90321
         },
         {
           "decoder": "joint union-find",
@@ -2134,7 +2134,7 @@
           "any_wrong_fixed": 47,
           "any_wrong_broken": 84,
           "differs_from": [135, 135, 0, 0, 1288, 1249],
-          "decode_ns_per_shot": 1652.13042
+          "decode_ns_per_shot": 2507.64434
         },
         {
           "decoder": "correlated joint matching",
@@ -2149,7 +2149,7 @@
           "any_wrong_fixed": 861,
           "any_wrong_broken": 347,
           "differs_from": [1223, 1223, 1288, 1288, 0, 178],
-          "decode_ns_per_shot": 7314.20999
+          "decode_ns_per_shot": 11699.60532
         },
         {
           "decoder": "correlated joint union-find",
@@ -2164,7 +2164,7 @@
           "any_wrong_fixed": 886,
           "any_wrong_broken": 402,
           "differs_from": [1305, 1305, 1249, 1249, 178, 0],
-          "decode_ns_per_shot": 2835.15174
+          "decode_ns_per_shot": 4541.1051
         }
       ]
     },
@@ -2219,7 +2219,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 133, 156],
-          "decode_ns_per_shot": 11044.50296
+          "decode_ns_per_shot": 16037.75622
         },
         {
           "decoder": "joint matching",
@@ -2235,7 +2235,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 133, 156],
-          "decode_ns_per_shot": 3822.10416
+          "decode_ns_per_shot": 5425.97431
         },
         {
           "decoder": "separate union-find",
@@ -2251,7 +2251,7 @@
           "any_wrong_fixed": 11,
           "any_wrong_broken": 33,
           "differs_from": [44, 44, 0, 0, 158, 159],
-          "decode_ns_per_shot": 15522.52459
+          "decode_ns_per_shot": 19366.53035
         },
         {
           "decoder": "joint union-find",
@@ -2267,7 +2267,7 @@
           "any_wrong_fixed": 11,
           "any_wrong_broken": 33,
           "differs_from": [44, 44, 0, 0, 158, 159],
-          "decode_ns_per_shot": 4286.37874
+          "decode_ns_per_shot": 5159.33312
         },
         {
           "decoder": "correlated joint matching",
@@ -2283,7 +2283,7 @@
           "any_wrong_fixed": 100,
           "any_wrong_broken": 32,
           "differs_from": [133, 133, 158, 158, 0, 27],
-          "decode_ns_per_shot": 29887.43894
+          "decode_ns_per_shot": 43709.17751
         },
         {
           "decoder": "correlated joint union-find",
@@ -2299,7 +2299,7 @@
           "any_wrong_fixed": 104,
           "any_wrong_broken": 51,
           "differs_from": [156, 156, 159, 159, 27, 0],
-          "decode_ns_per_shot": 6845.85818
+          "decode_ns_per_shot": 9232.69207
         }
       ]
     },
@@ -2354,7 +2354,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 182, 196],
-          "decode_ns_per_shot": 9910.29325
+          "decode_ns_per_shot": 16299.70324
         },
         {
           "decoder": "joint matching",
@@ -2370,7 +2370,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 182, 196],
-          "decode_ns_per_shot": 3511.16998
+          "decode_ns_per_shot": 5443.43121
         },
         {
           "decoder": "separate union-find",
@@ -2386,7 +2386,7 @@
           "any_wrong_fixed": 14,
           "any_wrong_broken": 29,
           "differs_from": [44, 44, 0, 0, 206, 194],
-          "decode_ns_per_shot": 12884.12656
+          "decode_ns_per_shot": 20571.46599
         },
         {
           "decoder": "joint union-find",
@@ -2402,7 +2402,7 @@
           "any_wrong_fixed": 14,
           "any_wrong_broken": 29,
           "differs_from": [44, 44, 0, 0, 206, 194],
-          "decode_ns_per_shot": 3559.60724
+          "decode_ns_per_shot": 5398.68538
         },
         {
           "decoder": "correlated joint matching",
@@ -2418,7 +2418,7 @@
           "any_wrong_fixed": 155,
           "any_wrong_broken": 26,
           "differs_from": [182, 182, 206, 206, 0, 34],
-          "decode_ns_per_shot": 28534.75769
+          "decode_ns_per_shot": 44841.26418
         },
         {
           "decoder": "correlated joint union-find",
@@ -2434,7 +2434,7 @@
           "any_wrong_fixed": 155,
           "any_wrong_broken": 40,
           "differs_from": [196, 196, 194, 194, 34, 0],
-          "decode_ns_per_shot": 6125.84305
+          "decode_ns_per_shot": 9391.28547
         }
       ]
     },
@@ -2487,7 +2487,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 106, 106, 461, 493],
-          "decode_ns_per_shot": 32754.2415
+          "decode_ns_per_shot": 50281.32669
         },
         {
           "decoder": "joint matching",
@@ -2502,7 +2502,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 106, 106, 461, 493],
-          "decode_ns_per_shot": 13051.11885
+          "decode_ns_per_shot": 21793.1154
         },
         {
           "decoder": "separate union-find",
@@ -2517,7 +2517,7 @@
           "any_wrong_fixed": 33,
           "any_wrong_broken": 73,
           "differs_from": [106, 106, 0, 0, 517, 497],
-          "decode_ns_per_shot": 27579.72451
+          "decode_ns_per_shot": 43688.26018
         },
         {
           "decoder": "joint union-find",
@@ -2532,7 +2532,7 @@
           "any_wrong_fixed": 33,
           "any_wrong_broken": 73,
           "differs_from": [106, 106, 0, 0, 517, 497],
-          "decode_ns_per_shot": 11434.31134
+          "decode_ns_per_shot": 18249.38357
         },
         {
           "decoder": "correlated joint matching",
@@ -2547,7 +2547,7 @@
           "any_wrong_fixed": 341,
           "any_wrong_broken": 120,
           "differs_from": [461, 461, 517, 517, 0, 62],
-          "decode_ns_per_shot": 153967.2935
+          "decode_ns_per_shot": 250821.09353
         },
         {
           "decoder": "correlated joint union-find",
@@ -2562,7 +2562,7 @@
           "any_wrong_fixed": 348,
           "any_wrong_broken": 145,
           "differs_from": [493, 493, 497, 497, 62, 0],
-          "decode_ns_per_shot": 18678.74143
+          "decode_ns_per_shot": 31792.08578
         }
       ]
     },
@@ -2615,7 +2615,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 123, 123, 435, 466],
-          "decode_ns_per_shot": 30704.38897
+          "decode_ns_per_shot": 47913.96876
         },
         {
           "decoder": "joint matching",
@@ -2630,7 +2630,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 123, 123, 435, 466],
-          "decode_ns_per_shot": 12100.15927
+          "decode_ns_per_shot": 21092.88462
         },
         {
           "decoder": "separate union-find",
@@ -2645,7 +2645,7 @@
           "any_wrong_fixed": 32,
           "any_wrong_broken": 91,
           "differs_from": [123, 123, 0, 0, 490, 473],
-          "decode_ns_per_shot": 25433.67818
+          "decode_ns_per_shot": 43181.74723
         },
         {
           "decoder": "joint union-find",
@@ -2660,7 +2660,7 @@
           "any_wrong_fixed": 32,
           "any_wrong_broken": 91,
           "differs_from": [123, 123, 0, 0, 490, 473],
-          "decode_ns_per_shot": 11305.41495
+          "decode_ns_per_shot": 19081.74577
         },
         {
           "decoder": "correlated joint matching",
@@ -2675,7 +2675,7 @@
           "any_wrong_fixed": 350,
           "any_wrong_broken": 85,
           "differs_from": [435, 435, 490, 490, 0, 59],
-          "decode_ns_per_shot": 153016.95452
+          "decode_ns_per_shot": 248821.19559
         },
         {
           "decoder": "correlated joint union-find",
@@ -2690,7 +2690,7 @@
           "any_wrong_fixed": 351,
           "any_wrong_broken": 115,
           "differs_from": [466, 466, 473, 473, 59, 0],
-          "decode_ns_per_shot": 18009.98677
+          "decode_ns_per_shot": 31680.56954
         }
       ]
     }
@@ -3286,7 +3286,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 132, 132, 481, 540],
-          "decode_ns_per_shot": 663.6821
+          "decode_ns_per_shot": 1199.3668
         },
         {
           "decoder": "joint matching",
@@ -3302,7 +3302,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 132, 132, 481, 540],
-          "decode_ns_per_shot": 293.4623
+          "decode_ns_per_shot": 484.01286
         },
         {
           "decoder": "separate union-find",
@@ -3318,7 +3318,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 90,
           "differs_from": [132, 132, 0, 0, 544, 493],
-          "decode_ns_per_shot": 2171.06167
+          "decode_ns_per_shot": 3956.42906
         },
         {
           "decoder": "joint union-find",
@@ -3334,7 +3334,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 90,
           "differs_from": [132, 132, 0, 0, 544, 493],
-          "decode_ns_per_shot": 655.36473
+          "decode_ns_per_shot": 1032.81183
         },
         {
           "decoder": "correlated joint matching",
@@ -3350,7 +3350,7 @@
           "any_wrong_fixed": 341,
           "any_wrong_broken": 128,
           "differs_from": [481, 481, 544, 544, 0, 104],
-          "decode_ns_per_shot": 2041.77218
+          "decode_ns_per_shot": 3503.60333
         },
         {
           "decoder": "correlated joint union-find",
@@ -3366,7 +3366,7 @@
           "any_wrong_fixed": 352,
           "any_wrong_broken": 176,
           "differs_from": [540, 540, 493, 493, 104, 0],
-          "decode_ns_per_shot": 954.35112
+          "decode_ns_per_shot": 1815.30498
         }
       ]
     },
@@ -3414,7 +3414,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 139, 139, 610, 688],
-          "decode_ns_per_shot": 938.05672
+          "decode_ns_per_shot": 1468.73856
         },
         {
           "decoder": "joint matching",
@@ -3430,7 +3430,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 139, 139, 610, 688],
-          "decode_ns_per_shot": 423.00933
+          "decode_ns_per_shot": 640.97282
         },
         {
           "decoder": "separate union-find",
@@ -3446,7 +3446,7 @@
           "any_wrong_fixed": 39,
           "any_wrong_broken": 94,
           "differs_from": [139, 139, 0, 0, 699, 635],
-          "decode_ns_per_shot": 3078.96074
+          "decode_ns_per_shot": 4370.21517
         },
         {
           "decoder": "joint union-find",
@@ -3462,7 +3462,7 @@
           "any_wrong_fixed": 39,
           "any_wrong_broken": 94,
           "differs_from": [139, 139, 0, 0, 699, 635],
-          "decode_ns_per_shot": 940.63131
+          "decode_ns_per_shot": 1214.03723
         },
         {
           "decoder": "correlated joint matching",
@@ -3478,7 +3478,7 @@
           "any_wrong_fixed": 416,
           "any_wrong_broken": 181,
           "differs_from": [610, 610, 699, 699, 0, 126],
-          "decode_ns_per_shot": 2845.18324
+          "decode_ns_per_shot": 4441.6414
         },
         {
           "decoder": "correlated joint union-find",
@@ -3494,7 +3494,7 @@
           "any_wrong_fixed": 430,
           "any_wrong_broken": 240,
           "differs_from": [688, 688, 635, 635, 126, 0],
-          "decode_ns_per_shot": 1408.91125
+          "decode_ns_per_shot": 2168.35531
         }
       ]
     },
@@ -3542,7 +3542,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 153, 153, 750, 821],
-          "decode_ns_per_shot": 1063.40348
+          "decode_ns_per_shot": 2118.56433
         },
         {
           "decoder": "joint matching",
@@ -3558,7 +3558,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 153, 153, 750, 821],
-          "decode_ns_per_shot": 463.73307
+          "decode_ns_per_shot": 838.73174
         },
         {
           "decoder": "separate union-find",
@@ -3574,7 +3574,7 @@
           "any_wrong_fixed": 44,
           "any_wrong_broken": 100,
           "differs_from": [153, 153, 0, 0, 841, 772],
-          "decode_ns_per_shot": 3268.03009
+          "decode_ns_per_shot": 5470.69016
         },
         {
           "decoder": "joint union-find",
@@ -3590,7 +3590,7 @@
           "any_wrong_fixed": 44,
           "any_wrong_broken": 100,
           "differs_from": [153, 153, 0, 0, 841, 772],
-          "decode_ns_per_shot": 940.73654
+          "decode_ns_per_shot": 1491.95277
         },
         {
           "decoder": "correlated joint matching",
@@ -3606,7 +3606,7 @@
           "any_wrong_fixed": 531,
           "any_wrong_broken": 203,
           "differs_from": [750, 750, 841, 841, 0, 139],
-          "decode_ns_per_shot": 3339.90409
+          "decode_ns_per_shot": 5613.72972
         },
         {
           "decoder": "correlated joint union-find",
@@ -3622,7 +3622,7 @@
           "any_wrong_fixed": 539,
           "any_wrong_broken": 260,
           "differs_from": [821, 821, 772, 772, 139, 0],
-          "decode_ns_per_shot": 1533.97424
+          "decode_ns_per_shot": 2659.72813
         }
       ]
     },
@@ -3670,7 +3670,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 165, 165, 795, 884],
-          "decode_ns_per_shot": 1330.62287
+          "decode_ns_per_shot": 2240.29912
         },
         {
           "decoder": "joint matching",
@@ -3686,7 +3686,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 165, 165, 795, 884],
-          "decode_ns_per_shot": 579.16656
+          "decode_ns_per_shot": 866.2656
         },
         {
           "decoder": "separate union-find",
@@ -3702,7 +3702,7 @@
           "any_wrong_fixed": 51,
           "any_wrong_broken": 108,
           "differs_from": [165, 165, 0, 0, 887, 805],
-          "decode_ns_per_shot": 3989.63474
+          "decode_ns_per_shot": 5724.4881
         },
         {
           "decoder": "joint union-find",
@@ -3718,7 +3718,7 @@
           "any_wrong_fixed": 51,
           "any_wrong_broken": 108,
           "differs_from": [165, 165, 0, 0, 887, 805],
-          "decode_ns_per_shot": 1146.97495
+          "decode_ns_per_shot": 1506.21934
         },
         {
           "decoder": "correlated joint matching",
@@ -3734,7 +3734,7 @@
           "any_wrong_fixed": 564,
           "any_wrong_broken": 219,
           "differs_from": [795, 795, 887, 887, 0, 158],
-          "decode_ns_per_shot": 4215.13589
+          "decode_ns_per_shot": 6437.45029
         },
         {
           "decoder": "correlated joint union-find",
@@ -3750,7 +3750,7 @@
           "any_wrong_fixed": 589,
           "any_wrong_broken": 281,
           "differs_from": [884, 884, 805, 805, 158, 0],
-          "decode_ns_per_shot": 1905.62952
+          "decode_ns_per_shot": 2834.46071
         }
       ]
     },
@@ -3798,7 +3798,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 173, 173, 460, 564],
-          "decode_ns_per_shot": 609.71144
+          "decode_ns_per_shot": 1051.39257
         },
         {
           "decoder": "joint matching",
@@ -3814,7 +3814,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 173, 173, 460, 564],
-          "decode_ns_per_shot": 274.15302
+          "decode_ns_per_shot": 454.71616
         },
         {
           "decoder": "separate union-find",
@@ -3830,7 +3830,7 @@
           "any_wrong_fixed": 57,
           "any_wrong_broken": 111,
           "differs_from": [173, 173, 0, 0, 564, 472],
-          "decode_ns_per_shot": 2009.02631
+          "decode_ns_per_shot": 3426.04381
         },
         {
           "decoder": "joint union-find",
@@ -3846,7 +3846,7 @@
           "any_wrong_fixed": 57,
           "any_wrong_broken": 111,
           "differs_from": [173, 173, 0, 0, 564, 472],
-          "decode_ns_per_shot": 564.44189
+          "decode_ns_per_shot": 939.89563
         },
         {
           "decoder": "correlated joint matching",
@@ -3862,7 +3862,7 @@
           "any_wrong_fixed": 323,
           "any_wrong_broken": 126,
           "differs_from": [460, 460, 564, 564, 0, 144],
-          "decode_ns_per_shot": 2109.40844
+          "decode_ns_per_shot": 3352.67004
         },
         {
           "decoder": "correlated joint union-find",
@@ -3878,7 +3878,7 @@
           "any_wrong_fixed": 354,
           "any_wrong_broken": 199,
           "differs_from": [564, 564, 472, 472, 144, 0],
-          "decode_ns_per_shot": 999.26586
+          "decode_ns_per_shot": 1687.67025
         }
       ]
     },
@@ -3926,7 +3926,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 170, 170, 594, 690],
-          "decode_ns_per_shot": 877.38359
+          "decode_ns_per_shot": 1490.51949
         },
         {
           "decoder": "joint matching",
@@ -3942,7 +3942,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 170, 170, 594, 690],
-          "decode_ns_per_shot": 378.99565
+          "decode_ns_per_shot": 638.06423
         },
         {
           "decoder": "separate union-find",
@@ -3958,7 +3958,7 @@
           "any_wrong_fixed": 54,
           "any_wrong_broken": 114,
           "differs_from": [170, 170, 0, 0, 692, 618],
-          "decode_ns_per_shot": 2711.82331
+          "decode_ns_per_shot": 4573.02008
         },
         {
           "decoder": "joint union-find",
@@ -3974,7 +3974,7 @@
           "any_wrong_fixed": 54,
           "any_wrong_broken": 114,
           "differs_from": [170, 170, 0, 0, 692, 618],
-          "decode_ns_per_shot": 767.47119
+          "decode_ns_per_shot": 1219.59312
         },
         {
           "decoder": "correlated joint matching",
@@ -3990,7 +3990,7 @@
           "any_wrong_fixed": 408,
           "any_wrong_broken": 169,
           "differs_from": [594, 594, 692, 692, 0, 130],
-          "decode_ns_per_shot": 2806.91345
+          "decode_ns_per_shot": 4629.79555
         },
         {
           "decoder": "correlated joint union-find",
@@ -4006,7 +4006,7 @@
           "any_wrong_fixed": 424,
           "any_wrong_broken": 245,
           "differs_from": [690, 690, 618, 618, 130, 0],
-          "decode_ns_per_shot": 1324.06811
+          "decode_ns_per_shot": 2252.83626
         }
       ]
     },
@@ -4054,7 +4054,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 178, 178, 709, 806],
-          "decode_ns_per_shot": 1131.19794
+          "decode_ns_per_shot": 1998.34217
         },
         {
           "decoder": "joint matching",
@@ -4070,7 +4070,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 178, 178, 709, 806],
-          "decode_ns_per_shot": 493.09172
+          "decode_ns_per_shot": 786.615
         },
         {
           "decoder": "separate union-find",
@@ -4086,7 +4086,7 @@
           "any_wrong_fixed": 58,
           "any_wrong_broken": 107,
           "differs_from": [178, 178, 0, 0, 800, 720],
-          "decode_ns_per_shot": 3458.65912
+          "decode_ns_per_shot": 5633.31923
         },
         {
           "decoder": "joint union-find",
@@ -4102,7 +4102,7 @@
           "any_wrong_fixed": 58,
           "any_wrong_broken": 107,
           "differs_from": [178, 178, 0, 0, 800, 720],
-          "decode_ns_per_shot": 1009.95255
+          "decode_ns_per_shot": 1546.15224
         },
         {
           "decoder": "correlated joint matching",
@@ -4118,7 +4118,7 @@
           "any_wrong_fixed": 503,
           "any_wrong_broken": 190,
           "differs_from": [709, 709, 800, 800, 0, 142],
-          "decode_ns_per_shot": 3590.57205
+          "decode_ns_per_shot": 5771.37161
         },
         {
           "decoder": "correlated joint union-find",
@@ -4134,7 +4134,7 @@
           "any_wrong_fixed": 517,
           "any_wrong_broken": 268,
           "differs_from": [806, 806, 720, 720, 142, 0],
-          "decode_ns_per_shot": 1645.52465
+          "decode_ns_per_shot": 2701.6983
         }
       ]
     },
@@ -4182,7 +4182,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 170, 170, 844, 917],
-          "decode_ns_per_shot": 1228.46321
+          "decode_ns_per_shot": 2604.57458
         },
         {
           "decoder": "joint matching",
@@ -4198,7 +4198,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 170, 170, 844, 917],
-          "decode_ns_per_shot": 536.92186
+          "decode_ns_per_shot": 1025.42589
         },
         {
           "decoder": "separate union-find",
@@ -4214,7 +4214,7 @@
           "any_wrong_fixed": 73,
           "any_wrong_broken": 95,
           "differs_from": [170, 170, 0, 0, 927, 837],
-          "decode_ns_per_shot": 3402.77901
+          "decode_ns_per_shot": 6515.38766
         },
         {
           "decoder": "joint union-find",
@@ -4230,7 +4230,7 @@
           "any_wrong_fixed": 73,
           "any_wrong_broken": 95,
           "differs_from": [170, 170, 0, 0, 927, 837],
-          "decode_ns_per_shot": 952.21035
+          "decode_ns_per_shot": 1755.21835
         },
         {
           "decoder": "correlated joint matching",
@@ -4246,7 +4246,7 @@
           "any_wrong_fixed": 585,
           "any_wrong_broken": 245,
           "differs_from": [844, 844, 927, 927, 0, 170],
-          "decode_ns_per_shot": 3954.82163
+          "decode_ns_per_shot": 7154.29265
         },
         {
           "decoder": "correlated joint union-find",
@@ -4262,7 +4262,7 @@
           "any_wrong_fixed": 607,
           "any_wrong_broken": 296,
           "differs_from": [917, 917, 837, 837, 170, 0],
-          "decode_ns_per_shot": 1726.44624
+          "decode_ns_per_shot": 3193.08514
         }
       ]
     },
@@ -4309,7 +4309,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 213, 213, 1377, 1495],
-          "decode_ns_per_shot": 2187.49887
+          "decode_ns_per_shot": 4176.79018
         },
         {
           "decoder": "joint matching",
@@ -4324,7 +4324,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 213, 213, 1377, 1495],
-          "decode_ns_per_shot": 1171.38378
+          "decode_ns_per_shot": 1857.74512
         },
         {
           "decoder": "separate union-find",
@@ -4339,7 +4339,7 @@
           "any_wrong_fixed": 68,
           "any_wrong_broken": 140,
           "differs_from": [213, 213, 0, 0, 1497, 1413],
-          "decode_ns_per_shot": 4571.72125
+          "decode_ns_per_shot": 7200.2763
         },
         {
           "decoder": "joint union-find",
@@ -4354,7 +4354,7 @@
           "any_wrong_fixed": 68,
           "any_wrong_broken": 140,
           "differs_from": [213, 213, 0, 0, 1497, 1413],
-          "decode_ns_per_shot": 1814.89783
+          "decode_ns_per_shot": 2671.42974
         },
         {
           "decoder": "correlated joint matching",
@@ -4369,7 +4369,7 @@
           "any_wrong_fixed": 899,
           "any_wrong_broken": 458,
           "differs_from": [1377, 1377, 1497, 1497, 0, 201],
-          "decode_ns_per_shot": 7501.53281
+          "decode_ns_per_shot": 12343.49415
         },
         {
           "decoder": "correlated joint union-find",
@@ -4384,7 +4384,7 @@
           "any_wrong_fixed": 924,
           "any_wrong_broken": 547,
           "differs_from": [1495, 1495, 1413, 1413, 201, 0],
-          "decode_ns_per_shot": 2942.13155
+          "decode_ns_per_shot": 4744.8319
         }
       ]
     },
@@ -4431,7 +4431,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 238, 238, 1572, 1705],
-          "decode_ns_per_shot": 3516.45242
+          "decode_ns_per_shot": 5368.80563
         },
         {
           "decoder": "joint matching",
@@ -4446,7 +4446,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 238, 238, 1572, 1705],
-          "decode_ns_per_shot": 1607.75131
+          "decode_ns_per_shot": 2411.9304
         },
         {
           "decoder": "separate union-find",
@@ -4461,7 +4461,7 @@
           "any_wrong_fixed": 62,
           "any_wrong_broken": 173,
           "differs_from": [238, 238, 0, 0, 1725, 1631],
-          "decode_ns_per_shot": 5899.78738
+          "decode_ns_per_shot": 8181.60509
         },
         {
           "decoder": "joint union-find",
@@ -4476,7 +4476,7 @@
           "any_wrong_fixed": 62,
           "any_wrong_broken": 173,
           "differs_from": [238, 238, 0, 0, 1725, 1631],
-          "decode_ns_per_shot": 2376.81142
+          "decode_ns_per_shot": 3097.05921
         },
         {
           "decoder": "correlated joint matching",
@@ -4491,7 +4491,7 @@
           "any_wrong_fixed": 1049,
           "any_wrong_broken": 510,
           "differs_from": [1572, 1572, 1725, 1725, 0, 231],
-          "decode_ns_per_shot": 10259.89523
+          "decode_ns_per_shot": 15956.94255
         },
         {
           "decoder": "correlated joint union-find",
@@ -4506,7 +4506,7 @@
           "any_wrong_fixed": 1083,
           "any_wrong_broken": 610,
           "differs_from": [1705, 1705, 1631, 1631, 231, 0],
-          "decode_ns_per_shot": 3785.67593
+          "decode_ns_per_shot": 5541.28292
         }
       ]
     },
@@ -4553,7 +4553,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 303, 303, 1869, 2028],
-          "decode_ns_per_shot": 3886.84903
+          "decode_ns_per_shot": 6606.35686
         },
         {
           "decoder": "joint matching",
@@ -4568,7 +4568,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 303, 303, 1869, 2028],
-          "decode_ns_per_shot": 1953.11497
+          "decode_ns_per_shot": 3025.62295
         },
         {
           "decoder": "separate union-find",
@@ -4583,7 +4583,7 @@
           "any_wrong_fixed": 93,
           "any_wrong_broken": 205,
           "differs_from": [303, 303, 0, 0, 2040, 1895],
-          "decode_ns_per_shot": 6603.78329
+          "decode_ns_per_shot": 9703.38847
         },
         {
           "decoder": "joint union-find",
@@ -4598,7 +4598,7 @@
           "any_wrong_fixed": 93,
           "any_wrong_broken": 205,
           "differs_from": [303, 303, 0, 0, 2040, 1895],
-          "decode_ns_per_shot": 2594.75705
+          "decode_ns_per_shot": 3575.24297
         },
         {
           "decoder": "correlated joint matching",
@@ -4613,7 +4613,7 @@
           "any_wrong_fixed": 1199,
           "any_wrong_broken": 638,
           "differs_from": [1869, 1869, 2040, 2040, 0, 304],
-          "decode_ns_per_shot": 12145.2713
+          "decode_ns_per_shot": 19393.54404
         },
         {
           "decoder": "correlated joint union-find",
@@ -4628,7 +4628,7 @@
           "any_wrong_fixed": 1225,
           "any_wrong_broken": 768,
           "differs_from": [2028, 2028, 1895, 1895, 304, 0],
-          "decode_ns_per_shot": 4087.46432
+          "decode_ns_per_shot": 6267.86215
         }
       ]
     },
@@ -4675,7 +4675,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 255, 255, 2096, 2243],
-          "decode_ns_per_shot": 4824.24028
+          "decode_ns_per_shot": 7888.23902
         },
         {
           "decoder": "joint matching",
@@ -4690,7 +4690,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 255, 255, 2096, 2243],
-          "decode_ns_per_shot": 2296.36082
+          "decode_ns_per_shot": 3587.07618
         },
         {
           "decoder": "separate union-find",
@@ -4705,7 +4705,7 @@
           "any_wrong_fixed": 95,
           "any_wrong_broken": 153,
           "differs_from": [255, 255, 0, 0, 2226, 2140],
-          "decode_ns_per_shot": 6896.2681
+          "decode_ns_per_shot": 10939.27354
         },
         {
           "decoder": "joint union-find",
@@ -4720,7 +4720,7 @@
           "any_wrong_fixed": 95,
           "any_wrong_broken": 153,
           "differs_from": [255, 255, 0, 0, 2226, 2140],
-          "decode_ns_per_shot": 2770.3727
+          "decode_ns_per_shot": 4045.30989
         },
         {
           "decoder": "correlated joint matching",
@@ -4735,7 +4735,7 @@
           "any_wrong_fixed": 1418,
           "any_wrong_broken": 646,
           "differs_from": [2096, 2096, 2226, 2226, 0, 264],
-          "decode_ns_per_shot": 14318.93743
+          "decode_ns_per_shot": 22945.84861
         },
         {
           "decoder": "correlated joint union-find",
@@ -4750,7 +4750,7 @@
           "any_wrong_fixed": 1447,
           "any_wrong_broken": 758,
           "differs_from": [2243, 2243, 2140, 2140, 264, 0],
-          "decode_ns_per_shot": 4470.12874
+          "decode_ns_per_shot": 7032.90134
         }
       ]
     },
@@ -4797,7 +4797,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 135, 135, 1223, 1305],
-          "decode_ns_per_shot": 2118.00208
+          "decode_ns_per_shot": 3807.11829
         },
         {
           "decoder": "joint matching",
@@ -4812,7 +4812,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 135, 135, 1223, 1305],
-          "decode_ns_per_shot": 1104.22652
+          "decode_ns_per_shot": 1679.02244
         },
         {
           "decoder": "separate union-find",
@@ -4827,7 +4827,7 @@
           "any_wrong_fixed": 47,
           "any_wrong_broken": 84,
           "differs_from": [135, 135, 0, 0, 1288, 1249],
-          "decode_ns_per_shot": 4194.62632
+          "decode_ns_per_shot": 6559.90321
         },
         {
           "decoder": "joint union-find",
@@ -4842,7 +4842,7 @@
           "any_wrong_fixed": 47,
           "any_wrong_broken": 84,
           "differs_from": [135, 135, 0, 0, 1288, 1249],
-          "decode_ns_per_shot": 1652.13042
+          "decode_ns_per_shot": 2507.64434
         },
         {
           "decoder": "correlated joint matching",
@@ -4857,7 +4857,7 @@
           "any_wrong_fixed": 861,
           "any_wrong_broken": 347,
           "differs_from": [1223, 1223, 1288, 1288, 0, 178],
-          "decode_ns_per_shot": 7314.20999
+          "decode_ns_per_shot": 11699.60532
         },
         {
           "decoder": "correlated joint union-find",
@@ -4872,7 +4872,7 @@
           "any_wrong_fixed": 886,
           "any_wrong_broken": 402,
           "differs_from": [1305, 1305, 1249, 1249, 178, 0],
-          "decode_ns_per_shot": 2835.15174
+          "decode_ns_per_shot": 4541.1051
         }
       ]
     },
@@ -4919,7 +4919,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 169, 169, 1448, 1562],
-          "decode_ns_per_shot": 2883.83541
+          "decode_ns_per_shot": 5153.82017
         },
         {
           "decoder": "joint matching",
@@ -4934,7 +4934,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 169, 169, 1448, 1562],
-          "decode_ns_per_shot": 1516.19156
+          "decode_ns_per_shot": 2391.99608
         },
         {
           "decoder": "separate union-find",
@@ -4949,7 +4949,7 @@
           "any_wrong_fixed": 47,
           "any_wrong_broken": 117,
           "differs_from": [169, 169, 0, 0, 1556, 1496],
-          "decode_ns_per_shot": 5157.28562
+          "decode_ns_per_shot": 8300.96872
         },
         {
           "decoder": "joint union-find",
@@ -4964,7 +4964,7 @@
           "any_wrong_fixed": 47,
           "any_wrong_broken": 117,
           "differs_from": [169, 169, 0, 0, 1556, 1496],
-          "decode_ns_per_shot": 2018.77948
+          "decode_ns_per_shot": 3015.53733
         },
         {
           "decoder": "correlated joint matching",
@@ -4979,7 +4979,7 @@
           "any_wrong_fixed": 1024,
           "any_wrong_broken": 398,
           "differs_from": [1448, 1448, 1556, 1556, 0, 217],
-          "decode_ns_per_shot": 9524.21857
+          "decode_ns_per_shot": 15728.87569
         },
         {
           "decoder": "correlated joint union-find",
@@ -4994,7 +4994,7 @@
           "any_wrong_fixed": 1049,
           "any_wrong_broken": 486,
           "differs_from": [1562, 1562, 1496, 1496, 217, 0],
-          "decode_ns_per_shot": 3466.76176
+          "decode_ns_per_shot": 5553.23401
         }
       ]
     },
@@ -5041,7 +5041,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 192, 192, 1690, 1827],
-          "decode_ns_per_shot": 3785.30896
+          "decode_ns_per_shot": 6539.9528
         },
         {
           "decoder": "joint matching",
@@ -5056,7 +5056,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 192, 192, 1690, 1827],
-          "decode_ns_per_shot": 1814.02566
+          "decode_ns_per_shot": 3019.77712
         },
         {
           "decoder": "separate union-find",
@@ -5071,7 +5071,7 @@
           "any_wrong_fixed": 70,
           "any_wrong_broken": 116,
           "differs_from": [192, 192, 0, 0, 1808, 1733],
-          "decode_ns_per_shot": 5728.11229
+          "decode_ns_per_shot": 9972.27298
         },
         {
           "decoder": "joint union-find",
@@ -5086,7 +5086,7 @@
           "any_wrong_fixed": 70,
           "any_wrong_broken": 116,
           "differs_from": [192, 192, 0, 0, 1808, 1733],
-          "decode_ns_per_shot": 2341.9608
+          "decode_ns_per_shot": 3882.14244
         },
         {
           "decoder": "correlated joint matching",
@@ -5101,7 +5101,7 @@
           "any_wrong_fixed": 1212,
           "any_wrong_broken": 461,
           "differs_from": [1690, 1690, 1808, 1808, 0, 238],
-          "decode_ns_per_shot": 11592.28919
+          "decode_ns_per_shot": 19675.95281
         },
         {
           "decoder": "correlated joint union-find",
@@ -5116,7 +5116,7 @@
           "any_wrong_fixed": 1245,
           "any_wrong_broken": 562,
           "differs_from": [1827, 1827, 1733, 1733, 238, 0],
-          "decode_ns_per_shot": 3871.73136
+          "decode_ns_per_shot": 6459.24526
         }
       ]
     },
@@ -5163,7 +5163,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 160, 160, 1958, 2087],
-          "decode_ns_per_shot": 4908.97235
+          "decode_ns_per_shot": 8759.02521
         },
         {
           "decoder": "joint matching",
@@ -5178,7 +5178,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 160, 160, 1958, 2087],
-          "decode_ns_per_shot": 2286.81942
+          "decode_ns_per_shot": 4039.5882
         },
         {
           "decoder": "separate union-find",
@@ -5193,7 +5193,7 @@
           "any_wrong_fixed": 52,
           "any_wrong_broken": 105,
           "differs_from": [160, 160, 0, 0, 2068, 2041],
-          "decode_ns_per_shot": 6928.44917
+          "decode_ns_per_shot": 12664.38896
         },
         {
           "decoder": "joint union-find",
@@ -5208,7 +5208,7 @@
           "any_wrong_fixed": 52,
           "any_wrong_broken": 105,
           "differs_from": [160, 160, 0, 0, 2068, 2041],
-          "decode_ns_per_shot": 2804.21924
+          "decode_ns_per_shot": 5075.74427
         },
         {
           "decoder": "correlated joint matching",
@@ -5223,7 +5223,7 @@
           "any_wrong_fixed": 1364,
           "any_wrong_broken": 576,
           "differs_from": [1958, 1958, 2068, 2068, 0, 244],
-          "decode_ns_per_shot": 14673.17743
+          "decode_ns_per_shot": 26465.05381
         },
         {
           "decoder": "correlated joint union-find",
@@ -5238,7 +5238,7 @@
           "any_wrong_fixed": 1392,
           "any_wrong_broken": 676,
           "differs_from": [2087, 2087, 2041, 2041, 244, 0],
-          "decode_ns_per_shot": 4553.06701
+          "decode_ns_per_shot": 8007.99346
         }
       ]
     },
@@ -5284,7 +5284,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 81, 81, 613, 678],
-          "decode_ns_per_shot": 286.29032
+          "decode_ns_per_shot": 603.55808
         },
         {
           "decoder": "joint matching",
@@ -5298,7 +5298,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 81, 81, 613, 678],
-          "decode_ns_per_shot": 207.37173
+          "decode_ns_per_shot": 391.13681
         },
         {
           "decoder": "separate union-find",
@@ -5312,7 +5312,7 @@
           "any_wrong_fixed": 28,
           "any_wrong_broken": 53,
           "differs_from": [81, 81, 0, 0, 670, 617],
-          "decode_ns_per_shot": 613.13404
+          "decode_ns_per_shot": 1405.10745
         },
         {
           "decoder": "joint union-find",
@@ -5326,7 +5326,7 @@
           "any_wrong_fixed": 28,
           "any_wrong_broken": 53,
           "differs_from": [81, 81, 0, 0, 670, 617],
-          "decode_ns_per_shot": 465.8156
+          "decode_ns_per_shot": 933.4108
         },
         {
           "decoder": "correlated joint matching",
@@ -5340,7 +5340,7 @@
           "any_wrong_fixed": 452,
           "any_wrong_broken": 161,
           "differs_from": [613, 613, 670, 670, 0, 99],
-          "decode_ns_per_shot": 1541.62239
+          "decode_ns_per_shot": 2901.53425
         },
         {
           "decoder": "correlated joint union-find",
@@ -5354,7 +5354,7 @@
           "any_wrong_fixed": 470,
           "any_wrong_broken": 208,
           "differs_from": [678, 678, 617, 617, 99, 0],
-          "decode_ns_per_shot": 841.83905
+          "decode_ns_per_shot": 1564.61971
         }
       ]
     },
@@ -5400,7 +5400,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 93, 93, 738, 803],
-          "decode_ns_per_shot": 390.14402
+          "decode_ns_per_shot": 927.08629
         },
         {
           "decoder": "joint matching",
@@ -5414,7 +5414,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 93, 93, 738, 803],
-          "decode_ns_per_shot": 301.0694
+          "decode_ns_per_shot": 616.78317
         },
         {
           "decoder": "separate union-find",
@@ -5428,7 +5428,7 @@
           "any_wrong_fixed": 28,
           "any_wrong_broken": 65,
           "differs_from": [93, 93, 0, 0, 781, 738],
-          "decode_ns_per_shot": 965.24209
+          "decode_ns_per_shot": 2073.5245
         },
         {
           "decoder": "joint union-find",
@@ -5442,7 +5442,7 @@
           "any_wrong_fixed": 28,
           "any_wrong_broken": 65,
           "differs_from": [93, 93, 0, 0, 781, 738],
-          "decode_ns_per_shot": 683.85055
+          "decode_ns_per_shot": 1524.33072
         },
         {
           "decoder": "correlated joint matching",
@@ -5456,7 +5456,7 @@
           "any_wrong_fixed": 543,
           "any_wrong_broken": 195,
           "differs_from": [738, 738, 781, 781, 0, 127],
-          "decode_ns_per_shot": 2215.51677
+          "decode_ns_per_shot": 4538.05413
         },
         {
           "decoder": "correlated joint union-find",
@@ -5470,7 +5470,7 @@
           "any_wrong_fixed": 556,
           "any_wrong_broken": 247,
           "differs_from": [803, 803, 738, 738, 127, 0],
-          "decode_ns_per_shot": 1130.37244
+          "decode_ns_per_shot": 2533.70815
         }
       ]
     },
@@ -5516,7 +5516,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 91, 91, 848, 929],
-          "decode_ns_per_shot": 675.83472
+          "decode_ns_per_shot": 1205.51221
         },
         {
           "decoder": "joint matching",
@@ -5530,7 +5530,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 91, 91, 848, 929],
-          "decode_ns_per_shot": 457.96047
+          "decode_ns_per_shot": 823.23977
         },
         {
           "decoder": "separate union-find",
@@ -5544,7 +5544,7 @@
           "any_wrong_fixed": 30,
           "any_wrong_broken": 61,
           "differs_from": [91, 91, 0, 0, 897, 876],
-          "decode_ns_per_shot": 1450.26395
+          "decode_ns_per_shot": 2637.27227
         },
         {
           "decoder": "joint union-find",
@@ -5558,7 +5558,7 @@
           "any_wrong_fixed": 30,
           "any_wrong_broken": 61,
           "differs_from": [91, 91, 0, 0, 897, 876],
-          "decode_ns_per_shot": 1122.2407
+          "decode_ns_per_shot": 1925.32351
         },
         {
           "decoder": "correlated joint matching",
@@ -5572,7 +5572,7 @@
           "any_wrong_fixed": 602,
           "any_wrong_broken": 246,
           "differs_from": [848, 848, 897, 897, 0, 117],
-          "decode_ns_per_shot": 3206.1903
+          "decode_ns_per_shot": 5711.7127
         },
         {
           "decoder": "correlated joint union-find",
@@ -5586,7 +5586,7 @@
           "any_wrong_fixed": 620,
           "any_wrong_broken": 309,
           "differs_from": [929, 929, 876, 876, 117, 0],
-          "decode_ns_per_shot": 1595.17729
+          "decode_ns_per_shot": 2906.92367
         }
       ]
     },
@@ -5632,7 +5632,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 94, 94, 981, 1066],
-          "decode_ns_per_shot": 781.57386
+          "decode_ns_per_shot": 1337.38089
         },
         {
           "decoder": "joint matching",
@@ -5646,7 +5646,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 94, 94, 981, 1066],
-          "decode_ns_per_shot": 562.17444
+          "decode_ns_per_shot": 876.0989
         },
         {
           "decoder": "separate union-find",
@@ -5660,7 +5660,7 @@
           "any_wrong_fixed": 24,
           "any_wrong_broken": 70,
           "differs_from": [94, 94, 0, 0, 1045, 1006],
-          "decode_ns_per_shot": 1742.61738
+          "decode_ns_per_shot": 2740.07199
         },
         {
           "decoder": "joint union-find",
@@ -5674,7 +5674,7 @@
           "any_wrong_fixed": 24,
           "any_wrong_broken": 70,
           "differs_from": [94, 94, 0, 0, 1045, 1006],
-          "decode_ns_per_shot": 1325.68201
+          "decode_ns_per_shot": 1869.84883
         },
         {
           "decoder": "correlated joint matching",
@@ -5688,7 +5688,7 @@
           "any_wrong_fixed": 665,
           "any_wrong_broken": 316,
           "differs_from": [981, 981, 1045, 1045, 0, 123],
-          "decode_ns_per_shot": 3975.6149
+          "decode_ns_per_shot": 6063.66687
         },
         {
           "decoder": "correlated joint union-find",
@@ -5702,7 +5702,7 @@
           "any_wrong_fixed": 686,
           "any_wrong_broken": 380,
           "differs_from": [1066, 1066, 1006, 1006, 123, 0],
-          "decode_ns_per_shot": 1868.74974
+          "decode_ns_per_shot": 2894.87451
         }
       ]
     },
@@ -5748,7 +5748,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 75, 75, 673, 720],
-          "decode_ns_per_shot": 355.23525
+          "decode_ns_per_shot": 544.25936
         },
         {
           "decoder": "joint matching",
@@ -5762,7 +5762,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 75, 75, 673, 720],
-          "decode_ns_per_shot": 249.20664
+          "decode_ns_per_shot": 393.74162
         },
         {
           "decoder": "separate union-find",
@@ -5776,7 +5776,7 @@
           "any_wrong_fixed": 20,
           "any_wrong_broken": 55,
           "differs_from": [75, 75, 0, 0, 732, 671],
-          "decode_ns_per_shot": 767.11479
+          "decode_ns_per_shot": 1416.79628
         },
         {
           "decoder": "joint union-find",
@@ -5790,7 +5790,7 @@
           "any_wrong_fixed": 20,
           "any_wrong_broken": 55,
           "differs_from": [75, 75, 0, 0, 732, 671],
-          "decode_ns_per_shot": 578.28036
+          "decode_ns_per_shot": 983.23299
         },
         {
           "decoder": "correlated joint matching",
@@ -5804,7 +5804,7 @@
           "any_wrong_fixed": 458,
           "any_wrong_broken": 215,
           "differs_from": [673, 673, 732, 732, 0, 103],
-          "decode_ns_per_shot": 1781.34163
+          "decode_ns_per_shot": 2975.78478
         },
         {
           "decoder": "correlated joint union-find",
@@ -5818,7 +5818,7 @@
           "any_wrong_fixed": 472,
           "any_wrong_broken": 248,
           "differs_from": [720, 720, 671, 671, 103, 0],
-          "decode_ns_per_shot": 976.92032
+          "decode_ns_per_shot": 1713.66635
         }
       ]
     },
@@ -5864,7 +5864,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 104, 104, 792, 863],
-          "decode_ns_per_shot": 487.0827
+          "decode_ns_per_shot": 889.98628
         },
         {
           "decoder": "joint matching",
@@ -5878,7 +5878,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 104, 104, 792, 863],
-          "decode_ns_per_shot": 358.16206
+          "decode_ns_per_shot": 607.05142
         },
         {
           "decoder": "separate union-find",
@@ -5892,7 +5892,7 @@
           "any_wrong_fixed": 40,
           "any_wrong_broken": 64,
           "differs_from": [104, 104, 0, 0, 860, 791],
-          "decode_ns_per_shot": 1148.11352
+          "decode_ns_per_shot": 1939.99409
         },
         {
           "decoder": "joint union-find",
@@ -5906,7 +5906,7 @@
           "any_wrong_fixed": 40,
           "any_wrong_broken": 64,
           "differs_from": [104, 104, 0, 0, 860, 791],
-          "decode_ns_per_shot": 851.22192
+          "decode_ns_per_shot": 1396.73576
         },
         {
           "decoder": "correlated joint matching",
@@ -5920,7 +5920,7 @@
           "any_wrong_fixed": 555,
           "any_wrong_broken": 237,
           "differs_from": [792, 792, 860, 860, 0, 143],
-          "decode_ns_per_shot": 2592.6486
+          "decode_ns_per_shot": 4244.80671
         },
         {
           "decoder": "correlated joint union-find",
@@ -5934,7 +5934,7 @@
           "any_wrong_fixed": 581,
           "any_wrong_broken": 282,
           "differs_from": [863, 863, 791, 791, 143, 0],
-          "decode_ns_per_shot": 1313.24336
+          "decode_ns_per_shot": 2319.65137
         }
       ]
     },
@@ -5980,7 +5980,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 107, 107, 885, 939],
-          "decode_ns_per_shot": 690.42563
+          "decode_ns_per_shot": 1158.48435
         },
         {
           "decoder": "joint matching",
@@ -5994,7 +5994,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 107, 107, 885, 939],
-          "decode_ns_per_shot": 447.41682
+          "decode_ns_per_shot": 727.04439
         },
         {
           "decoder": "separate union-find",
@@ -6008,7 +6008,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 70,
           "differs_from": [107, 107, 0, 0, 942, 880],
-          "decode_ns_per_shot": 1462.64732
+          "decode_ns_per_shot": 2495.22895
         },
         {
           "decoder": "joint union-find",
@@ -6022,7 +6022,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 70,
           "differs_from": [107, 107, 0, 0, 942, 880],
-          "decode_ns_per_shot": 1089.68723
+          "decode_ns_per_shot": 1793.69734
         },
         {
           "decoder": "correlated joint matching",
@@ -6036,7 +6036,7 @@
           "any_wrong_fixed": 636,
           "any_wrong_broken": 249,
           "differs_from": [885, 885, 942, 942, 0, 130],
-          "decode_ns_per_shot": 3174.94986
+          "decode_ns_per_shot": 5399.3068
         },
         {
           "decoder": "correlated joint union-find",
@@ -6050,7 +6050,7 @@
           "any_wrong_fixed": 649,
           "any_wrong_broken": 290,
           "differs_from": [939, 939, 880, 880, 130, 0],
-          "decode_ns_per_shot": 1611.79555
+          "decode_ns_per_shot": 2747.56838
         }
       ]
     },
@@ -6096,7 +6096,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 95, 95, 1026, 1105],
-          "decode_ns_per_shot": 769.92859
+          "decode_ns_per_shot": 1484.47525
         },
         {
           "decoder": "joint matching",
@@ -6110,7 +6110,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 95, 95, 1026, 1105],
-          "decode_ns_per_shot": 537.38605
+          "decode_ns_per_shot": 975.82306
         },
         {
           "decoder": "separate union-find",
@@ -6124,7 +6124,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 58,
           "differs_from": [95, 95, 0, 0, 1091, 1056],
-          "decode_ns_per_shot": 1645.77513
+          "decode_ns_per_shot": 3069.17454
         },
         {
           "decoder": "joint union-find",
@@ -6138,7 +6138,7 @@
           "any_wrong_fixed": 37,
           "any_wrong_broken": 58,
           "differs_from": [95, 95, 0, 0, 1091, 1056],
-          "decode_ns_per_shot": 1251.92016
+          "decode_ns_per_shot": 2182.72695
         },
         {
           "decoder": "correlated joint matching",
@@ -6152,7 +6152,7 @@
           "any_wrong_fixed": 711,
           "any_wrong_broken": 315,
           "differs_from": [1026, 1026, 1091, 1091, 0, 147],
-          "decode_ns_per_shot": 3844.47882
+          "decode_ns_per_shot": 6515.82009
         },
         {
           "decoder": "correlated joint union-find",
@@ -6166,7 +6166,7 @@
           "any_wrong_fixed": 738,
           "any_wrong_broken": 367,
           "differs_from": [1105, 1105, 1056, 1056, 147, 0],
-          "decode_ns_per_shot": 1826.89741
+          "decode_ns_per_shot": 3139.0123
         }
       ]
     },
@@ -6214,7 +6214,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 133, 156],
-          "decode_ns_per_shot": 11044.50296
+          "decode_ns_per_shot": 16037.75622
         },
         {
           "decoder": "joint matching",
@@ -6230,7 +6230,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 133, 156],
-          "decode_ns_per_shot": 3822.10416
+          "decode_ns_per_shot": 5425.97431
         },
         {
           "decoder": "separate union-find",
@@ -6246,7 +6246,7 @@
           "any_wrong_fixed": 11,
           "any_wrong_broken": 33,
           "differs_from": [44, 44, 0, 0, 158, 159],
-          "decode_ns_per_shot": 15522.52459
+          "decode_ns_per_shot": 19366.53035
         },
         {
           "decoder": "joint union-find",
@@ -6262,7 +6262,7 @@
           "any_wrong_fixed": 11,
           "any_wrong_broken": 33,
           "differs_from": [44, 44, 0, 0, 158, 159],
-          "decode_ns_per_shot": 4286.37874
+          "decode_ns_per_shot": 5159.33312
         },
         {
           "decoder": "correlated joint matching",
@@ -6278,7 +6278,7 @@
           "any_wrong_fixed": 100,
           "any_wrong_broken": 32,
           "differs_from": [133, 133, 158, 158, 0, 27],
-          "decode_ns_per_shot": 29887.43894
+          "decode_ns_per_shot": 43709.17751
         },
         {
           "decoder": "correlated joint union-find",
@@ -6294,7 +6294,7 @@
           "any_wrong_fixed": 104,
           "any_wrong_broken": 51,
           "differs_from": [156, 156, 159, 159, 27, 0],
-          "decode_ns_per_shot": 6845.85818
+          "decode_ns_per_shot": 9232.69207
         }
       ]
     },
@@ -6342,7 +6342,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 48, 48, 206, 217],
-          "decode_ns_per_shot": 13105.61884
+          "decode_ns_per_shot": 22707.68884
         },
         {
           "decoder": "joint matching",
@@ -6358,7 +6358,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 48, 48, 206, 217],
-          "decode_ns_per_shot": 4232.88304
+          "decode_ns_per_shot": 7496.91998
         },
         {
           "decoder": "separate union-find",
@@ -6374,7 +6374,7 @@
           "any_wrong_fixed": 18,
           "any_wrong_broken": 30,
           "differs_from": [48, 48, 0, 0, 228, 209],
-          "decode_ns_per_shot": 15434.39451
+          "decode_ns_per_shot": 28510.41912
         },
         {
           "decoder": "joint union-find",
@@ -6390,7 +6390,7 @@
           "any_wrong_fixed": 18,
           "any_wrong_broken": 30,
           "differs_from": [48, 48, 0, 0, 228, 209],
-          "decode_ns_per_shot": 4319.16267
+          "decode_ns_per_shot": 7817.59905
         },
         {
           "decoder": "correlated joint matching",
@@ -6406,7 +6406,7 @@
           "any_wrong_fixed": 157,
           "any_wrong_broken": 48,
           "differs_from": [206, 206, 228, 228, 0, 37],
-          "decode_ns_per_shot": 35966.49998
+          "decode_ns_per_shot": 62110.30313
         },
         {
           "decoder": "correlated joint union-find",
@@ -6422,7 +6422,7 @@
           "any_wrong_fixed": 164,
           "any_wrong_broken": 52,
           "differs_from": [217, 217, 209, 209, 37, 0],
-          "decode_ns_per_shot": 7123.11212
+          "decode_ns_per_shot": 13112.77227
         }
       ]
     },
@@ -6470,7 +6470,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 62, 62, 262, 290],
-          "decode_ns_per_shot": 15978.01521
+          "decode_ns_per_shot": 25012.42598
         },
         {
           "decoder": "joint matching",
@@ -6486,7 +6486,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 62, 62, 262, 290],
-          "decode_ns_per_shot": 4914.78097
+          "decode_ns_per_shot": 8217.42142
         },
         {
           "decoder": "separate union-find",
@@ -6502,7 +6502,7 @@
           "any_wrong_fixed": 17,
           "any_wrong_broken": 43,
           "differs_from": [62, 62, 0, 0, 303, 280],
-          "decode_ns_per_shot": 18993.50157
+          "decode_ns_per_shot": 29745.95666
         },
         {
           "decoder": "joint union-find",
@@ -6518,7 +6518,7 @@
           "any_wrong_fixed": 17,
           "any_wrong_broken": 43,
           "differs_from": [62, 62, 0, 0, 303, 280],
-          "decode_ns_per_shot": 5451.16807
+          "decode_ns_per_shot": 8646.38195
         },
         {
           "decoder": "correlated joint matching",
@@ -6534,7 +6534,7 @@
           "any_wrong_fixed": 210,
           "any_wrong_broken": 51,
           "differs_from": [262, 262, 303, 303, 0, 49],
-          "decode_ns_per_shot": 43768.10657
+          "decode_ns_per_shot": 73174.88687
         },
         {
           "decoder": "correlated joint union-find",
@@ -6550,7 +6550,7 @@
           "any_wrong_fixed": 220,
           "any_wrong_broken": 70,
           "differs_from": [290, 290, 280, 280, 49, 0],
-          "decode_ns_per_shot": 8476.83346
+          "decode_ns_per_shot": 13852.34785
         }
       ]
     },
@@ -6598,7 +6598,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 79, 79, 303, 311],
-          "decode_ns_per_shot": 16969.8279
+          "decode_ns_per_shot": 33001.02459
         },
         {
           "decoder": "joint matching",
@@ -6614,7 +6614,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 79, 79, 303, 311],
-          "decode_ns_per_shot": 5060.05886
+          "decode_ns_per_shot": 10587.83124
         },
         {
           "decoder": "separate union-find",
@@ -6630,7 +6630,7 @@
           "any_wrong_fixed": 23,
           "any_wrong_broken": 54,
           "differs_from": [79, 79, 0, 0, 347, 307],
-          "decode_ns_per_shot": 18203.93615
+          "decode_ns_per_shot": 38753.70558
         },
         {
           "decoder": "joint union-find",
@@ -6646,7 +6646,7 @@
           "any_wrong_fixed": 23,
           "any_wrong_broken": 54,
           "differs_from": [79, 79, 0, 0, 347, 307],
-          "decode_ns_per_shot": 5149.23994
+          "decode_ns_per_shot": 11460.80338
         },
         {
           "decoder": "correlated joint matching",
@@ -6662,7 +6662,7 @@
           "any_wrong_fixed": 234,
           "any_wrong_broken": 68,
           "differs_from": [303, 303, 347, 347, 0, 50],
-          "decode_ns_per_shot": 49536.2037
+          "decode_ns_per_shot": 100793.70133
         },
         {
           "decoder": "correlated joint union-find",
@@ -6678,7 +6678,7 @@
           "any_wrong_fixed": 230,
           "any_wrong_broken": 80,
           "differs_from": [311, 311, 307, 307, 50, 0],
-          "decode_ns_per_shot": 8684.43395
+          "decode_ns_per_shot": 18418.60526
         }
       ]
     },
@@ -6726,7 +6726,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 182, 196],
-          "decode_ns_per_shot": 9910.29325
+          "decode_ns_per_shot": 16299.70324
         },
         {
           "decoder": "joint matching",
@@ -6742,7 +6742,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 44, 44, 182, 196],
-          "decode_ns_per_shot": 3511.16998
+          "decode_ns_per_shot": 5443.43121
         },
         {
           "decoder": "separate union-find",
@@ -6758,7 +6758,7 @@
           "any_wrong_fixed": 14,
           "any_wrong_broken": 29,
           "differs_from": [44, 44, 0, 0, 206, 194],
-          "decode_ns_per_shot": 12884.12656
+          "decode_ns_per_shot": 20571.46599
         },
         {
           "decoder": "joint union-find",
@@ -6774,7 +6774,7 @@
           "any_wrong_fixed": 14,
           "any_wrong_broken": 29,
           "differs_from": [44, 44, 0, 0, 206, 194],
-          "decode_ns_per_shot": 3559.60724
+          "decode_ns_per_shot": 5398.68538
         },
         {
           "decoder": "correlated joint matching",
@@ -6790,7 +6790,7 @@
           "any_wrong_fixed": 155,
           "any_wrong_broken": 26,
           "differs_from": [182, 182, 206, 206, 0, 34],
-          "decode_ns_per_shot": 28534.75769
+          "decode_ns_per_shot": 44841.26418
         },
         {
           "decoder": "correlated joint union-find",
@@ -6806,7 +6806,7 @@
           "any_wrong_fixed": 155,
           "any_wrong_broken": 40,
           "differs_from": [196, 196, 194, 194, 34, 0],
-          "decode_ns_per_shot": 6125.84305
+          "decode_ns_per_shot": 9391.28547
         }
       ]
     },
@@ -6854,7 +6854,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 67, 67, 200, 227],
-          "decode_ns_per_shot": 13149.38187
+          "decode_ns_per_shot": 23476.29834
         },
         {
           "decoder": "joint matching",
@@ -6870,7 +6870,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 67, 67, 200, 227],
-          "decode_ns_per_shot": 4180.01924
+          "decode_ns_per_shot": 7870.12877
         },
         {
           "decoder": "separate union-find",
@@ -6886,7 +6886,7 @@
           "any_wrong_fixed": 20,
           "any_wrong_broken": 47,
           "differs_from": [67, 67, 0, 0, 239, 212],
-          "decode_ns_per_shot": 16208.30323
+          "decode_ns_per_shot": 29123.62285
         },
         {
           "decoder": "joint union-find",
@@ -6902,7 +6902,7 @@
           "any_wrong_fixed": 20,
           "any_wrong_broken": 47,
           "differs_from": [67, 67, 0, 0, 239, 212],
-          "decode_ns_per_shot": 4537.44033
+          "decode_ns_per_shot": 8142.85382
         },
         {
           "decoder": "correlated joint matching",
@@ -6918,7 +6918,7 @@
           "any_wrong_fixed": 151,
           "any_wrong_broken": 47,
           "differs_from": [200, 200, 239, 239, 0, 49],
-          "decode_ns_per_shot": 36503.39774
+          "decode_ns_per_shot": 66625.05383
         },
         {
           "decoder": "correlated joint union-find",
@@ -6934,7 +6934,7 @@
           "any_wrong_fixed": 156,
           "any_wrong_broken": 69,
           "differs_from": [227, 227, 212, 212, 49, 0],
-          "decode_ns_per_shot": 7388.1659
+          "decode_ns_per_shot": 13634.70675
         }
       ]
     },
@@ -6982,7 +6982,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 53, 53, 256, 274],
-          "decode_ns_per_shot": 15996.13944
+          "decode_ns_per_shot": 28199.56161
         },
         {
           "decoder": "joint matching",
@@ -6998,7 +6998,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 53, 53, 256, 274],
-          "decode_ns_per_shot": 4891.57853
+          "decode_ns_per_shot": 9223.09477
         },
         {
           "decoder": "separate union-find",
@@ -7014,7 +7014,7 @@
           "any_wrong_fixed": 19,
           "any_wrong_broken": 34,
           "differs_from": [53, 53, 0, 0, 281, 263],
-          "decode_ns_per_shot": 19118.95723
+          "decode_ns_per_shot": 36926.60271
         },
         {
           "decoder": "joint union-find",
@@ -7030,7 +7030,7 @@
           "any_wrong_fixed": 19,
           "any_wrong_broken": 34,
           "differs_from": [53, 53, 0, 0, 281, 263],
-          "decode_ns_per_shot": 5554.29342
+          "decode_ns_per_shot": 10490.77284
         },
         {
           "decoder": "correlated joint matching",
@@ -7046,7 +7046,7 @@
           "any_wrong_fixed": 194,
           "any_wrong_broken": 60,
           "differs_from": [256, 256, 281, 281, 0, 48],
-          "decode_ns_per_shot": 43997.50424
+          "decode_ns_per_shot": 80885.83602
         },
         {
           "decoder": "correlated joint union-find",
@@ -7062,7 +7062,7 @@
           "any_wrong_fixed": 204,
           "any_wrong_broken": 69,
           "differs_from": [274, 274, 263, 263, 48, 0],
-          "decode_ns_per_shot": 8438.90599
+          "decode_ns_per_shot": 16535.31161
         }
       ]
     },
@@ -7110,7 +7110,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 78, 78, 278, 307],
-          "decode_ns_per_shot": 18675.91234
+          "decode_ns_per_shot": 31693.69828
         },
         {
           "decoder": "joint matching",
@@ -7126,7 +7126,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 78, 78, 278, 307],
-          "decode_ns_per_shot": 5522.13452
+          "decode_ns_per_shot": 10325.63593
         },
         {
           "decoder": "separate union-find",
@@ -7142,7 +7142,7 @@
           "any_wrong_fixed": 28,
           "any_wrong_broken": 50,
           "differs_from": [78, 78, 0, 0, 322, 299],
-          "decode_ns_per_shot": 21579.85612
+          "decode_ns_per_shot": 38515.70988
         },
         {
           "decoder": "joint union-find",
@@ -7158,7 +7158,7 @@
           "any_wrong_fixed": 28,
           "any_wrong_broken": 50,
           "differs_from": [78, 78, 0, 0, 322, 299],
-          "decode_ns_per_shot": 6319.39571
+          "decode_ns_per_shot": 11801.49264
         },
         {
           "decoder": "correlated joint matching",
@@ -7174,7 +7174,7 @@
           "any_wrong_fixed": 208,
           "any_wrong_broken": 67,
           "differs_from": [278, 278, 322, 322, 0, 54],
-          "decode_ns_per_shot": 52838.29741
+          "decode_ns_per_shot": 98326.38565
         },
         {
           "decoder": "correlated joint union-find",
@@ -7190,7 +7190,7 @@
           "any_wrong_fixed": 212,
           "any_wrong_broken": 93,
           "differs_from": [307, 307, 299, 299, 54, 0],
-          "decode_ns_per_shot": 9496.74616
+          "decode_ns_per_shot": 18994.94066
         }
       ]
     },
@@ -7237,7 +7237,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 106, 106, 461, 493],
-          "decode_ns_per_shot": 32754.2415
+          "decode_ns_per_shot": 50281.32669
         },
         {
           "decoder": "joint matching",
@@ -7252,7 +7252,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 106, 106, 461, 493],
-          "decode_ns_per_shot": 13051.11885
+          "decode_ns_per_shot": 21793.1154
         },
         {
           "decoder": "separate union-find",
@@ -7267,7 +7267,7 @@
           "any_wrong_fixed": 33,
           "any_wrong_broken": 73,
           "differs_from": [106, 106, 0, 0, 517, 497],
-          "decode_ns_per_shot": 27579.72451
+          "decode_ns_per_shot": 43688.26018
         },
         {
           "decoder": "joint union-find",
@@ -7282,7 +7282,7 @@
           "any_wrong_fixed": 33,
           "any_wrong_broken": 73,
           "differs_from": [106, 106, 0, 0, 517, 497],
-          "decode_ns_per_shot": 11434.31134
+          "decode_ns_per_shot": 18249.38357
         },
         {
           "decoder": "correlated joint matching",
@@ -7297,7 +7297,7 @@
           "any_wrong_fixed": 341,
           "any_wrong_broken": 120,
           "differs_from": [461, 461, 517, 517, 0, 62],
-          "decode_ns_per_shot": 153967.2935
+          "decode_ns_per_shot": 250821.09353
         },
         {
           "decoder": "correlated joint union-find",
@@ -7312,7 +7312,7 @@
           "any_wrong_fixed": 348,
           "any_wrong_broken": 145,
           "differs_from": [493, 493, 497, 497, 62, 0],
-          "decode_ns_per_shot": 18678.74143
+          "decode_ns_per_shot": 31792.08578
         }
       ]
     },
@@ -7359,7 +7359,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 145, 145, 527, 559],
-          "decode_ns_per_shot": 41793.91098
+          "decode_ns_per_shot": 68993.99047
         },
         {
           "decoder": "joint matching",
@@ -7374,7 +7374,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 145, 145, 527, 559],
-          "decode_ns_per_shot": 18032.41395
+          "decode_ns_per_shot": 30162.30795
         },
         {
           "decoder": "separate union-find",
@@ -7389,7 +7389,7 @@
           "any_wrong_fixed": 40,
           "any_wrong_broken": 104,
           "differs_from": [145, 145, 0, 0, 595, 573],
-          "decode_ns_per_shot": 38557.94366
+          "decode_ns_per_shot": 63279.14581
         },
         {
           "decoder": "joint union-find",
@@ -7404,7 +7404,7 @@
           "any_wrong_fixed": 40,
           "any_wrong_broken": 104,
           "differs_from": [145, 145, 0, 0, 595, 573],
-          "decode_ns_per_shot": 16654.99539
+          "decode_ns_per_shot": 27242.04611
         },
         {
           "decoder": "correlated joint matching",
@@ -7419,7 +7419,7 @@
           "any_wrong_fixed": 413,
           "any_wrong_broken": 114,
           "differs_from": [527, 527, 595, 595, 0, 74],
-          "decode_ns_per_shot": 203463.80249
+          "decode_ns_per_shot": 336405.308
         },
         {
           "decoder": "correlated joint union-find",
@@ -7434,7 +7434,7 @@
           "any_wrong_fixed": 421,
           "any_wrong_broken": 137,
           "differs_from": [559, 559, 573, 573, 74, 0],
-          "decode_ns_per_shot": 24662.66134
+          "decode_ns_per_shot": 41592.18535
         }
       ]
     },
@@ -7481,7 +7481,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 152, 152, 645, 698],
-          "decode_ns_per_shot": 45768.04099
+          "decode_ns_per_shot": 80300.50865
         },
         {
           "decoder": "joint matching",
@@ -7496,7 +7496,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 152, 152, 645, 698],
-          "decode_ns_per_shot": 19280.6764
+          "decode_ns_per_shot": 35414.91408
         },
         {
           "decoder": "separate union-find",
@@ -7511,7 +7511,7 @@
           "any_wrong_fixed": 42,
           "any_wrong_broken": 110,
           "differs_from": [152, 152, 0, 0, 728, 693],
-          "decode_ns_per_shot": 34367.19411
+          "decode_ns_per_shot": 64213.65064
         },
         {
           "decoder": "joint union-find",
@@ -7526,7 +7526,7 @@
           "any_wrong_fixed": 42,
           "any_wrong_broken": 110,
           "differs_from": [152, 152, 0, 0, 728, 693],
-          "decode_ns_per_shot": 15502.88029
+          "decode_ns_per_shot": 29438.76058
         },
         {
           "decoder": "correlated joint matching",
@@ -7541,7 +7541,7 @@
           "any_wrong_fixed": 507,
           "any_wrong_broken": 136,
           "differs_from": [645, 645, 728, 728, 0, 103],
-          "decode_ns_per_shot": 237574.3782
+          "decode_ns_per_shot": 408707.28426
         },
         {
           "decoder": "correlated joint union-find",
@@ -7556,7 +7556,7 @@
           "any_wrong_fixed": 520,
           "any_wrong_broken": 176,
           "differs_from": [698, 698, 693, 693, 103, 0],
-          "decode_ns_per_shot": 25063.48457
+          "decode_ns_per_shot": 47754.05226
         }
       ]
     },
@@ -7603,7 +7603,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 151, 151, 731, 765],
-          "decode_ns_per_shot": 58257.9195
+          "decode_ns_per_shot": 86338.10245
         },
         {
           "decoder": "joint matching",
@@ -7618,7 +7618,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 151, 151, 731, 765],
-          "decode_ns_per_shot": 25330.78549
+          "decode_ns_per_shot": 38118.69638
         },
         {
           "decoder": "separate union-find",
@@ -7633,7 +7633,7 @@
           "any_wrong_fixed": 51,
           "any_wrong_broken": 99,
           "differs_from": [151, 151, 0, 0, 796, 768],
-          "decode_ns_per_shot": 45501.60211
+          "decode_ns_per_shot": 69580.71127
         },
         {
           "decoder": "joint union-find",
@@ -7648,7 +7648,7 @@
           "any_wrong_fixed": 51,
           "any_wrong_broken": 99,
           "differs_from": [151, 151, 0, 0, 796, 768],
-          "decode_ns_per_shot": 20524.36482
+          "decode_ns_per_shot": 31638.35328
         },
         {
           "decoder": "correlated joint matching",
@@ -7663,7 +7663,7 @@
           "any_wrong_fixed": 597,
           "any_wrong_broken": 130,
           "differs_from": [731, 731, 796, 796, 0, 94],
-          "decode_ns_per_shot": 299234.12797
+          "decode_ns_per_shot": 434286.41744
         },
         {
           "decoder": "correlated joint union-find",
@@ -7678,7 +7678,7 @@
           "any_wrong_fixed": 597,
           "any_wrong_broken": 164,
           "differs_from": [765, 765, 768, 768, 94, 0],
-          "decode_ns_per_shot": 30738.30968
+          "decode_ns_per_shot": 48070.6686
         }
       ]
     },
@@ -7725,7 +7725,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 123, 123, 435, 466],
-          "decode_ns_per_shot": 30704.38897
+          "decode_ns_per_shot": 47913.96876
         },
         {
           "decoder": "joint matching",
@@ -7740,7 +7740,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 123, 123, 435, 466],
-          "decode_ns_per_shot": 12100.15927
+          "decode_ns_per_shot": 21092.88462
         },
         {
           "decoder": "separate union-find",
@@ -7755,7 +7755,7 @@
           "any_wrong_fixed": 32,
           "any_wrong_broken": 91,
           "differs_from": [123, 123, 0, 0, 490, 473],
-          "decode_ns_per_shot": 25433.67818
+          "decode_ns_per_shot": 43181.74723
         },
         {
           "decoder": "joint union-find",
@@ -7770,7 +7770,7 @@
           "any_wrong_fixed": 32,
           "any_wrong_broken": 91,
           "differs_from": [123, 123, 0, 0, 490, 473],
-          "decode_ns_per_shot": 11305.41495
+          "decode_ns_per_shot": 19081.74577
         },
         {
           "decoder": "correlated joint matching",
@@ -7785,7 +7785,7 @@
           "any_wrong_fixed": 350,
           "any_wrong_broken": 85,
           "differs_from": [435, 435, 490, 490, 0, 59],
-          "decode_ns_per_shot": 153016.95452
+          "decode_ns_per_shot": 248821.19559
         },
         {
           "decoder": "correlated joint union-find",
@@ -7800,7 +7800,7 @@
           "any_wrong_fixed": 351,
           "any_wrong_broken": 115,
           "differs_from": [466, 466, 473, 473, 59, 0],
-          "decode_ns_per_shot": 18009.98677
+          "decode_ns_per_shot": 31680.56954
         }
       ]
     },
@@ -7847,7 +7847,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 121, 121, 529, 565],
-          "decode_ns_per_shot": 39240.61156
+          "decode_ns_per_shot": 61698.85943
         },
         {
           "decoder": "joint matching",
@@ -7862,7 +7862,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 121, 121, 529, 565],
-          "decode_ns_per_shot": 16257.19467
+          "decode_ns_per_shot": 26749.68867
         },
         {
           "decoder": "separate union-find",
@@ -7877,7 +7877,7 @@
           "any_wrong_fixed": 38,
           "any_wrong_broken": 83,
           "differs_from": [121, 121, 0, 0, 580, 564],
-          "decode_ns_per_shot": 34535.53909
+          "decode_ns_per_shot": 55388.95096
         },
         {
           "decoder": "joint union-find",
@@ -7892,7 +7892,7 @@
           "any_wrong_fixed": 38,
           "any_wrong_broken": 83,
           "differs_from": [121, 121, 0, 0, 580, 564],
-          "decode_ns_per_shot": 15720.19344
+          "decode_ns_per_shot": 24720.89363
         },
         {
           "decoder": "correlated joint matching",
@@ -7907,7 +7907,7 @@
           "any_wrong_fixed": 419,
           "any_wrong_broken": 109,
           "differs_from": [529, 529, 580, 580, 0, 72],
-          "decode_ns_per_shot": 195543.93975
+          "decode_ns_per_shot": 319818.98121
         },
         {
           "decoder": "correlated joint union-find",
@@ -7922,7 +7922,7 @@
           "any_wrong_fixed": 426,
           "any_wrong_broken": 138,
           "differs_from": [565, 565, 564, 564, 72, 0],
-          "decode_ns_per_shot": 22615.04102
+          "decode_ns_per_shot": 38629.26742
         }
       ]
     },
@@ -7969,7 +7969,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 136, 136, 585, 628],
-          "decode_ns_per_shot": 46146.72242
+          "decode_ns_per_shot": 65940.73107
         },
         {
           "decoder": "joint matching",
@@ -7984,7 +7984,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 136, 136, 585, 628],
-          "decode_ns_per_shot": 19082.32907
+          "decode_ns_per_shot": 28996.36876
         },
         {
           "decoder": "separate union-find",
@@ -7999,7 +7999,7 @@
           "any_wrong_fixed": 34,
           "any_wrong_broken": 102,
           "differs_from": [136, 136, 0, 0, 662, 639],
-          "decode_ns_per_shot": 36927.13784
+          "decode_ns_per_shot": 57890.43439
         },
         {
           "decoder": "joint union-find",
@@ -8014,7 +8014,7 @@
           "any_wrong_fixed": 34,
           "any_wrong_broken": 102,
           "differs_from": [136, 136, 0, 0, 662, 639],
-          "decode_ns_per_shot": 16761.77912
+          "decode_ns_per_shot": 25997.0245
         },
         {
           "decoder": "correlated joint matching",
@@ -8029,7 +8029,7 @@
           "any_wrong_fixed": 461,
           "any_wrong_broken": 123,
           "differs_from": [585, 585, 662, 662, 0, 89],
-          "decode_ns_per_shot": 238161.88947
+          "decode_ns_per_shot": 343766.76047
         },
         {
           "decoder": "correlated joint union-find",
@@ -8044,7 +8044,7 @@
           "any_wrong_fixed": 460,
           "any_wrong_broken": 167,
           "differs_from": [628, 628, 639, 639, 89, 0],
-          "decode_ns_per_shot": 25215.94227
+          "decode_ns_per_shot": 39713.67347
         }
       ]
     },
@@ -8091,7 +8091,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 173, 173, 725, 775],
-          "decode_ns_per_shot": 57275.27128
+          "decode_ns_per_shot": 89702.39581
         },
         {
           "decoder": "joint matching",
@@ -8106,7 +8106,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 173, 173, 725, 775],
-          "decode_ns_per_shot": 24691.73728
+          "decode_ns_per_shot": 39523.38982
         },
         {
           "decoder": "separate union-find",
@@ -8121,7 +8121,7 @@
           "any_wrong_fixed": 45,
           "any_wrong_broken": 127,
           "differs_from": [173, 173, 0, 0, 821, 783],
-          "decode_ns_per_shot": 46394.36182
+          "decode_ns_per_shot": 70157.83192
         },
         {
           "decoder": "joint union-find",
@@ -8136,7 +8136,7 @@
           "any_wrong_fixed": 45,
           "any_wrong_broken": 127,
           "differs_from": [173, 173, 0, 0, 821, 783],
-          "decode_ns_per_shot": 21452.38538
+          "decode_ns_per_shot": 31327.63875
         },
         {
           "decoder": "correlated joint matching",
@@ -8151,7 +8151,7 @@
           "any_wrong_fixed": 568,
           "any_wrong_broken": 154,
           "differs_from": [725, 725, 821, 821, 0, 104],
-          "decode_ns_per_shot": 297973.51691
+          "decode_ns_per_shot": 477906.0712
         },
         {
           "decoder": "correlated joint union-find",
@@ -8166,7 +8166,7 @@
           "any_wrong_fixed": 571,
           "any_wrong_broken": 201,
           "differs_from": [775, 775, 783, 783, 104, 0],
-          "decode_ns_per_shot": 30685.87035
+          "decode_ns_per_shot": 50459.05198
         }
       ]
     },
@@ -8212,7 +8212,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 48, 48, 231, 258],
-          "decode_ns_per_shot": 3906.45853
+          "decode_ns_per_shot": 7182.96719
         },
         {
           "decoder": "joint matching",
@@ -8226,7 +8226,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 48, 48, 231, 258],
-          "decode_ns_per_shot": 3104.53246
+          "decode_ns_per_shot": 5481.07965
         },
         {
           "decoder": "separate union-find",
@@ -8240,7 +8240,7 @@
           "any_wrong_fixed": 13,
           "any_wrong_broken": 35,
           "differs_from": [48, 48, 0, 0, 257, 262],
-          "decode_ns_per_shot": 4558.44812
+          "decode_ns_per_shot": 8553.45065
         },
         {
           "decoder": "joint union-find",
@@ -8254,7 +8254,7 @@
           "any_wrong_fixed": 13,
           "any_wrong_broken": 35,
           "differs_from": [48, 48, 0, 0, 257, 262],
-          "decode_ns_per_shot": 3505.55486
+          "decode_ns_per_shot": 6299.63177
         },
         {
           "decoder": "correlated joint matching",
@@ -8268,7 +8268,7 @@
           "any_wrong_fixed": 202,
           "any_wrong_broken": 29,
           "differs_from": [231, 231, 257, 257, 0, 31],
-          "decode_ns_per_shot": 23089.29081
+          "decode_ns_per_shot": 41804.12768
         },
         {
           "decoder": "correlated joint union-find",
@@ -8282,7 +8282,7 @@
           "any_wrong_fixed": 207,
           "any_wrong_broken": 51,
           "differs_from": [258, 258, 262, 262, 31, 0],
-          "decode_ns_per_shot": 5511.8012
+          "decode_ns_per_shot": 9766.11093
         }
       ]
     },
@@ -8328,7 +8328,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 50, 50, 266, 287],
-          "decode_ns_per_shot": 5184.46942
+          "decode_ns_per_shot": 8926.26142
         },
         {
           "decoder": "joint matching",
@@ -8342,7 +8342,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 50, 50, 266, 287],
-          "decode_ns_per_shot": 3768.37244
+          "decode_ns_per_shot": 7057.17904
         },
         {
           "decoder": "separate union-find",
@@ -8356,7 +8356,7 @@
           "any_wrong_fixed": 13,
           "any_wrong_broken": 37,
           "differs_from": [50, 50, 0, 0, 292, 291],
-          "decode_ns_per_shot": 5735.61915
+          "decode_ns_per_shot": 10343.25096
         },
         {
           "decoder": "joint union-find",
@@ -8370,7 +8370,7 @@
           "any_wrong_fixed": 13,
           "any_wrong_broken": 37,
           "differs_from": [50, 50, 0, 0, 292, 291],
-          "decode_ns_per_shot": 4380.98117
+          "decode_ns_per_shot": 7815.58183
         },
         {
           "decoder": "correlated joint matching",
@@ -8384,7 +8384,7 @@
           "any_wrong_fixed": 203,
           "any_wrong_broken": 63,
           "differs_from": [266, 266, 292, 292, 0, 35],
-          "decode_ns_per_shot": 30157.48007
+          "decode_ns_per_shot": 55796.73262
         },
         {
           "decoder": "correlated joint union-find",
@@ -8398,7 +8398,7 @@
           "any_wrong_fixed": 205,
           "any_wrong_broken": 82,
           "differs_from": [287, 287, 291, 291, 35, 0],
-          "decode_ns_per_shot": 6661.7987
+          "decode_ns_per_shot": 11849.76254
         }
       ]
     },
@@ -8444,7 +8444,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 75, 75, 307, 319],
-          "decode_ns_per_shot": 6253.7681
+          "decode_ns_per_shot": 10495.8731
         },
         {
           "decoder": "joint matching",
@@ -8458,7 +8458,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 75, 75, 307, 319],
-          "decode_ns_per_shot": 4593.74404
+          "decode_ns_per_shot": 8350.7158
         },
         {
           "decoder": "separate union-find",
@@ -8472,7 +8472,7 @@
           "any_wrong_fixed": 23,
           "any_wrong_broken": 52,
           "differs_from": [75, 75, 0, 0, 342, 322],
-          "decode_ns_per_shot": 6990.1018
+          "decode_ns_per_shot": 11891.88406
         },
         {
           "decoder": "joint union-find",
@@ -8486,7 +8486,7 @@
           "any_wrong_fixed": 23,
           "any_wrong_broken": 52,
           "differs_from": [75, 75, 0, 0, 342, 322],
-          "decode_ns_per_shot": 5258.32684
+          "decode_ns_per_shot": 9131.20866
         },
         {
           "decoder": "correlated joint matching",
@@ -8500,7 +8500,7 @@
           "any_wrong_fixed": 239,
           "any_wrong_broken": 68,
           "differs_from": [307, 307, 342, 342, 0, 50],
-          "decode_ns_per_shot": 37831.94501
+          "decode_ns_per_shot": 69361.37594
         },
         {
           "decoder": "correlated joint union-find",
@@ -8514,7 +8514,7 @@
           "any_wrong_fixed": 236,
           "any_wrong_broken": 83,
           "differs_from": [319, 319, 322, 322, 50, 0],
-          "decode_ns_per_shot": 7756.71895
+          "decode_ns_per_shot": 13580.6011
         }
       ]
     },
@@ -8560,7 +8560,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 96, 96, 357, 378],
-          "decode_ns_per_shot": 7138.63314
+          "decode_ns_per_shot": 11587.43241
         },
         {
           "decoder": "joint matching",
@@ -8574,7 +8574,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 96, 96, 357, 378],
-          "decode_ns_per_shot": 5198.92214
+          "decode_ns_per_shot": 9004.92227
         },
         {
           "decoder": "separate union-find",
@@ -8588,7 +8588,7 @@
           "any_wrong_fixed": 22,
           "any_wrong_broken": 74,
           "differs_from": [96, 96, 0, 0, 409, 374],
-          "decode_ns_per_shot": 7534.97345
+          "decode_ns_per_shot": 12630.99779
         },
         {
           "decoder": "joint union-find",
@@ -8602,7 +8602,7 @@
           "any_wrong_fixed": 22,
           "any_wrong_broken": 74,
           "differs_from": [96, 96, 0, 0, 409, 374],
-          "decode_ns_per_shot": 5699.99152
+          "decode_ns_per_shot": 9471.97563
         },
         {
           "decoder": "correlated joint matching",
@@ -8616,7 +8616,7 @@
           "any_wrong_fixed": 295,
           "any_wrong_broken": 62,
           "differs_from": [357, 357, 409, 409, 0, 57],
-          "decode_ns_per_shot": 45596.3945
+          "decode_ns_per_shot": 79337.49288
         },
         {
           "decoder": "correlated joint union-find",
@@ -8630,7 +8630,7 @@
           "any_wrong_fixed": 292,
           "any_wrong_broken": 86,
           "differs_from": [378, 378, 374, 374, 57, 0],
-          "decode_ns_per_shot": 8555.55463
+          "decode_ns_per_shot": 14512.58726
         }
       ]
     },
@@ -8676,7 +8676,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 54, 54, 244, 260],
-          "decode_ns_per_shot": 4315.28517
+          "decode_ns_per_shot": 7126.33962
         },
         {
           "decoder": "joint matching",
@@ -8690,7 +8690,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 54, 54, 244, 260],
-          "decode_ns_per_shot": 3199.70738
+          "decode_ns_per_shot": 5519.03544
         },
         {
           "decoder": "separate union-find",
@@ -8704,7 +8704,7 @@
           "any_wrong_fixed": 16,
           "any_wrong_broken": 38,
           "differs_from": [54, 54, 0, 0, 276, 268],
-          "decode_ns_per_shot": 5470.00733
+          "decode_ns_per_shot": 8660.9977
         },
         {
           "decoder": "joint union-find",
@@ -8718,7 +8718,7 @@
           "any_wrong_fixed": 16,
           "any_wrong_broken": 38,
           "differs_from": [54, 54, 0, 0, 276, 268],
-          "decode_ns_per_shot": 4186.64237
+          "decode_ns_per_shot": 6423.17921
         },
         {
           "decoder": "correlated joint matching",
@@ -8732,7 +8732,7 @@
           "any_wrong_fixed": 198,
           "any_wrong_broken": 46,
           "differs_from": [244, 244, 276, 276, 0, 36],
-          "decode_ns_per_shot": 24494.83808
+          "decode_ns_per_shot": 41832.39643
         },
         {
           "decoder": "correlated joint union-find",
@@ -8746,7 +8746,7 @@
           "any_wrong_fixed": 204,
           "any_wrong_broken": 56,
           "differs_from": [260, 260, 268, 268, 36, 0],
-          "decode_ns_per_shot": 6022.6138
+          "decode_ns_per_shot": 9902.06972
         }
       ]
     },
@@ -8792,7 +8792,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 47, 47, 249, 266],
-          "decode_ns_per_shot": 5219.11923
+          "decode_ns_per_shot": 8373.48646
         },
         {
           "decoder": "joint matching",
@@ -8806,7 +8806,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 47, 47, 249, 266],
-          "decode_ns_per_shot": 3769.38246
+          "decode_ns_per_shot": 6427.32687
         },
         {
           "decoder": "separate union-find",
@@ -8820,7 +8820,7 @@
           "any_wrong_fixed": 18,
           "any_wrong_broken": 29,
           "differs_from": [47, 47, 0, 0, 266, 265],
-          "decode_ns_per_shot": 5602.83433
+          "decode_ns_per_shot": 9307.35275
         },
         {
           "decoder": "joint union-find",
@@ -8834,7 +8834,7 @@
           "any_wrong_fixed": 18,
           "any_wrong_broken": 29,
           "differs_from": [47, 47, 0, 0, 266, 265],
-          "decode_ns_per_shot": 4380.8161
+          "decode_ns_per_shot": 6862.19376
         },
         {
           "decoder": "correlated joint matching",
@@ -8848,7 +8848,7 @@
           "any_wrong_fixed": 189,
           "any_wrong_broken": 60,
           "differs_from": [249, 249, 266, 266, 0, 29],
-          "decode_ns_per_shot": 30114.55448
+          "decode_ns_per_shot": 50655.54316
         },
         {
           "decoder": "correlated joint union-find",
@@ -8862,7 +8862,7 @@
           "any_wrong_fixed": 193,
           "any_wrong_broken": 73,
           "differs_from": [266, 266, 265, 265, 29, 0],
-          "decode_ns_per_shot": 6564.13319
+          "decode_ns_per_shot": 10665.11175
         }
       ]
     },
@@ -8908,7 +8908,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 70, 70, 324, 332],
-          "decode_ns_per_shot": 6326.34315
+          "decode_ns_per_shot": 10153.24544
         },
         {
           "decoder": "joint matching",
@@ -8922,7 +8922,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 70, 70, 324, 332],
-          "decode_ns_per_shot": 4510.29801
+          "decode_ns_per_shot": 7947.55805
         },
         {
           "decoder": "separate union-find",
@@ -8936,7 +8936,7 @@
           "any_wrong_fixed": 24,
           "any_wrong_broken": 46,
           "differs_from": [70, 70, 0, 0, 356, 334],
-          "decode_ns_per_shot": 6871.5158
+          "decode_ns_per_shot": 11463.82696
         },
         {
           "decoder": "joint union-find",
@@ -8950,7 +8950,7 @@
           "any_wrong_fixed": 24,
           "any_wrong_broken": 46,
           "differs_from": [70, 70, 0, 0, 356, 334],
-          "decode_ns_per_shot": 5290.55102
+          "decode_ns_per_shot": 8792.50303
         },
         {
           "decoder": "correlated joint matching",
@@ -8964,7 +8964,7 @@
           "any_wrong_fixed": 258,
           "any_wrong_broken": 66,
           "differs_from": [324, 324, 356, 356, 0, 40],
-          "decode_ns_per_shot": 38283.34365
+          "decode_ns_per_shot": 64994.0459
         },
         {
           "decoder": "correlated joint union-find",
@@ -8978,7 +8978,7 @@
           "any_wrong_fixed": 257,
           "any_wrong_broken": 75,
           "differs_from": [332, 332, 334, 334, 40, 0],
-          "decode_ns_per_shot": 7748.18157
+          "decode_ns_per_shot": 13094.74716
         }
       ]
     },
@@ -9024,7 +9024,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 77, 77, 346, 367],
-          "decode_ns_per_shot": 7578.48855
+          "decode_ns_per_shot": 12399.92845
         },
         {
           "decoder": "joint matching",
@@ -9038,7 +9038,7 @@
           "any_wrong_fixed": 0,
           "any_wrong_broken": 0,
           "differs_from": [0, 0, 77, 77, 346, 367],
-          "decode_ns_per_shot": 5313.37937
+          "decode_ns_per_shot": 9711.15272
         },
         {
           "decoder": "separate union-find",
@@ -9052,7 +9052,7 @@
           "any_wrong_fixed": 22,
           "any_wrong_broken": 55,
           "differs_from": [77, 77, 0, 0, 389, 374],
-          "decode_ns_per_shot": 7851.68593
+          "decode_ns_per_shot": 13750.60433
         },
         {
           "decoder": "joint union-find",
@@ -9066,7 +9066,7 @@
           "any_wrong_fixed": 22,
           "any_wrong_broken": 55,
           "differs_from": [77, 77, 0, 0, 389, 374],
-          "decode_ns_per_shot": 5954.02747
+          "decode_ns_per_shot": 10663.18098
         },
         {
           "decoder": "correlated joint matching",
@@ -9080,7 +9080,7 @@
           "any_wrong_fixed": 287,
           "any_wrong_broken": 59,
           "differs_from": [346, 346, 389, 389, 0, 51],
-          "decode_ns_per_shot": 46451.071
+          "decode_ns_per_shot": 84823.75754
         },
         {
           "decoder": "correlated joint union-find",
@@ -9094,7 +9094,7 @@
           "any_wrong_fixed": 287,
           "any_wrong_broken": 80,
           "differs_from": [367, 367, 374, 374, 51, 0],
-          "decode_ns_per_shot": 8814.65281
+          "decode_ns_per_shot": 16113.59806
         }
       ]
     }
@@ -13709,7 +13709,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ (adjacent)",
@@ -13724,7 +13724,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, strip 3",
@@ -13739,7 +13739,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, strip 5",
@@ -13754,7 +13754,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, strip 7",
@@ -13769,7 +13769,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX (adjacent)",
@@ -13784,7 +13784,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX, strip 3",
@@ -13799,7 +13799,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX, strip 5",
@@ -13814,7 +13814,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX, strip 7",
@@ -13829,7 +13829,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT (adjacent)",
@@ -13844,7 +13844,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT, strips 3",
@@ -13859,7 +13859,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT, strips 5",
@@ -13874,7 +13874,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT, strips 7",
@@ -13889,7 +13889,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, bus d (U)",
@@ -13904,7 +13904,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX strip + ZZ bus d",
@@ -13919,7 +13919,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, S band d",
@@ -13934,7 +13934,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "1 patch (Beta-1, for reference)",
@@ -13949,7 +13949,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "Gamma-1 (d = 7 memory, reference)",
@@ -13964,7 +13964,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ (adjacent)",
@@ -13979,7 +13979,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, strip 3",
@@ -13994,7 +13994,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, strip 5",
@@ -14009,7 +14009,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, strip 7",
@@ -14024,7 +14024,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX (adjacent)",
@@ -14039,7 +14039,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX, strip 3",
@@ -14054,7 +14054,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX, strip 5",
@@ -14069,7 +14069,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX, strip 7",
@@ -14084,7 +14084,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT (adjacent)",
@@ -14099,7 +14099,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT, strips 3",
@@ -14114,7 +14114,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT, strips 5",
@@ -14129,7 +14129,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "3 patches, CNOT, strips 7",
@@ -14144,7 +14144,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, bus d (U)",
@@ -14159,7 +14159,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, XX strip + ZZ bus d",
@@ -14174,7 +14174,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     },
     {
       "lattice": "2 patches, ZZ, S band d",
@@ -14189,7 +14189,7 @@
       "design_frequencies": 8,
       "collisions": 0,
       "cz_frequency_combinations": 16,
-      "max_abs_zz_kHz": 5
+      "max_abs_zz_kHz": 4.46471101251
     }
   ],
   "chip_account_fab_yield": [
@@ -14464,5 +14464,5 @@
       "f01_scatter_MHz": 57.7568961031
     }
   ],
-  "runtime_s": 7506.84910468
+  "runtime_s": 10918.4344283
 }

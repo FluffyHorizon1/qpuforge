@@ -529,15 +529,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 
 ### Fixed
 - `calibrate_chip_cz` rewrites every calibrated pair's `zz_idle_kHz` but left `ChipReport::max_abs_zz_kHz` at the value
-  `analyze` had formed before the calibration. On Alpha-1 v1.1 the summary read 5.000 kHz, the coupler's typed residual,
-  where the calibrated pairs reach 4.465 kHz. It is now recomputed after the write-back over every pair of the report,
-  as `analyze` forms it. The one program that prints the summary of a calibrated report is the surgery study's chip
-  account (section 6): its max |ZZ| column reads 4.5 kHz in every row (was 5.0), and its two reference rows (one Beta-1
-  patch, Gamma-1) are calibrated like the lattice rows. No error rate, gate or review figure moves: `print_report`,
-  `fab_monte_carlo` and `alpha1_review` read the summary of `analyze` alone, no gate reads the summary, and the Alpha-1
-  v1.1 review's "max 4.5" is taken from the calibrations themselves. Two `flux_line` checks (23 in the group; one with a pair that has no coupler, which
-  is not calibrated and still counts), and `surgery_routing`'s chip account for two adjacent d = 5 patches now
-  calibrates as the study does (one check).
+  `analyze` had formed before the calibration. On Alpha-1 v1.1 the summary read 5.000 kHz, the coupler's typed
+  residual, where the calibrated pairs reach 4.465 kHz. It is now recomputed after the write-back over every pair of
+  the report, as `analyze` forms it. The one program that prints the summary of a calibrated report is the surgery
+  study's chip account (section 6): its max |ZZ| column reads 4.5 kHz in every row (was 5.0), and its two reference
+  rows (one Beta-1 patch, Gamma-1) are calibrated like the lattice rows. No error rate, gate or review figure moves:
+  `print_report`, `fab_monte_carlo` and `alpha1_review` read the summary of `analyze` alone, no gate reads the summary,
+  and the Alpha-1 v1.1 review's "max 4.5" is taken from the calibrations themselves. Two `flux_line` checks (23 in the
+  group; one with a pair that has no coupler, which is not calibrated and still counts), and `surgery_routing`'s chip
+  account for two adjacent d = 5 patches now calibrates as the study does (one check).
 - Parallel-window union-find (#83 follow-up): `--decoder uf-parallel` with a `--buffer` or `--gap` near `INT_MAX`
   overflowed the window arithmetic (undefined behaviour: first-layer windows that held no detector, or a layout loop
   that ran until memory ran out). The constructor now lays the windows out with commit, buffer and gap capped at the

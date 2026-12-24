@@ -3116,8 +3116,9 @@ inline ControlWindow control_window(const ChipLayout& L, int qubit_id, const Mes
 
 // Control-line budget of a chip. One window (control_window) and one flux-coupling solve (flux_coupling) for a
 // representative measure qubit and data qubit (the qubit of that role with the most couplers, nearest the chip
-// centre), and one flux-coupling solve for a coupler next to the measure qubit. For every qubit, at its own f01 and
-// against its design T1 from analyze():
+// centre), and one flux-coupling solve for a coupler along x and one along y, both next to the measure qubit
+// (representative_couplers): their cut-outs join the qubits' in different ways, so their lines' M_cm differ. The coupler
+// with the lower T1 limit counts. For every qubit, at its own f01 and against its design T1 from analyze():
 //   flux line, capacitive: 1/T1 = omega^2 C_eff^2 Z0 / C_sigma with C_eff the sum over the line's panels of q sin(beta z),
 //     z the path distance from the short (a point of a shorted, matched line sees Re Z = Z0 sin^2(beta z)), beta at the
 //     qubit's f01;
@@ -3139,8 +3140,8 @@ inline ControlWindow control_window(const ChipLayout& L, int qubit_id, const Mes
 //     coupler resonates at its parked frequency f_n, a bus or antenna floats, f_n = 0), C_eff = C(XY, t) + sum_n
 //     C(n, t) V_n. The same for each neighbouring qubit at its f01 (drive crosstalk, relative to its own drive), the
 //     couplers' T1 limit through the line, C_c / (omega_c^2 C(XY, coupler)^2 Z0), and the drive power.
-// Flux coupling: I(Phi0/2) of the qubits' and the coupler's flux lines; the coupler's T1 limit through the common mode
-// of its own flux line; and the flux other SQUID loops receive (line_budget_crosstalk).
+// Flux coupling: I(Phi0/2) of the qubits' and the couplers' flux lines; the couplers' T1 limit through the common mode
+// of their own flux lines; and the flux other SQUID loops receive (line_budget_crosstalk).
 // Gates: every T1 limit at least kLineT1Margin times the design T1 (couplers: times the longest qubit design T1, the
 // device model has no coupler T1); drive crosstalk at most kMaxDriveCrosstalk; drive power at most kMaxDrivePower_dBm;
 // I(Phi0/2) at most kMaxHalfFluxQuantum_mA.
@@ -3233,7 +3234,11 @@ struct LineBudget {
     std::string note;
     bool separate_xy{false};                             // the layout has XY lines; otherwise the drive goes through the flux lines
     LineCell meas, data;
-    std::string coupler; FluxCoupling coupler_flux;      // representative coupler and its flux line
+    // the representative couplers, each with its flux line's solve, the bump return's share and its T1 limit; coupler and
+    // coupler_flux: the one with the lowest limit (line_budget_evaluate)
+    struct CouplerCell { std::string name; FluxCoupling flux; double M_bump_pH{0}, T1_flux_us{1e300}; };
+    std::vector<CouplerCell> couplers;
+    std::string coupler; FluxCoupling coupler_flux;
     double f_coupler_GHz{0};
     // model parameters of line_budget_evaluate: line impedance, and the shared bump return (bump_return_pH)
     double Z0{50}, bump_pH{kBumpInductance_pH}, bump_own_fraction{kBumpOwnFraction}, bump_neighbour_fraction{kBumpNeighbourFraction};
@@ -3246,13 +3251,13 @@ struct LineBudget {
     double min_T1_drive_us{1e300}, min_T1_flux_cap_us{1e300}, min_T1_flux_loop_us{1e300}, min_T1_flux_cm_us{1e300};
     int worst_drive_qubit{-1}, worst_flux_cap_qubit{-1}, worst_flux_loop_qubit{-1}, worst_flux_cm_qubit{-1};
     double min_T1_coupler_us{1e300}, ratio_coupler{1e300}; std::string worst_coupler;      // coupler T1 limit through an XY line (separate XY lines)
-    double T1_coupler_flux_us{1e300}, ratio_coupler_flux{1e300};                            // coupler T1 limit through its own flux line (common mode), either mode
+    double T1_coupler_flux_us{1e300}, ratio_coupler_flux{1e300};                            // the lowest coupler T1 limit through its own flux line (common mode), either mode
     double max_drive_crosstalk{0}; std::string worst_crosstalk;
     double drive_power_dBm{-1e300};                      // worst (highest) power for the Rabi rate
     double min_mediated_fraction{1e300}, max_mediated_fraction{-1e300};   // separate XY: (C_eff - C_direct) / C_direct over the qubits
     double max_I_half_mA{0}, min_M_pH{1e300}, max_flux_crosstalk{0}; std::string worst_flux_crosstalk;
     // shared return through the ground bumps (see bump_return_pH): the largest term over the qubits, the fewest bumps
-    // on a qubit's plaquette, and the coupler's term
+    // on a qubit's plaquette, and the term of the coupler that counts
     double max_M_bump_pH{0}, M_bump_coupler_pH{0}; int min_bumps{-1};
     // mesh check of the flux solves: the largest change of M_cm (pH) and of M (relative) from twice the cell to the cell
     double flux_cell_um{0}, flux_mesh_change_pH{0}, flux_mesh_change_rel{0};
@@ -3275,7 +3280,7 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
     if (!B.solved) return;
     {   // start again from the solves
         LineBudget E;
-        E.note = B.note; E.separate_xy = B.separate_xy; E.meas = B.meas; E.data = B.data; E.coupler = B.coupler; E.coupler_flux = B.coupler_flux;
+        E.note = B.note; E.separate_xy = B.separate_xy; E.meas = B.meas; E.data = B.data; E.couplers = B.couplers;
         E.f_coupler_GHz = B.f_coupler_GHz; E.Z0 = B.Z0; E.bump_pH = B.bump_pH; E.bump_own_fraction = B.bump_own_fraction;
         E.bump_neighbour_fraction = B.bump_neighbour_fraction; E.solved = B.solved; E.crosstalk_solved = B.crosstalk_solved;
         E.flux_cell_um = B.flux_cell_um; E.flux_mesh_change_pH = B.flux_mesh_change_pH; E.flux_mesh_change_rel = B.flux_mesh_change_rel;
@@ -3330,13 +3335,16 @@ inline void line_budget_evaluate(LineBudget& B, const ChipDesign& D, const ChipR
             }
         B.max_I_half_mA = std::max(B.max_I_half_mA, c->flux.I_half_mA); B.min_M_pH = std::min(B.min_M_pH, c->flux.M_pH);
     }
-    if (B.coupler_flux.ok) {
-        B.max_I_half_mA = std::max(B.max_I_half_mA, B.coupler_flux.I_half_mA);
-        // coupler decay into its own flux line (common mode): the line is there with either kind of control line
-        const FluxTransmon ct = FluxTransmon::from_target(D.coupler.f_max_GHz, D.coupler.alpha_GHz);
-        B.M_bump_coupler_pH = own_f * bump_return_pH(L, "SC" + B.coupler, B.bump_pH);
-        B.T1_coupler_flux_us = flux_cm_T1_us(B.coupler_flux.M_cm_pH + B.M_bump_coupler_pH, ct.EJ(ct.flux_for_f01(f_coupler_GHz)), f_coupler_GHz, Z0);
-    } else if (!B.coupler.empty()) { B.note = "coupler flux line: " + B.coupler_flux.note; B.max_I_half_mA = 1e300; B.T1_coupler_flux_us = 0; }
+    // coupler decay into its own flux line (common mode): the line is there with either kind of control line
+    const FluxTransmon ct = B.couplers.empty() ? FluxTransmon{} : FluxTransmon::from_target(D.coupler.f_max_GHz, D.coupler.alpha_GHz);
+    for (auto& c : B.couplers) {
+        c.M_bump_pH = own_f * bump_return_pH(L, "SC" + c.name, B.bump_pH);
+        if (c.flux.ok) {
+            B.max_I_half_mA = std::max(B.max_I_half_mA, c.flux.I_half_mA);
+            c.T1_flux_us = flux_cm_T1_us(c.flux.M_cm_pH + c.M_bump_pH, ct.EJ(ct.flux_for_f01(f_coupler_GHz)), f_coupler_GHz, Z0);
+        } else { B.note = "coupler flux line: " + c.flux.note; B.max_I_half_mA = 1e300; c.T1_flux_us = 0; }
+        if (B.coupler.empty() || c.T1_flux_us < B.T1_coupler_flux_us) { B.coupler = c.name; B.coupler_flux = c.flux; B.M_bump_coupler_pH = c.M_bump_pH; B.T1_coupler_flux_us = c.T1_flux_us; }
+    }
     B.ratio_coupler = T1max > 0 ? B.min_T1_coupler_us / T1max : 1e300;
     B.ratio_coupler_flux = T1max > 0 ? B.T1_coupler_flux_us / T1max : 1e300;
     B.evaluated = true;
@@ -3400,6 +3408,22 @@ inline void line_budget_mesh_check(LineBudget& B, const FluxCoupling& fine, cons
     else if (!none) B.flux_mesh_change_pH = std::max(B.flux_mesh_change_pH, std::abs(fine.M_cm_signed_pH - c2.M_cm_signed_pH));
     if (fine.M_pH > 0) B.flux_mesh_change_rel = std::max(B.flux_mesh_change_rel, std::abs(c2.M_pH / fine.M_pH - 1));
 }
+// The couplers whose flux lines stand for all: of those at `qubit`, the first along x and the first along y ("a-b", as in
+// the design). One when all of them run the same way.
+inline std::vector<std::string> representative_couplers(const ChipDesign& D, int qubit) {
+    std::map<int, std::pair<double, double>> at;
+    for (const auto& q : D.qubits) at[q.id] = {q.x_um, q.y_um};
+    std::vector<std::string> t;
+    bool have[2] = {false, false};
+    for (const auto& c : D.couplings) {
+        if ((c.a != qubit && c.b != qubit) || !at.count(c.a) || !at.count(c.b)) continue;
+        const bool along_y = std::abs(at[c.a].second - at[c.b].second) > std::abs(at[c.a].first - at[c.b].first);
+        if (have[along_y]) continue;
+        have[along_y] = true;
+        t.push_back(std::to_string(c.a) + "-" + std::to_string(c.b));
+    }
+    return t;
+}
 // mo: the mesh of the control windows (capacitance); flux: the grid of the flux-coupling solves (each also solved on
 // twice the cell, for the mesh check).
 inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const ChipLayout& L, const LayoutMetrics& m, double f_coupler_GHz,
@@ -3444,12 +3468,11 @@ inline LineBudget line_budget(const ChipDesign& D, const ChipReport& R, const Ch
     };
     if (!cell(B.meas, true) || !cell(B.data, false)) return B;
     B.separate_xy = B.meas.separate_xy || B.data.separate_xy;
-    // representative coupler: one of the measure qubit's
-    for (const auto& c : D.couplings) if (c.a == B.meas.qubit || c.b == B.meas.qubit) { B.coupler = std::to_string(c.a) + "-" + std::to_string(c.b); break; }
-    if (!B.coupler.empty()) {
-        const FluxPair P = flux_coupling_pair(L, "C" + B.coupler, "FC" + B.coupler, flux);
-        B.coupler_flux = P.fine;
+    for (const auto& name : representative_couplers(D, B.meas.qubit)) {
+        const FluxPair P = flux_coupling_pair(L, "C" + name, "FC" + name, flux);
         mesh_check(P.fine, P.coarse);
+        LineBudget::CouplerCell c; c.name = name; c.flux = P.fine;
+        B.couplers.push_back(std::move(c));
     }
     B.solved = true;
     line_budget_evaluate(B, D, R, L, m);
@@ -3505,7 +3528,7 @@ inline std::vector<std::string> line_budget_undefined(const LineBudget& B) {
         else if (common_mode && std::isnan(F.M_cm_pH)) t.push_back(line + " on " + owner + ": no M_cm (" + F.note + ")");
     };
     for (const LineCell* c : {&B.meas, &B.data}) add("FQ" + std::to_string(c->qubit), "Q" + std::to_string(c->qubit), c->flux, true);
-    if (!B.coupler.empty()) add("FC" + B.coupler, "C" + B.coupler, B.coupler_flux, true);
+    for (const auto& c : B.couplers) add("FC" + c.name, "C" + c.name, c.flux, true);
     for (const auto& c : B.cross) add("FQ" + std::to_string(c.line_qubit), c.victim, c.X, !B.separate_xy && c.victim[0] == 'Q');
     return t;
 }
@@ -3540,6 +3563,15 @@ inline std::string line_budget_summary(const LineBudget& B) {
                   std::min(B.min_T1_flux_cm_us / 1e3, 1e9), x(B.min_ratio_flux_cm), B.worst_flux_cm_qubit, B.coupler.c_str(), B.coupler_flux.M_cm_pH,
                   std::min(B.T1_coupler_flux_us / 1e3, 1e9), x(B.ratio_coupler_flux), kLineT1Margin);
     std::string b = b0;
+    if (B.couplers.size() > 1) {                               // the coupler that counts is one of these
+        b += "\n    couplers through their own flux lines:";
+        for (std::size_t k = 0; k < B.couplers.size(); ++k) {
+            char c1[200];
+            std::snprintf(c1, sizeof c1, "%s C%s M %.3f pH, M_cm %.3f pH, T1 limit %.3g ms", k ? ";" : "", B.couplers[k].name.c_str(), B.couplers[k].flux.M_pH, B.couplers[k].flux.M_cm_pH,
+                          std::min(B.couplers[k].T1_flux_us / 1e3, 1e9));
+            b += c1;
+        }
+    }
     for (const auto& why : line_budget_undefined(B)) b += "\n    " + why;
     char e[700];
     std::snprintf(e, sizeof e, "\n    shared return through the ground bumps (%.1f pH per bump assumed, fewest on a qubit's metal %d): up to %.3f pH added to M_cm "
@@ -3571,6 +3603,13 @@ inline Json line_budget_json(const LineBudget& B) {
     j.set("min_T1_drive_us", fin(B.min_T1_drive_us)); j.set("min_ratio_drive", fin(B.min_ratio_drive)); j.set("worst_drive_qubit", B.worst_drive_qubit);
     j.set("min_T1_coupler_us", fin(B.min_T1_coupler_us)); j.set("ratio_coupler", fin(B.ratio_coupler)); j.set("worst_coupler", B.worst_coupler);
     j.set("T1_coupler_flux_line_us", fin(B.T1_coupler_flux_us)); j.set("ratio_coupler_flux_line", fin(B.ratio_coupler_flux));
+    Json cs = Json::array();
+    for (const auto& c : B.couplers) {
+        Json e = Json::object();
+        e.set("coupler", "C" + c.name); e.set("M_pH", c.flux.M_pH); e.set("M_cm_pH", c.flux.M_cm_pH); e.set("I_half_flux_quantum_mA", fin(c.flux.I_half_mA)); e.set("T1_flux_line_us", fin(c.T1_flux_us));
+        cs.push(e);
+    }
+    j.set("couplers", cs);
     j.set("max_drive_crosstalk", fin(B.max_drive_crosstalk)); j.set("worst_drive_crosstalk", B.worst_crosstalk); j.set("max_drive_crosstalk_allowed", kMaxDriveCrosstalk);
     j.set("rabi_MHz", kRabiMHz); j.set("drive_power_dBm", B.drive_power_dBm); j.set("max_drive_power_dBm", kMaxDrivePower_dBm);
     j.set("M_measure_pH", B.meas.flux.M_pH); j.set("M_data_pH", B.data.flux.M_pH); j.set("M_coupler_pH", B.coupler_flux.M_pH);

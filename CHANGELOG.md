@@ -480,6 +480,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     last check on the two-qubit chip and `layout_presets` on a committed coupler. `tools/flux_check.py`
     (`flux_against_numpy`) computes M_cm that way too, with its own charge solve and its own junctions. `flux_reference`:
     new M_cm values and a coupler along y, M unchanged.
+- **The line budget solves a coupler along x and one along y, and the lower T1 limit counts.** It solved one coupler,
+  which stood for all. On the committed AF-17 mask `gate_coupler_t1` read C5-1 only, about 0.54 pH (2 µm cells; 0.47 pH on
+  the gate's 0.5 µm cells), while the 12 couplers along y, whose etch joins a qubit's cut-out, have 1.80 to 1.81 pH: from
+  M_cm alone a T1 limit about a tenth of C5-1's. The gate now reads C5-2 there, 0.08× with the return through the two
+  bumps of its plaquette (C5-1: 2.3×). BF-49 (C18-14) and GF-97 (C41-34) are alike: 1.82 pH and 0.04×, against 0.96×
+  for C18-13. The development cells go from 2.1× to 1.7×. The gate stays an expected failure; no threshold changes. `representative_couplers` makes the choice (the measure qubit's first along x
+  and first along y), `LineBudget::couplers` holds both solves, `coupler` and `coupler_flux` the one that counts, and the
+  summary, the JSON (`couplers`) and `layout_gates` list both.
 - **`beta1(3)` is at 900 µm again.** Moving AF-17 to 1050 µm (`alpha1_v11(3)`, under Changed) had also moved
   `beta1(3)`, which is built on it, so `surgery_chip` of one d = 3 patch (900 µm) no longer matched it and the `surgery`
   test failed in every CI job. `beta1` is built on `alpha1_v11_at_pitch(d, 900)` at every distance: the 1050 µm pitch
@@ -690,6 +698,8 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `kFluxZone_um` are gone. `FluxGrid::common_mode = false`, or the last parameter of the method-of-moments overloads, solves
   for M alone. `LineBudget::drive_ok()` and `flux_ok()` are false for a budget that was not evaluated.
   `line_budget_mesh_check` and `line_budget_undefined` are new, and the budget's JSON may hold `solves_without_a_result`.
+  `LineBudget::couplers` is new: `line_budget_evaluate` chooses `coupler` and `coupler_flux` from it, so a budget put
+  together by hand sets `couplers`.
   `layout_gates flux --dump` writes `mode_charge`, `straps` and `other_squids` in place of `island_centre`, `theta0` and
   `island_charge`; `layout_gates` and `tools/flux_check.py` no longer take `--zone`.
 - `layout.hpp`: `design_pitch_um(D)`, `at_pitch(D, pitch)` and `ChipLayout::pitch_um` (the pitch the qubits were

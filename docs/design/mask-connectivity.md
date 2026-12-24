@@ -2,7 +2,7 @@
 
 Status: **redesign in progress; not ready to merge. Neither control-line mode passes on AF-17.** With the corrected
 common-mode mutual ("Flux model" below, December 2026) the combined line fails the common-mode T1 limit (4.0× against 10×), the
-drive on a neighbouring qubit (14.8 % against 10 %) and the coupler's T1 limit through its own flux line (2.1× against
+drive on a neighbouring qubit (14.8 % against 10 %) and the couplers' T1 limit through their own flux lines (1.7× against
 10×). The separate XY line fails its drive gates (T1 limit 0.7×, coupler 1.2×) and the coupler's. Figures in earlier
 revisions of this note are superseded ("What changed", under Results). The connectivity, ground and bump gates pass on
 AF-17 with re-synthesised development cells (`tests/data/layout/`). The committed cell files, masks, previews, reviews
@@ -105,14 +105,14 @@ Flux coupling (`flux_coupling`, "Flux model" below): M is the flux through the S
 I(Φ0/2) = Φ0 / 2M; M_cm is the line's flux linked by the qubit's own island-to-ground current path, through which a
 line that carries the drive drives the qubit and a matched line damps it.
 
-Line budget (`line_budget`, `line_budget_crosstalk`), evaluated for a measure qubit, a data qubit and a coupler of each
-chip, at every qubit's idle frequency:
+Line budget (`line_budget`, `line_budget_crosstalk`), evaluated for a measure qubit, a data qubit and two couplers of each
+chip (the measure qubit's first along x and first along y), at every qubit's idle frequency:
 
 | gate | limit |
 |---|---|
 | I(Φ0/2), qubits and couplers | ≤ 2 mA |
 | T1 limit of each qubit channel (flux line capacitive, through the loop at asymmetry ≥ 0.1, common mode; XY line) | ≥ 10 × design T1 |
-| T1 limit of the coupler: through its own flux line (common mode, either mode); through an XY line (separate mode) | ≥ 10 × longest qubit design T1 |
+| T1 limit of each coupler: through its own flux line (common mode, either mode); through an XY line (separate mode) | ≥ 10 × longest qubit design T1 |
 | drive power for a 25 MHz Rabi rate, at the chip | ≤ −55 dBm |
 | drive on a neighbouring qubit, as a fraction of its own drive (every coupled neighbour) | ≤ 10 % |
 | each flux solve against the same solve on cells twice the size | M_cm within 0.05 pH, M within 5 % |
@@ -304,13 +304,13 @@ bumps, white: ground bumps, violet: straps).
 | tuning mutual M, measure / data / coupler (pH) | 1.989 / 1.998 / 1.654 | 1.928 / 1.936 / 1.654 |
 | I(Φ0/2), measure / data / coupler (mA; limit 2) | 0.52 / 0.52 / 0.63: pass | 0.54 / 0.53 / 0.63: pass |
 | flux in a neighbouring SQUID loop, of the own | ≤ 1.1 % | ≤ 1.2 % |
-| M_cm, measure / data / coupler (pH) | 0.936 / 0.953 / 0.500 | 0.406 / 0.360 / 0.500 |
+| M_cm, measure / data / couplers C5-1 and C5-2 (pH) | 0.936 / 0.953 / 0.500 and 0.536 | 0.406 / 0.360 / 0.500 and 0.536 |
 | bump-return term added to M_cm of a qubit (pH) | 0.031 | 0.032 |
 | change from 1 to 0.5 µm cells: M_cm / M (limit 0.05 pH / 5 %) | 0.024 pH / 2.8 %: converged | 0.012 pH / 2.7 %: converged |
 | T1 limit, flux line capacitive / through the loop (× design T1) | 9133 / 363: pass | ≥ 9999 / 386: pass |
 | T1 limit, common mode (× design T1; limit 10) | **4.0**: fail | 19.4: pass |
 | T1 limit of the drive port (× design T1; limit 10) | **4.0**, the common mode: fail | **0.7**, C(XY, qubit) 0.155 fF: fail |
-| coupler T1 through its own flux line (× longest qubit T1; limit 10) | **2.1**: fail | **2.1**: fail |
+| coupler T1 through its own flux line, C5-1 and C5-2 (× longest qubit T1; limit 10) | 2.1 and **1.7**: fail | 2.1 and **1.7**: fail |
 | coupler T1 through the XY line (limit 10) | no XY line | **1.2**, C(XY, coupler) 0.110 fF: fail |
 | drive on a neighbouring qubit (limit 10 %) | **14.8 %**, FQ8 → Q11: fail | 1 %, XY5 → Q1: pass |
 | drive power for 25 MHz Rabi (limit −55 dBm) | −79.8 dBm: pass | −89.0 dBm: pass |
@@ -323,10 +323,12 @@ neighbour 11–19 %: both fail over the whole range. The coupler's figure is not
 body the solve gives a much smaller M_cm, which would lift its T1 limit through its own line above 10×; the qubit
 lines beside it then have to be counted too.
 
-**One coupler stands for all.** The budget solves C5-1, whose SQUID bridges its etch along x. Along y the couplers have a
-larger M_cm. On 2 µm cells the development cells give 0.62 pH for the 12 along y against 0.56–0.57 pH for the 12 along x.
-The committed cells, where the y couplers' etch joins a qubit's cut-out, give 1.80–1.81 pH against 0.54–0.55 pH: a T1
-limit of about a tenth of the one that the gate reads.
+**Two couplers stand for all**: the measure qubit's first along x (C5-1) and first along y (C5-2); the lower T1 limit
+counts. Until December 2026 the budget solved C5-1 alone. Along y the couplers have a larger M_cm. On 2 µm cells the
+development cells give 0.62 pH for the 12 along y against 0.56–0.57 pH for the 12 along x. The committed cells, where the
+y couplers' etch joins a qubit's cut-out, give 1.80–1.81 pH against 0.54–0.55 pH: from M_cm alone, a T1 limit of about a
+tenth of C5-1's. On the gate's grid the committed mask has 0.47 pH (2.3×) for C5-1 and 1.82 pH for C5-2, whose SQUID
+ground stands on a plaquette with two bumps: with their 0.75 pH the limit is 0.08×.
 
 **Bump model.** The combined line's drive gates against the bump inductance and the quadrant fractions:
 
@@ -346,7 +348,7 @@ be made again. The gate takes every coupled neighbour; with the corrected weight
 Q11, 0.124 pH and 14.8 % of Q11's own drive.
 
 **What changed.** With the weight corrected (December 2026, "Flux model") the combined line's M_cm is 0.936 / 0.953 pH
-(was 0.626 / 0.634), its common-mode T1 limit 4.0× (was 8.6×), and the coupler's T1 limit through its own flux line 2.1×
+(was 0.626 / 0.634), its common-mode T1 limit 4.0× (was 8.6×), and the T1 limit of C5-1 through its own flux line 2.1×
 (was 14.6×). The drive on a neighbour is 14.8 % (was 21.4 %): the neighbour's own drive grew by more than the pick-up.
 M did not change.
 
@@ -369,7 +371,7 @@ That correction took M_cm from 0.565 / 0.561 to 0.626 / 0.634 pH and M from 1.78
 
 **Run time.** A flux solve with an M_cm takes about twice as long as before, because of the second solve for the charge:
 6–13 s on 1 µm cells and 35–85 s on 0.5 µm cells (4 threads). `flux_reference` takes 83 s and `layout_checks` 48 s. The
-budget solves one measure qubit, one data qubit and one coupler and their neighbours in windows of the same size on any
+budget solves one measure qubit, one data qubit, two couplers and their neighbours in windows of the same size on any
 chip, so its cost does not grow with the chip.
 
 ## Fabrication gates (hard, expected-fail on the committed masks)
@@ -387,7 +389,7 @@ registered as expected failures until the corrected geometry lands (they pass on
 - Full-wave electromagnetics of any part of the chip; the top chip and the bumps beyond the lumped estimates above.
 - The apertures of the solve window other than the owner's etch are clipped bounded holes: from a 300 to a 500 µm margin
   an own line's M_cm moves by up to 0.01 pH, a neighbour's pick-up by up to 0.025 pH.
-- Couplers other than C5-1 in the line budget (above).
+- Couplers other than the measure qubit's first along x and first along y in the line budget (above).
 - The charge of a coupler's mode has been checked against `tools/flux_check.py` only, not against the method of moments.
 - The capacitance of the ground straps to the couplers and buses they span (about 0.2 fF per strap over a 6 µm strip
   at 3 µm height; not in the extraction cells).

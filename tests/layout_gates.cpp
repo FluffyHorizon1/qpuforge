@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -229,7 +230,7 @@ int main(int argc, char** argv) {
     std::snprintf(solver, sizeof solver, "grid, %.2f um cells", cell);
     print_flux("measure qubit", "Q" + std::to_string(B.meas.qubit), "FQ" + std::to_string(B.meas.qubit), B.meas.flux, solver);
     print_flux("data qubit   ", "Q" + std::to_string(B.data.qubit), "FQ" + std::to_string(B.data.qubit), B.data.flux, solver);
-    print_flux("coupler      ", "C" + B.coupler, "FC" + B.coupler, B.coupler_flux, solver);
+    for (const auto& c : B.couplers) print_flux("coupler      ", "C" + c.name, "FC" + c.name, c.flux, solver);
     std::printf("  control windows (mesh %.2f um): Q%d %d panels %.1f s, Q%d %d panels %.1f s\n", h_window, B.meas.qubit, B.meas.win.C.panels, B.meas.win.C.seconds,
                 B.data.qubit, B.data.win.C.panels, B.data.win.C.seconds);
     std::printf("  %s\n", line_budget_summary(B).c_str());
@@ -270,6 +271,7 @@ int main(int argc, char** argv) {
                 crosstalk ? "" : " (crosstalk not evaluated: the drive gate cannot pass)", pass ? "PASS" : "FAIL");
     std::printf("  time (%d threads): assemble and check the mask %.1f s, cells and targets %.1f s, line budget %.1f s (windows %.1f s, flux solves at the gate's cell %.1f s), "
                 "crosstalk %.1f s, charge check %.1f s, total %.1f s\n", threads, t_assemble, t_cells, t_budget, B.meas.win.C.seconds + B.data.win.C.seconds,
-                B.meas.flux.seconds + B.data.flux.seconds + B.coupler_flux.seconds, t_cross, t_charge, since(t_start));
+                std::accumulate(B.couplers.begin(), B.couplers.end(), B.meas.flux.seconds + B.data.flux.seconds, [](double t, const LineBudget::CouplerCell& c) { return t + c.flux.seconds; }),
+                t_cross, t_charge, since(t_start));
     return pass ? 0 : 1;
 }

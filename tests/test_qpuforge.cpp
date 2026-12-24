@@ -2799,12 +2799,12 @@ static void test_layout_checks() {
             const FluxTransmon ct = FluxTransmon::from_target(D.coupler.f_max_GHz, D.coupler.alpha_GHz);
             bool ok = true;
             for (const bool sep : {false, true}) {
-                LineBudget C = B; C.separate_xy = sep; C.coupler = "1-2";
-                C.coupler_flux.ok = true; C.coupler_flux.M_pH = 1.6; C.coupler_flux.I_half_mA = 0.64;
+                LineBudget C = B; C.separate_xy = sep; C.couplers.resize(1); C.couplers[0].name = "1-2";
+                C.couplers[0].flux.ok = true; C.couplers[0].flux.M_pH = 1.6; C.couplers[0].flux.I_half_mA = 0.64;
                 for (LineCell* c : {&C.meas, &C.data}) c->flux.M_cm_pH = 0.05;
                 LineBudget H = C;
-                C.coupler_flux.M_cm_pH = 0.02; line_budget_evaluate(C, D, R, L, m);
-                H.coupler_flux.M_cm_pH = 2.0; line_budget_evaluate(H, D, R, L, m);
+                C.couplers[0].flux.M_cm_pH = 0.02; line_budget_evaluate(C, D, R, L, m);
+                H.couplers[0].flux.M_cm_pH = 2.0; line_budget_evaluate(H, D, R, L, m);
                 const double expect = flux_cm_T1_us(2.0, ct.EJ(ct.flux_for_f01(8.3)), 8.3) / T1max;
                 std::printf("  coupler through its own flux line (%s): %.0fx with M_cm 0.02 pH (flux %s), %.2fx with 2 pH (flux %s)\n", sep ? "XY lines" : "combined lines",
                             C.ratio_coupler_flux, C.flux_ok() ? "ok" : "NOT ok", H.ratio_coupler_flux, H.flux_ok() ? "ok" : "NOT ok");
@@ -2832,7 +2832,8 @@ static void test_layout_checks() {
                   e.flux_mesh_change_rel == 0,
                   "mesh check: %.3g pH and %.3g with both values, %.3g pH without an M_cm, %.3g pH with one, %.3g pH without the second solve", a.flux_mesh_change_pH,
                   a.flux_mesh_change_rel, b.flux_mesh_change_pH, c.flux_mesh_change_pH, d.flux_mesh_change_pH);
-            LineBudget U = B; U.coupler = "1-2"; U.coupler_flux = solve(true, 1.6, none); U.coupler_flux.note = "M_cm not evaluated: why";
+            auto coupler = [](const std::string& name, const FluxCoupling& F, double I_half) { LineBudget::CouplerCell c; c.name = name; c.flux = F; c.flux.I_half_mA = I_half; return c; };
+            LineBudget U = B; U.couplers = {coupler("1-2", solve(true, 1.6, none), 0.64)}; U.couplers[0].flux.note = "M_cm not evaluated: why";
             U.cross.push_back({qm, "Q7", solve(true, 0.01, none)}); U.cross.push_back({qm, "C1-2", solve(true, 0.2, none)}); U.cross.push_back({qd, "Q9", solve(false, 0, none)});
             auto lines = [](const LineBudget& x) { std::string t; for (const auto& w : line_budget_undefined(x)) t += "\n    " + w; return t; };
             const std::string why = lines(U);
@@ -2848,8 +2849,43 @@ static void test_layout_checks() {
                   has(why, "FQ" + std::to_string(qd) + " on Q9: not evaluated") && !has(why_xy, "on Q7") && has(why_xy, "on Q9: not evaluated") && has(why_xy, "FC1-2 on C1-2: no M_cm"),
                   "what the budget says of solves without a result:%s\n  with XY lines:%s", why.c_str(), why_xy.c_str());
             // a common mode that is not a number is never a met limit, whichever line it is
-            LineBudget N = B; N.coupler = "1-2"; N.coupler_flux = solve(true, 1.6, none); N.coupler_flux.I_half_mA = 0.64;
+            LineBudget N = B; N.couplers = {coupler("1-2", solve(true, 1.6, none), 0.64)};
             line_budget_evaluate(N, D, R, L, m);
+            // two representative couplers: the lower T1 limit counts whichever comes first, the larger current of the two, and one
+            // without a result leaves no limit met
+            for (LineCell* c : {&B.meas, &B.data}) c->flux.I_half_mA = 0.5;
+            const auto good = coupler("1-2", solve(true, 1.6, 0.02), 0.64), poor = coupler("2-3", solve(true, 1.2, 2.0), 0.86), blank = coupler("2-3", solve(true, 1.2, none), 0.86), dead = coupler("2-3", solve(false, 0, none), 1e300);
+            LineBudget one = B; one.couplers = {poor}; line_budget_evaluate(one, D, R, L, m);
+            bool both = true;
+            for (const bool swap : {false, true}) {
+                LineBudget T2 = B, T0 = B, Td = B;
+                T2.couplers = swap ? std::vector<LineBudget::CouplerCell>{poor, good} : std::vector<LineBudget::CouplerCell>{good, poor};
+                T0.couplers = swap ? std::vector<LineBudget::CouplerCell>{blank, good} : std::vector<LineBudget::CouplerCell>{good, blank};
+                Td.couplers = swap ? std::vector<LineBudget::CouplerCell>{dead, good} : std::vector<LineBudget::CouplerCell>{good, dead};
+                for (LineBudget* x : {&T2, &T0, &Td}) line_budget_evaluate(*x, D, R, L, m);
+                both = both && T2.coupler == "2-3" && T2.coupler_flux.M_cm_pH == 2.0 && T2.ratio_coupler_flux == one.ratio_coupler_flux && T2.max_I_half_mA == 0.86 && !T2.flux_ok() &&
+                       T0.coupler == "2-3" && T0.ratio_coupler_flux == 0 && !T0.flux_ok() && has(lines(T0), "FC2-3 on C2-3: no M_cm") &&
+                       Td.coupler == "2-3" && Td.ratio_coupler_flux == 0 && !Td.flux_ok() && has(lines(Td), "FC2-3 on C2-3: not evaluated") &&
+                       has(json_text(line_budget_json(T2)), "\"coupler\": \"C1-2\"") && has(line_budget_summary(T2), "C1-2 M 1.600 pH") && has(line_budget_summary(T2), "C2-3 M 1.200 pH");
+            }
+            CHECK(both && one.ratio_coupler_flux < 1, "of two representative couplers the worse one does not count, or one without a result is passed over (alone %.3gx)", one.ratio_coupler_flux);
+            // the choice on the three chips: two of the measure qubit's couplers, one along x and one along y
+            for (const ChipDesign& Dc : {alpha1_v11(3), beta1(5), gamma1(7)}) {
+                std::map<int, std::pair<double, double>> at;
+                for (const auto& q : Dc.qubits) at[q.id] = {q.x_um, q.y_um};
+                std::string wrong;
+                for (const auto& q : Dc.qubits) {
+                    int nx = 0, ny = 0, deg = 0, own = 0;
+                    for (const auto& c : Dc.couplings) deg += c.a == q.id || c.b == q.id;
+                    for (const auto& t : representative_couplers(Dc, q.id)) {
+                        const auto [a, b] = detail::pair_ends("C" + t);
+                        own += a == q.id || b == q.id;
+                        (std::abs(at[a].first - at[b].first) > std::abs(at[a].second - at[b].second) ? nx : ny)++;
+                    }
+                    if (own != nx + ny || nx > 1 || ny > 1 || nx + ny < 1 || (deg > 2 && nx + ny != 2)) wrong += " Q" + std::to_string(q.id) + ": " + std::to_string(nx) + " along x, " + std::to_string(ny) + " along y;";
+                }
+                CHECK(wrong.empty(), "%s, representative couplers of a qubit:%s", Dc.name.c_str(), wrong.c_str());
+            }
             LineBudget Q = B; Q.meas.flux = solve(true, 1.8, none); Q.meas.flux.I_half_mA = 0.57;
             line_budget_evaluate(Q, D, R, L, m);
             CHECK(N.ratio_coupler_flux == 0 && !N.flux_ok() && Q.min_ratio_flux_cm == 0 && !Q.flux_ok() && !Q.drive_ok() && Q.drive_power_dBm > 1e200,

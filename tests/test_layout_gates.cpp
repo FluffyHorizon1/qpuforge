@@ -21,9 +21,10 @@
 //     the fixture and in GATE_VIOLATION): above the threshold the gate is missed whatever the others are; within it
 //     nothing is known, and the gate fails as not evaluated. Only that shape of the mask takes a pair out: a solve that
 //     did not run or did not converge still fails the measurement.
-//   - gate_coupler_t1 reads the T1 limit of the line budget's representative coupler through its own flux line (common
-//     mode; LineBudget::ratio_coupler_flux). Before, it read the T1 limit through the XY lines, which is unbounded
-//     without them.
+//   - gate_coupler_t1 reads the T1 limit of the line budget's representative couplers through their own flux lines (common
+//     mode; LineBudget::ratio_coupler_flux): one coupler along x and one along y, the lower limit counts. Until December
+//     2026 it read one coupler (C5-1 on AF-17). Before 3 Dec 2026 it read the T1 limit through the XY lines, which is
+//     unbounded without them.
 //
 // The thresholds are literals, on purpose: a test that read them from layout.hpp would follow someone who loosens the
 // constant. Each hard gate also fails if the library constant is looser than the literal.

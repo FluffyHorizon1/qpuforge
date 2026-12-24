@@ -62,17 +62,34 @@ merge's type along every outer edge of a routing rectangle (Z for a ZZ merge, X 
 | 2, diagonal | a pinch | refused |
 
 A rectangle gets the faces it always had (the test compares 432 rectangles, any origin, sizes 1 to 6, with the rule of
-PR #21). `make_surgery_lattice` also refuses a merged region with a hole, which would hold one logical qubit more, and
-a route that meets a patch across a side of the wrong type, where the seam faces would be of the other type. Two
-builders use this:
+PR #21). Some rules need the patches or the whole shape. `make_surgery_lattice` checks them for the regions it is given
+and `build_surgery` for the regions of the phases:
+
+- A merged region is one piece without holes. Separate pieces would merge nothing, and a hole would hold one logical
+  qubit more.
+- A route meets a patch only across a side of the merge's type (top or bottom for ZZ, left or right for XX). Across the
+  other sides the seam faces would be of the other type.
+- In a region with route rectangles every patch is whole, and every piece of route joins two patches. A piece that ends
+  nowhere, or runs on past a patch, would measure that patch's logical alone. A route over a third patch is two pieces
+  and measures the parity of each pair.
+- In such a region the outer edges of a route are of the merge's type and those of a patch its own, except that the
+  rest of a side that the route joins is of the merge's type too.
+
+A region with route rectangles that keeps them measures the parity of the patches that each piece of route joins, and
+nothing else. The test compares this with the GF(2) algebra of the faces for 47,250 regions of two patches and one
+route rectangle (d = 3, B at seven places, every rectangle around them, every edge type): the 132 accepted all measure
+the parity. A region of one rectangle has its edges by orientation and is checked for the first two rules only.
+
+Two builders make bent routes:
 
 - **S route.** `surgery_parity(d, type, a, b, rounds, gap, shift)` moves B sideways by `shift` (even) data columns for
   ZZ, rows for XX, so that the route bends twice: A's seam side opens into a band `gap` deep that spans both patches
-  and enters B. `shift = 0` is the straight strip, circuit for circuit. The study uses shift d + 1: B one patch width
-  and one column across.
+  and enters B. `shift = 0` is the straight strip, circuit for circuit. A band can be 3 to 99 deep and a shift up to 98.
+  The study uses shift d + 1: B one patch width and one column across.
 - **U route.** `surgery_parity_bus(d, type, a, b, rounds, apart, depth)` places A and B side by side `apart` columns
-  apart for ZZ (stacked for XX) and merges them through a bus `depth` deep along their bottom sides (right sides). With
-  the straight strip between them as well, the same two patches have both parity measurements on one lattice.
+  apart for ZZ (stacked for XX) and merges them through a bus `depth` deep along their bottom sides (right sides), up to
+  99 deep and with patches up to 99 apart. With the straight strip between them as well, the same two patches have both
+  parity measurements on one lattice.
 - Corners that the rule refuses are notched: `notch_corners` leaves the corner data qubit out, which leaves two convex
   corners with faces of the other type and a concave corner with a weight-3 face. With even patch origins and odd
   sizes the ZZ S needs no notch and the XX S two. Each U needs one: its bus is 2d + `apart` wide, an odd number, so
@@ -274,8 +291,10 @@ the noise model that together flip observable k and no decoded detector. In the 
 boundary vertex, each mechanism its own edge, so that parallel edges with different masks stay apart) such a set is a
 cycle with odd observable parity. The distance is the length of the shortest one, found by a breadth-first search over
 (vertex, parity) from every vertex, and the function returns the mechanisms of one shortest cycle. Hyperedges are left
-out and counted, as in every graph; with the qubits that join at a merge prepared just in time the study has none. A
-uniform-weight decoding test shows only that single faults are corrected; this gives the distance itself.
+out and counted, as in every graph; with the qubits that join at a merge prepared just in time the study has none. An
+observable that is not one of the mask's eight bits, and a mechanism that names a detector twice or one that does not
+exist, are refused. A uniform-weight decoding test shows only that single faults are corrected; this gives the distance
+itself.
 
 ## Monte Carlo
 
@@ -301,6 +320,7 @@ hardware models of `streaming-union-find-fpga.md` (`UFCostModel`: serial block R
 - A pass without defects costs the model's `empty` cycle.
 - The re-weighting between the passes costs one cycle per correlation-table entry applied (one write of an edge
   length).
+- Other costs (0 to 1,000,000 cycles) and clocks (above 0, up to 10^6 MHz) can be given.
 
 The result holds histograms of the cycles per shot. With an idle decoder these are the reaction time of
 `parallel-window-union-find.md`: from the arrival of the last round until the corrections are known. It also holds the
@@ -399,23 +419,34 @@ placement of control lines, no cell layout and no mask for these chips.
   shows), and in every shot its counted decodes predict what those decoders predict; the serial decoder falls behind
   on some shots, so the stream's queue is exercised.
   Without noise every pass costs the model's one `empty` cycle, nothing is re-weighted and the stream equals the
-  cycles. Without the correlation tables the decoder and the profile refuse to run.
+  cycles. Without the correlation tables the decoder and the profile refuse to run, and the profile refuses costs,
+  clocks and a shot count outside their ranges (eleven cases; the ends of the ranges run).
 - Fault distance (`surgery_joint`, `surgery_bends`). On hand-made graphs: a three-edge cycle through the boundary
   gives 3 and its three mechanisms; a parallel edge without the observable gives 2; a mechanism that flips the
   observable and no detector gives 1; no odd cycle gives −1; a hyperedge is left out and counted; an odd triangle away
-  from the boundary gives 3, and a pentagon not connected to it 5 (2 with a parallel edge of the other parity). On
-  the Beta-1 chip every observable of the d = 3 ZZ measurement and CNOT, in both bases, has distance 3, and each path
-  returned in the route cases is that many mechanisms that flip no decoded detector and the observable.
-- Routes with bends (`surgery_bends`, 36 checks).
+  from the boundary gives 3, and a pentagon not connected to it 5 (2 with a parallel edge of the other parity). Twelve
+  bad arguments are refused: a detector index out of range wherever it stands, a detector named twice, an observable
+  bit outside 0 to 7, a number of detectors that is negative or overflows. On the Beta-1 chip every observable of the
+  d = 3 ZZ measurement and CNOT, in both bases, has distance 3, and each path returned in the route cases is that many
+  mechanisms that flip no decoded detector and the observable.
+- Routes with bends (`surgery_bends`, 38 checks).
   - The faces of 432 rectangles (origins 0 to 3 and 0 to 2, sizes 1 to 6) equal those of the rule of PR #21, written
     out in the test. The straight XX region written as a union of A, strip and B has the faces of the rectangle.
   - Refused, each with its reason: a pinch; a convex corner between two Z boundaries with a Z face (notched, it is
     accepted, with the weight-3 Z face at the notch); a concave corner between a Z and an X boundary; a type change
-    along a straight edge; a ring with a hole; a ZZ route on the sides of two stacked patches; an XX route below a
-    patch. A cell of a patch cannot be notched.
+    along a straight edge. For the whole region: two patches with nothing between them (or with a piece of route that
+    touches neither); a ring with a hole; a ZZ route on the sides of two stacked patches; an XX route below a patch; a
+    route past a patch, one that ends nowhere and one that ends inside a patch; boundaries of the wrong type; a size
+    below 1 or a coordinate near the largest int. A straight strip over a third patch is accepted. A cell of a patch
+    cannot be notched.
+  - In every accepted region of the sweep above (47,250 regions, 132 accepted) the faces commute, the region encodes
+    one logical qubit, and the product of its new faces of the merge's type is Z_A Z_B (X_A X_B) up to the patches' own
+    faces.
   - Schedules of one's own: two buses in consecutive phases, the second over the first's cells (ZZ and XX, both input
     bases), fire no detector without noise, and their three new faces of the other type get their first detector in
-    the second round; with the patches apart in between they get it in the first.
+    the second round; with the patches apart in between they get it in the first. `build_surgery` refuses a phase
+    whose region was not given to the lattice and has a face with no measure qubit, one that breaks the rules above,
+    and two merges that share a data qubit.
   - For the S (ZZ and XX) and the U (ZZ and XX) at d = 3 and 5, including a bus 9 deep: X and Z faces commute, the
     merged region encodes one logical qubit (GF(2) rank), every data qubit is in a face of each type, the product of
     the new faces of the merge's type equals the two seam logicals as an operator, and the number of notches is the
@@ -435,10 +466,10 @@ placement of control lines, no cell layout and no mask for these chips.
     (|00⟩: m_ZZ, Z_A, Z_B; |++⟩: X_A X_B; XX on |00⟩: Z_A Z_B); S with the patches' orders 2 for X_A X_B; U, bus 3 deep,
     2 and bus 5 deep 3, for ZZ and XX. For each conserved product the hook model gives the same number.
   - Shift and bus arguments that cannot be built are refused (odd or negative shift, a bent route through a band 1 deep,
-    a bus 2 deep, an even distance between the patches, a shift or bus on the CNOT, both at once). Straight strips 3
-    and 5 deep (shift 0) give the circuits of `main` before routes with bends, bit for bit: a frozen digest of 112
-    circuits (ZZ and XX on every input, the CNOT on every input and the reference CNOT; d = 3 and 5). The by-name call
-    builds the same bent route as `surgery_parity`.
+    a bus 2 deep, an even distance between the patches, a shift or bus on the CNOT, both at once, sizes above the
+    limits). Straight strips 3 and 5 deep (shift 0) give the circuits of `main` before routes with bends, bit for bit: a
+    frozen digest of 112 circuits (ZZ and XX on every input, the CNOT on every input and the reference CNOT; d = 3 and
+    5). The by-name call builds the same bent route as `surgery_parity`.
 - The thread-count determinism digest covers every decoder on the same shots and their pairwise differences, the
   union-find cost profile (every histogram, value by value), a routed XX measurement, a ZZ measurement through a bus,
   and the setups (fault count, ops delayed just in time, the as-soon-as-possible margin, the compiled length and the

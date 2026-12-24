@@ -282,13 +282,15 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   the rest of its region has finished the phase before, and nothing moves earlier than as soon as possible. Through
   routes with bends (S and U, ZZ and XX, d = 3 and 5) the faces commute, the merged region encodes one logical qubit,
   the product of the new faces is the product of the two seam logicals, and 104 tableau experiments pass; a rectangle
-  keeps the faces of the earlier rule (432 rectangles), and broken shapes (pinches, holes, routes on the wrong side,
-  unprotected corners) are refused. The circuit-level fault distance of every d = 3 observable is 3 with straight strips
-  and through an S with hook-aware CZ orders; with the patches' order the S gives 2 for the conserved product, and so
-  does the U through a bus 3 deep, which keeps the patches' order (at d = 3 turning its hooks does not raise the
-  distance of a model with hook errors); a bus 5 deep gives 3 again, for ZZ and XX. Correlated union-find is wrong less often than joint
-  union-find on the same shots, and its operation-count profile decodes those shots the same way and matches a
-  shot-by-shot recount of its cycles.
+  keeps the faces of the earlier rule (432 rectangles), and broken shapes (pinches, separate pieces, holes, unprotected
+  corners, routes that meet a patch on the wrong side, run past it or end nowhere) are refused. Of 47,250 regions of
+  two patches and one route rectangle the 132 accepted all measure the parity and nothing else, and two routes in
+  consecutive phases fire no detector without noise. The circuit-level fault distance of every d = 3 observable is 3
+  with straight strips and through an S with hook-aware CZ orders; with the patches' order the S gives 2 for the
+  conserved product, and so does the U through a bus 3 deep, which keeps the patches' order (at d = 3 turning its hooks
+  does not raise the distance of a model with hook errors); a bus 5 deep gives 3 again, for ZZ and XX. Correlated
+  union-find is wrong less often than joint union-find on the same shots, and its operation-count profile decodes those
+  shots the same way and matches a shot-by-shot recount of its cycles.
 * Materials sidecar (`forge.materials.v0`, `materials.hpp`, [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md)): the
   placeholder file exactly as atomforge writes it leaves Alpha-1 v1.1 unchanged. Sidecar values of Q_dielectric and the
   junction gap reach `analyze()`: T1_diel matches 2πf/Q to 1e-12 and E_J scales with the gap. The loss tangent becomes

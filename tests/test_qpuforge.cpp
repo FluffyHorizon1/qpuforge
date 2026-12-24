@@ -4055,6 +4055,27 @@ static void test_surgery_joint() {
                 try { run_surgery_frame(P, 10, 1, SurgeryDecoder::CorrelatedUF); } catch (const std::exception&) { ++threw; }
                 try { run_surgery_uf_profile(P, 10, 1, {UFCostModel::serial_bram()}); } catch (const std::exception&) { ++threw; }
                 CHECK(threw == 3 && !P.other_uf, "correlated decoding ran without its tables");
+                // the profile's numbers: a re-weighting cost of -1 (the gpu argument of the other runners stands there), costs
+                // below 0 or above a million cycles, a clock of 0, below 0, not a number, infinite or given in Hz, and a shot
+                // count whose number of blocks overflows
+                const auto serial = UFCostModel::serial_bram();
+                auto with = [&](auto change) { auto m = serial; change(m); return m; };
+                const double inf = std::numeric_limits<double>::infinity();
+                int taken = 0;
+                for (const auto& [m, rw] : {std::make_pair(serial, -1L), std::make_pair(serial, 1000001L), std::make_pair(with([](UFCostModel& u) { u.fixed = -1; }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.empty = -1; }), 1L), std::make_pair(with([](UFCostModel& u) { u.per[2] = std::numeric_limits<long>::max(); }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.clock_mhz = 0; }), 1L), std::make_pair(with([](UFCostModel& u) { u.clock_mhz = -250; }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.clock_mhz = std::nan(""); }), 1L), std::make_pair(with([&](UFCostModel& u) { u.clock_mhz = inf; }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.clock_mhz = 250e6; }), 1L)})
+                    try { run_surgery_uf_profile(Q, 10, 1, {serial, m}, rw); ++taken; } catch (const std::exception&) {}
+                try { run_surgery_uf_profile(Q, std::numeric_limits<long>::max(), 1, {serial}); ++taken; } catch (const std::exception&) {}
+                int fine = 0;   // the ends of the ranges
+                for (long c : {0L, 1000000L}) {
+                    auto m = serial; m.empty = m.fixed = c; for (long& v : m.per) v = c;
+                    m.clock_mhz = c ? 1e6 : 1e-3;
+                    fine += run_surgery_uf_profile(Q, 10, 1, {m}, c).shots == 10;
+                }
+                CHECK(taken == 0 && fine == 2, "run_surgery_uf_profile took %d of 11 cost models, re-weighting costs or shot counts that make no sense, and %d of the 2 at the ends of the ranges", taken, fine);
             }
         }
     }
@@ -4484,20 +4505,82 @@ static void test_surgery_bends() {
         bool threw = false;
         try { SurgeryRegion m{0, 0, 3, 3, 0, {}}; surgery_detail::remove_cell(m, 1, 1); } catch (const std::exception&) { threw = true; }
         CHECK(threw, "remove_cell took a cell of the main rectangle");
-        // rules of the whole region (make_surgery_lattice): no hole, and a route meets a patch only across a side of the
-        // merge's type. A ring of route between two stacked patches passes every local face rule but has a hole; a ZZ
-        // route along the right sides of two stacked patches meets them across Z sides
-        auto refused_by_lattice = [](const std::vector<SurgeryPatch>& ps, const SurgeryRegion& R, const char* why) {
-            try { make_surgery_lattice(3, ps, {R}); } catch (const std::exception& e) { return std::string(e.what()).find(why) != std::string::npos; }
-            return false;
+        // rules of the whole region (make_surgery_lattice). Each of these passes every rule of region_faces, or is refused
+        // for a reason that says less: two patches with nothing between them, or a piece of route that touches neither; a
+        // ring of route; routes on the wrong side of a patch; a route past B (it would measure Z_A and Z_B one by one), one
+        // that ends nowhere (Z_A alone) and one that ends inside B; boundaries of the wrong type; sizes and coordinates
+        struct Refused { const char* what; std::vector<SurgeryPatch> ps; SurgeryRegion R; const char* why; };
+        const std::vector<SurgeryPatch> beside = {{"A", 0, 0}, {"B", 4, 0}}, stacked = {{"A", 0, 0}, {"B", 0, 4}}, far = {{"A", 0, 0}, {"B", 0, 6}};
+        const std::vector<Refused> table = {
+            {"nothing between (ZZ)", far, {0, 0, 3, 3, 'Z', {{0, 6, 3, 3, 0}}}, "separate pieces"},
+            {"nothing between (XX)", beside, {0, 0, 3, 3, 'X', {{4, 0, 3, 3, 0}}}, "separate pieces"},
+            {"loose route", far, {0, 0, 3, 3, 'Z', {{6, 2, 1, 1, 0}, {0, 6, 3, 3, 0}}}, "separate pieces"},
+            {"ring", far, {0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 1, 1, 'Z'}, {2, 4, 1, 1, 'Z'}, {0, 5, 3, 1, 'Z'}, {0, 6, 3, 3, 0}}}, "hole"},
+            {"ZZ along the sides", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {3, 0, 2, 7, 'Z'}}}, "top or bottom side"},
+            {"XX below A", stacked, {0, 0, 3, 3, 'X', {{0, 3, 3, 1, 'X'}, {0, 4, 3, 3, 0}}}, "left or right side"},
+            {"past B", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {0, 3, 3, 5, 'Z'}, {1, 8, 2, 1, 'Z'}}}, "join two patches"},
+            {"B left out", {{"A", 0, 0}, {"B", 4, 6}}, {0, 0, 3, 3, 'Z', {{0, 3, 7, 2, 'Z'}, {0, 5, 6, 1, 'Z'}}}, "join two patches"},
+            {"part of B", stacked, {0, 0, 3, 3, 'Z', {{0, 3, 3, 2, 0}}}, "part of patch B"},
+            {"no route", stacked, {0, 0, 3, 3, 'Z', {{0, 0, 1, 1, 0}}}, "needs a route"},
+            {"strip of type Z (XX)", beside, {0, 0, 3, 3, 'X', {{3, 0, 1, 3, 'Z'}, {4, 0, 3, 3, 0}}}, "route's boundary"},
+            {"one cell of type Z (XX)", beside, {0, 0, 3, 3, 'X', {{3, 1, 1, 1, 'Z'}, {4, 0, 3, 3, 0}}}, "side of a patch"},
+            {"B with Z sides (ZZ)", stacked, {0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 3, 3, 'Z'}}}, "side of a patch"},
+            {"height -1", far, {0, 0, 3, -1, 'Z', {}}, "odd sizes"},
+            {"width -3", far, {0, 0, -3, 9, 'Z', {}}, "odd sizes"},
+            {"near INT_MAX", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {0, 3, 3, 1, 'Z'}, {std::numeric_limits<int>::max() - 1, 3, 3, 1, 'Z'}}}, "above 2048"},
         };
-        const std::vector<SurgeryPatch> stacked = {{"A", 0, 0}, {"B", 0, 6}};
-        const SurgeryRegion ring{0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 1, 1, 'Z'}, {2, 4, 1, 1, 'Z'}, {0, 5, 3, 1, 'Z'}, {0, 6, 3, 3, 0}}};
-        const std::vector<SurgeryPatch> stacked2 = {{"A", 0, 0}, {"B", 0, 4}};
-        const SurgeryRegion side{0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {3, 0, 2, 7, 'Z'}}};
-        const SurgeryRegion side_x{0, 0, 3, 3, 'X', {{0, 3, 3, 1, 'X'}, {0, 4, 3, 3, 0}}};   // an XX route below A: across its bottom (X) side
-        CHECK(refused_by_lattice(stacked, ring, "hole") && refused_by_lattice(stacked2, side, "top or bottom side") && refused_by_lattice(stacked2, side_x, "left or right side"),
-              "make_surgery_lattice accepted a merged region with a hole or a route on the wrong side of a patch");
+        std::string accepted;
+        for (const auto& t : table) {
+            std::string got = "accepted";
+            try { make_surgery_lattice(3, t.ps, {t.R}); } catch (const std::exception& e) { got = e.what(); }
+            if (got.find(t.why) == std::string::npos) accepted += std::string(accepted.empty() ? "" : "; ") + t.what + ": " + got;
+        }
+        // and what must pass: the straight strip as a rectangle and as a union, one over a third patch (two pieces of route:
+        // the parity of each pair), and a patch grown into its gap (one rectangle, as before)
+        const std::vector<SurgeryPatch> three = {{"A", 0, 0}, {"C", 0, 4}, {"B", 0, 8}};
+        for (const auto& [ps, R] : {std::make_pair(far, SurgeryRegion{0, 0, 3, 9, 'Z', {}}), std::make_pair(far, SurgeryRegion{0, 0, 3, 3, 'Z', {{0, 6, 3, 3, 0}, {0, 3, 3, 3, 0}}}),
+                                    std::make_pair(three, SurgeryRegion{0, 0, 3, 3, 'Z', {{0, 8, 3, 3, 0}, {0, 3, 3, 5, 'Z'}}}), std::make_pair(far, SurgeryRegion{0, 0, 3, 5, 'Z', {}})})
+            try { make_surgery_lattice(3, ps, {R}); } catch (const std::exception& e) { accepted += std::string(accepted.empty() ? "" : "; ") + "a valid region: " + e.what(); }
+        CHECK(accepted.empty(), "make_surgery_lattice on %zu regions to refuse and 4 to accept: %s", table.size(), accepted.c_str());
+    }
+    // (2b) what the rules let through, against the algebra: two patches at d = 3, B at seven places, and one route rectangle
+    // of every place, size and edge type around them, ZZ and XX. In every region accepted the X and Z faces commute, it
+    // encodes one logical qubit, and the product of its new faces of the merge's type is Z_A Z_B (X_A X_B) up to the
+    // patches' own faces
+    {
+        using surgery_detail::Gf2Row; using surgery_detail::Gf2Span;
+        int n = 0, accepted = 0, wrong = 0;
+        for (const auto& [bi, bj] : {std::make_pair(4, 0), std::make_pair(6, 0), std::make_pair(0, 4), std::make_pair(0, 6), std::make_pair(4, 2), std::make_pair(2, 4), std::make_pair(4, 4)}) {
+            const std::vector<SurgeryPatch> ps = {{"A", 0, 0}, {"B", bi, bj}};
+            for (int i = 0; i < bi + 5; ++i) for (int j = 0; j < bj + 5; ++j) for (int w = 1; i + w <= bi + 5; ++w) for (int h = 1; j + h <= bj + 5; ++h) for (char e : {char(0), 'X', 'Z'}) for (char ty : {'Z', 'X'}) {
+                const SurgeryRegion R{0, 0, 3, 3, ty, {{bi, bj, 3, 3, 0}, {i, j, w, h, e}}};
+                ++n;
+                SurgeryLattice L;
+                try { L = make_surgery_lattice(3, ps, {R}); } catch (const std::exception&) { continue; }
+                ++accepted;
+                std::map<int, int> bit;   // data qubit of the region -> bit (81 at most)
+                for (const auto& [a, b] : R.cells()) { const int k = int(bit.size()); bit.emplace(L.data_qubit(a, b), k); }
+                auto flip = [&](Gf2Row& r, const std::vector<int>& qs) { for (int q : qs) { const int k = bit.at(q); r[std::size_t(k) / 64] ^= 1ULL << (unsigned(k) % 64); } };
+                auto row = [&](const std::vector<int>& qs) { Gf2Row r(2, 0); flip(r, qs); return r; };
+                Gf2Span same, other, own;   // the region's faces of the merge's type and of the other, the patches' of the merge's
+                std::set<int> own_q;
+                for (int p = 0; p < 2; ++p) for (const auto& f : region_faces(L.patch_region(p), L.at)) { own_q.insert(f.qubit); if (f.type == ty) own.insert(row(f.support)); }
+                Gf2Row prod(2, 0);
+                std::vector<Gf2Row> xs, zs;
+                for (const auto& f : region_faces(R, L.at)) {
+                    if (f.type == ty) same.insert(row(f.support)); else other.insert(row(f.support));
+                    if (f.type == ty && !own_q.count(f.qubit)) flip(prod, f.support);
+                    (f.type == 'X' ? xs : zs).push_back(row(f.support));
+                }
+                int anti = 0;
+                for (const auto& x : xs) for (const auto& z : zs) anti += (__builtin_popcountll(x[0] & z[0]) + __builtin_popcountll(x[1] & z[1])) & 1;
+                for (int p = 0; p < 2; ++p) flip(prod, ty == 'Z' ? surgery_detail::patch_row_qubits(L, p, 0) : surgery_detail::patch_col_qubits(L, p, 0));
+                const Gf2Row rest = own.reduce(prod);
+                wrong += anti != 0 || int(bit.size() - same.rows.size() - other.rows.size()) != 1 || rest[0] != 0 || rest[1] != 0;
+            }
+        }
+        std::printf("  %d merged regions of two patches and one route rectangle: %d accepted, %d of them not a parity measurement\n", n, accepted, wrong);
+        CHECK(accepted == 132 && wrong == 0, "%d of the %d merged regions accepted (of %d; 132 expected) do not measure the parity", wrong, accepted, n);
     }
     // (3) stabiliser algebra of every bent merged region at d = 3 and 5: the faces commute, the merged region encodes
     // one logical qubit, and the product of the new faces of the merge's type is the product of the two patch logicals
@@ -4642,6 +4725,25 @@ static void test_surgery_bends() {
         CHECK(fired == 0 && first == 0 && first_apart == 12 && second == 24,
               "routes in consecutive phases: %d firings or wrong references without noise; detectors of the new faces in the first round %d (0), after a separate phase %d (12), in the second round %d (24)",
               fired, first, first_apart, second);
+        // regions that make_surgery_lattice never saw or would refuse, and two merges on one data qubit
+        const std::vector<SurgeryPatch> four = {{"A", 0, 0}, {"B", 4, 0}, {"C", 8, 0}, {"D", 12, 0}}, far = {{"A", 0, 0}, {"B", 0, 6}}, cross = {{"A", 0, 0}, {"B", 8, 4}, {"C", 2, 4}, {"D", 6, 0}};
+        auto patch = [](int i0, int j0) { return SurgeryRegion{i0, j0, 3, 3, 0, {}}; };
+        // two buses side by side are listed, the phase takes the long one that is their union: the X face between them has no site
+        const SurgeryRegion ab{0, 0, 3, 3, 'Z', {{4, 0, 3, 3, 0}, {0, 3, 7, 3, 'Z'}, {1, 6, 6, 1, 'Z'}}}, cd{8, 0, 3, 3, 'Z', {{12, 0, 3, 3, 0}, {7, 3, 8, 4, 'Z'}}};
+        const SurgeryRegion ad{0, 0, 3, 3, 'Z', {{12, 0, 3, 3, 0}, {0, 3, 15, 3, 'Z'}, {1, 6, 14, 1, 'Z'}}};
+        // a ZZ route one row deep and an XX route one column wide share the data qubit (5, 3) and no face
+        const SurgeryRegion zz{0, 0, 3, 3, 'Z', {{8, 4, 3, 3, 0}, {0, 3, 11, 1, 'Z'}}}, xx{2, 4, 3, 3, 'X', {{6, 0, 3, 3, 0}, {5, 0, 1, 7, 'X'}}};
+        auto why = [&](const std::vector<SurgeryPatch>& ps, const std::vector<SurgeryRegion>& listed, const std::vector<SurgeryRegion>& phase) {
+            try { build(ps, listed, {phase}, 'Z', 1); } catch (const std::exception& e) { return std::string(e.what()); }
+            return std::string("accepted");
+        };
+        const std::string unlisted = why(four, {ab, cd}, {ad, patch(4, 0), patch(8, 0)}), listed = why(four, {ab, cd, ad}, {ad, patch(4, 0), patch(8, 0)});
+        const std::string wrong_type = why(far, {SurgeryRegion{0, 0, 3, 9, 'Z', {}}}, {SurgeryRegion{0, 0, 3, 9, 'X', {}}});
+        const std::string crossing = why(cross, {zz, xx}, {zz, xx}), alone = why(cross, {zz, xx}, {zz, patch(2, 4), patch(6, 0)});
+        CHECK(unlisted.find("not on the lattice") != std::string::npos && listed == "accepted" && wrong_type.find("left or right side") != std::string::npos
+              && crossing.find("overlap") != std::string::npos && alone == "accepted",
+              "regions of a phase: a face without a site: %s; the same region listed: %s; an XX merge of a ZZ strip: %s; crossing merges: %s; one of them alone: %s",
+              unlisted.c_str(), listed.c_str(), wrong_type.c_str(), crossing.c_str(), alone.c_str());
     }
     // (5) arguments
     {
@@ -4654,7 +4756,11 @@ static void test_surgery_bends() {
         no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 2, 3); });  // even distance between the patches
         no([] { surgery_experiment("cnot", 3, "00", 0, {}, 1, 2, 0); });
         no([] { surgery_experiment("zz", 3, "00", 0, {}, 3, 2, 3); });
-        CHECK(refused == 7, "bent-route arguments: %d of 7 refused", refused);
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 101, 2); });     // above kMaxBend: a band 101 deep, a shift of 100,
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 3, 100); });     // a bus 100 deep, patches 101 apart on a bus
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 100); });
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 101, 3); });
+        CHECK(refused == 11, "bent-route arguments: %d of 11 refused", refused);
         // shift 0 is the straight strip, bit for bit: a frozen digest of 112 circuits with strips 3 and 5 (ZZ and XX on
         // the eight inputs, here with shift 0; the CNOT on the eight inputs; the reference-qubit CNOT; d = 3 and 5),
         // computed on main before routes with bends (9a7d034). And by name, a bent route is surgery_parity's
@@ -4690,18 +4796,25 @@ static void test_surgery_bends() {
         const bool path_ok = c3.path.size() == 3 && std::set<int>(c3.path.begin(), c3.path.end()) == std::set<int>{0, 1, 2};
         // with distance 1 the count of hyperedges and the range check still cover the whole list, in either order: an
         // undetectable flip before and after a three-detector mechanism (and a second flip: the path is the first), and
-        // a detector out of range before and after the flip
+        // a detector out of range before and after the flip. n_det is out of range too, wherever it stands in a mechanism:
+        // it is the boundary's vertex in the graph, not a detector. A detector named twice, an observable that is not a bit
+        // of the mask and a negative number of detectors are refused as well
         const auto u_first = surgery_fault_distance({fault({}, 1), fault({0, 1, 2}, 0), fault({}, 1)}, 3, 0);
         const auto u_last = surgery_fault_distance({fault({0, 1, 2}, 0), fault({}, 1), fault({}, 1)}, 3, 0);
         const bool order_ok = u_first.distance == 1 && u_first.hyperedges == 1 && u_first.path == std::vector<int>{0}
                            && u_last.distance == 1 && u_last.hyperedges == 1 && u_last.path == std::vector<int>{1};
         int range_thrown = 0;
-        for (const auto& bad : {std::vector<SurgeryFault>{fault({7}, 0), fault({}, 1)}, std::vector<SurgeryFault>{fault({}, 1), fault({7}, 0)}})
+        for (const auto& bad : {std::vector<SurgeryFault>{fault({7}, 0), fault({}, 1)}, std::vector<SurgeryFault>{fault({}, 1), fault({7}, 0)}, std::vector<SurgeryFault>{fault({3}, 0)},
+                                std::vector<SurgeryFault>{fault({0, 3}, 0)}, std::vector<SurgeryFault>{fault({3, 0}, 0)}, std::vector<SurgeryFault>{fault({0, -1}, 0)}})
             try { (void)surgery_fault_distance(bad, 3, 0); } catch (const std::runtime_error&) { ++range_thrown; }
+        for (const auto& [f, n_det, bit] : {std::make_tuple(fault({1, 1}, 1), 3, 0), std::make_tuple(fault({0}, 1), 3, 8), std::make_tuple(fault({0}, 1), 3, 32), std::make_tuple(fault({0}, 1), 3, -1),
+                                            std::make_tuple(fault({}, 1), -1, 0), std::make_tuple(fault({}, 1), std::numeric_limits<int>::max(), 0)})
+            try { (void)surgery_fault_distance({f}, n_det, bit); } catch (const std::runtime_error&) { ++range_thrown; }
+        const auto top = surgery_fault_distance({fault({0}, 0x80), fault({0}, 0)}, 1, 7);   // the last bit of the mask
         CHECK(c3.distance == 3 && path_ok && c2.distance == 2 && c1.distance == 1 && c0.distance == -1 && ch.distance == 3 && ch.hyperedges == 1
-              && order_ok && range_thrown == 2,
-              "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges); distance 1 in either order: %d and %d hyperedges, %d of 2 range errors",
-              c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges, u_first.hyperedges, u_last.hyperedges, range_thrown);
+              && order_ok && range_thrown == 12 && top.distance == 2,
+              "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges); distance 1 in either order: %d and %d hyperedges, %d of 12 arguments refused, bit 7: %d",
+              c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges, u_first.hyperedges, u_last.hyperedges, range_thrown, top.distance);
         // cycles away from the boundary (the search starts from every vertex): an odd triangle d0 d1 d2 beside an even
         // path to the boundary (3), and a pentagon d4 ... d8 not connected to the boundary at all, with a parallel edge of
         // the same parity (5); with the pentagon's observable edge doubled by one of even parity it closes a 2-cycle

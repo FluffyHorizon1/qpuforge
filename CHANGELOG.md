@@ -400,10 +400,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   - Regions: `SurgeryRect` and `SurgeryRegion::more` (a region is the union of rectangles, each with the boundary
     type of its outer edges); `SurgeryRegion::in_main`, `edge_of` and `cells`. `region_faces` decides every face next to
     the region by how many of its data are inside and refuses pinches, type changes along an edge, mixed concave corners
-    and convex corners that would leave a data qubit unprotected. `make_surgery_lattice` refuses merged regions with a
-    hole and routes that meet a patch across a side of the wrong type (`surgery_detail::check_merged_region`).
+    and convex corners that would leave a data qubit unprotected. `make_surgery_lattice`, and `build_surgery` for the
+    regions of the phases, also check the whole region (`surgery_detail::check_region`, `check_merged_region`): one
+    piece, no hole, patches met only across sides of the merge's type; with route rectangles also whole patches, two
+    patches at least on every piece of route, and boundaries of the right type. A region that passes measures the
+    parity of the patches and nothing else.
   - Builders: `surgery_parity(..., gap, shift)` (an S: patch B moved sideways, the route bending twice through a band
     `gap` deep) and `surgery_parity_bus` (a U: two side-by-side or stacked patches merged through a bus along them).
+    Bands and buses are 3 to 99 deep, shifts up to 98 and patches on a bus up to 99 apart (`surgery_detail::kMaxBend`).
     `surgery_detail::notch_corners` and `remove_cell` leave out the corner data qubits the face rules refuse;
     `surgery_detail::route_path` finds the route qubits of the conserved product.
   - CZ order: `surgery_detail::orient_route_hooks` (`SurgerySchedule::hook_aware_routes`, on by default) gives the
@@ -428,8 +432,8 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   section 6 three lattices more (a bus below two side-by-side patches, the same patches with the straight strip as well,
   an S). New JSON sections `uf_cost`, `bends_noiseless_check`, `bends_hook_model` and `bends`, compared by
   `check_reproducibility.py` on their shot-independent fields.
-- Tests: group `surgery_bends` (36 checks, labels `qec` and `slow`), with straight strips 3 and 5 frozen by a digest
-  of 112 circuits computed on `main` before routes with bends; in `surgery_joint` (91 checks, 20 more) the new decoder
+- Tests: group `surgery_bends` (38 checks, labels `qec` and `slow`), with straight strips 3 and 5 frozen by a digest
+  of 112 circuits computed on `main` before routes with bends; in `surgery_joint` (92 checks, 21 more) the new decoder
   in the shot-by-shot recount, its gain over joint union-find, the cost profile against the decoders on the same shots
   and against a shot-by-shot recount of its cycle and stream accounting and of its predictions, and the fault distance
   of every d = 3 observable. The determinism guard covers the new decoder, the cost profile and a ZZ measurement through a bus.
@@ -759,7 +763,11 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   five values of before still compiles, with a missing-initialiser warning under `-Wextra`). `SurgeryDecoder` has a new
   enumerator, `CorrelatedUF`. `surgery_parity` has a new last parameter `shift` and `surgery_experiment` two, `shift`
   and `bus` (all default 0: calls written for the earlier signatures compile and give the same circuits).
-  `region_faces` and `make_surgery_lattice` refuse regions that break the face rules or have a hole (no rectangle does).
+  `region_faces` and `make_surgery_lattice` refuse regions that break the face rules, are in separate pieces or have a
+  hole (no rectangle does). `make_surgery_lattice` also refuses a main rectangle with a negative width or height, which
+  used to pass as a region without data, and a straight strip of the wrong type for its patches (an XX merge of two
+  stacked ones). `build_surgery` checks the regions of the phases like `make_surgery_lattice`, and refuses a face with
+  no measure qubit on the lattice and two regions of a phase that share a data qubit.
   `SurgerySchedule::hook_aware_routes` (default `true`) changes the CZ order of route faces in bent routes only, and
   only where the hook model's distance rises. `SurgeryFault` and `surgery_fault_distance` are declared earlier in the
   header (before `build_surgery`, which uses the search), with the same definitions.

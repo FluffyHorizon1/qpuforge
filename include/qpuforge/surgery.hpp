@@ -168,45 +168,113 @@ inline std::vector<SurgeryFace> region_faces(const SurgeryRegion& R, const std::
 }
 
 namespace surgery_detail {
-// Rules for a merged region that region_faces cannot see from one face (they need the patches, or the whole shape):
+// Rules for a merged region that region_faces cannot see from one face (they need the patches, or the whole shape). A
+// merge measures the products of its new faces of the merge's type, one product per piece of route; that product is the
+// parity of the patches the piece joins if the region keeps these rules:
+//   one piece: separate pieces are codes of their own, with no seam face between them, and nothing is merged
 //   no holes: a hole is a boundary of its own, and the region would hold one logical qubit more
 //   a route meets a patch only across the patch's sides of the merge's type: its top or bottom for a ZZ merge (where
 //   the new seam faces are Z), its left or right for XX. Across the other sides the seam faces would be of the other
 //   type, and their product would no longer be the patches' logical
+// and, if it has route rectangles (one rectangle has its edges by orientation, as before routes with bends):
+//   whole patches: a patch is in the region with all its data or with none
+//   a piece of route joins two patches at least: one that ends nowhere, or runs on past a patch, would measure that
+//   patch's logical alone. (A route over a third patch is two pieces, and measures the parity of each pair)
+//   boundary types: the route's outer edges are of the merge's type, a patch's are the patch's own, except that the
+//   rest of a side the route joins is of the merge's type too. Otherwise logical operators end elsewhere than at the
+//   patches' far sides, and the product of the new faces is not their parity
 inline void check_merged_region(const std::vector<SurgeryPatch>& patches, int d, const SurgeryRegion& R) {
     if (R.merge != 'Z' && R.merge != 'X') return;
-    auto in_patch = [&](int i, int j) {
-        for (const auto& p : patches) if (i >= p.i0 && i < p.i0 + d && j >= p.j0 && j < p.j0 + d) return true;
-        return false;
+    const std::array<std::pair<int, int>, 4> next{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
+    auto patch_at = [&](int i, int j) {
+        for (int p = 0; p < int(patches.size()); ++p) {
+            const auto& pt = patches[std::size_t(p)];
+            if (i >= pt.i0 && i < pt.i0 + d && j >= pt.j0 && j < pt.j0 + d) return p;
+        }
+        return -1;
     };
+    auto where = [](int i, int j) { return " (data (" + std::to_string(i) + "," + std::to_string(j) + "))"; };
     const auto cells = R.cells();
     int i0 = std::numeric_limits<int>::max(), j0 = i0, i1 = std::numeric_limits<int>::min(), j1 = i1;
     for (const auto& [i, j] : cells) {
         i0 = std::min(i0, i); j0 = std::min(j0, j); i1 = std::max(i1, i); j1 = std::max(j1, j);
-        if (in_patch(i, j)) continue;
-        for (const auto& [di, dj] : {std::make_pair(-1, 0), std::make_pair(1, 0), std::make_pair(0, -1), std::make_pair(0, 1)}) {
-            if (!R.contains(i + di, j + dj) || !in_patch(i + di, j + dj)) continue;
+        if (patch_at(i, j) >= 0) continue;
+        for (const auto& [di, dj] : next) {
+            if (!R.contains(i + di, j + dj) || patch_at(i + di, j + dj) < 0) continue;
             if ((di != 0 && R.merge == 'Z') || (dj != 0 && R.merge == 'X'))
-                throw std::runtime_error(std::string("surgery: a ") + (R.merge == 'Z' ? "ZZ route may meet a patch only at its top or bottom side" : "XX route may meet a patch only at its left or right side") +
-                                         " (data (" + std::to_string(i) + "," + std::to_string(j) + "))");
+                throw std::runtime_error(std::string("surgery: a ") + (R.merge == 'Z' ? "ZZ route may meet a patch only at its top or bottom side" : "XX route may meet a patch only at its left or right side") + where(i, j));
         }
     }
-    // holes: flood the cells outside the region from the border of its bounding box, grown by one
+    // flood fill over the region's bounding box, grown by one: the cells reached from (i_from, j_from) through those
+    // that `in` accepts, marked in `seen`
     const int W = i1 - i0 + 3, H = j1 - j0 + 3;
     std::vector<char> seen(static_cast<std::size_t>(W) * static_cast<std::size_t>(H), 0);
     auto idx = [&](int i, int j) { return std::size_t(j - j0 + 1) * std::size_t(W) + std::size_t(i - i0 + 1); };
-    std::vector<std::pair<int, int>> st{{i0 - 1, j0 - 1}};
-    seen[idx(i0 - 1, j0 - 1)] = 1;
-    while (!st.empty()) {
-        const auto [i, j] = st.back(); st.pop_back();
-        for (const auto& [di, dj] : {std::make_pair(-1, 0), std::make_pair(1, 0), std::make_pair(0, -1), std::make_pair(0, 1)}) {
-            const int a = i + di, b = j + dj;
-            if (a < i0 - 1 || a > i1 + 1 || b < j0 - 1 || b > j1 + 1 || seen[idx(a, b)] || R.contains(a, b)) continue;
-            seen[idx(a, b)] = 1; st.push_back({a, b});
-        }
-    }
+    auto flood = [&](int i_from, int j_from, const auto& in) {
+        std::vector<std::pair<int, int>> got{{i_from, j_from}};
+        seen[idx(i_from, j_from)] = 1;
+        for (std::size_t k = 0; k < got.size(); ++k)
+            for (const auto& [di, dj] : next) {
+                const int a = got[k].first + di, b = got[k].second + dj;
+                if (a < i0 - 1 || a > i1 + 1 || b < j0 - 1 || b > j1 + 1 || seen[idx(a, b)] || !in(a, b)) continue;
+                seen[idx(a, b)] = 1; got.push_back({a, b});
+            }
+        return got;
+    };
+    flood(cells.front().first, cells.front().second, [&](int a, int b) { return R.contains(a, b); });
+    for (const auto& [i, j] : cells)
+        if (!seen[idx(i, j)]) throw std::runtime_error("surgery: a merged region is in separate pieces" + where(i, j));
+    flood(i0 - 1, j0 - 1, [&](int a, int b) { return !R.contains(a, b); });
     for (int j = j0; j <= j1; ++j) for (int i = i0; i <= i1; ++i)
         if (!R.contains(i, j) && !seen[idx(i, j)]) throw std::runtime_error("surgery: a merged region has a hole at data (" + std::to_string(i) + "," + std::to_string(j) + ")");
+    if (R.more.empty()) return;
+
+    std::vector<int> held(patches.size(), 0);
+    for (const auto& [i, j] : cells) if (const int p = patch_at(i, j); p >= 0) ++held[std::size_t(p)];
+    for (std::size_t p = 0; p < patches.size(); ++p)
+        if (held[p] != 0 && held[p] != d * d) throw std::runtime_error("surgery: a merged region holds only a part of patch " + patches[p].name);
+    std::set<std::tuple<int, int, int>> joined;   // (patch, di, dj): the sides of patches that the route joins
+    bool route = false;
+    std::fill(seen.begin(), seen.end(), 0);
+    for (const auto& [i, j] : cells) {
+        if (patch_at(i, j) >= 0 || seen[idx(i, j)]) continue;
+        route = true;
+        std::set<int> met;
+        for (const auto& c : flood(i, j, [&](int a, int b) { return R.contains(a, b) && patch_at(a, b) < 0; }))
+            for (const auto& [di, dj] : next) {
+                const int a = c.first + di, b = c.second + dj, p = R.contains(a, b) ? patch_at(a, b) : -1;
+                if (p >= 0) { met.insert(p); joined.insert({p, -di, -dj}); }
+            }
+        if (met.size() < 2) throw std::runtime_error("surgery: a piece of route must join two patches" + where(i, j));
+    }
+    if (!route) throw std::runtime_error("surgery: a merged region needs a route between two patches");
+    for (const auto& [i, j] : cells) {
+        const int p = patch_at(i, j), e = R.edge_of(i, j);
+        for (const auto& [di, dj] : next) {
+            if (R.contains(i + di, j + dj)) continue;
+            const char own = dj != 0 ? 'X' : 'Z', is = e != 0 ? char(e) : own;
+            const char want = p < 0 || joined.count({p, di, dj}) ? R.merge : own;
+            if (is != want)
+                throw std::runtime_error(std::string("surgery: ") + (p < 0 ? "a route's boundary" : "the side of a patch in a merged region") + " must be of type " + std::string(1, want) + where(i, j));
+        }
+    }
+}
+// The largest origin and size, in data qubits, of a route rectangle and of the main rectangle it extends. It keeps their
+// coordinates far from int overflow and the bounding box above small.
+inline constexpr int kMaxCoord = 2048;
+// The checks of one region: its numbers, then the rules above. make_surgery_lattice makes them for the regions it is
+// given, build_surgery for those of its phases.
+inline void check_region(const std::vector<SurgeryPatch>& patches, int d, const SurgeryRegion& R) {
+    if (R.i0 % 2 || R.j0 % 2 || R.w < 1 || R.h < 1 || R.w % 2 == 0 || R.h % 2 == 0) throw std::runtime_error("surgery: regions need even origins and odd sizes");
+    if (R.i0 < 0 || R.j0 < 0) throw std::runtime_error("surgery: regions need non-negative coordinates");
+    auto far = [](int i0, int j0, int w, int h) { return i0 > kMaxCoord || j0 > kMaxCoord || w > kMaxCoord || h > kMaxCoord; };
+    for (const auto& r : R.more) {
+        if (r.w < 1 || r.h < 1 || r.i0 < 0 || r.j0 < 0) throw std::runtime_error("surgery: a route rectangle needs a size and non-negative coordinates");
+        if (r.edge != 0 && r.edge != 'X' && r.edge != 'Z') throw std::runtime_error("surgery: a route rectangle's edge type must be 0, X or Z");
+        if (far(r.i0, r.j0, r.w, r.h) || far(R.i0, R.j0, R.w, R.h))
+            throw std::runtime_error("surgery: a region with a route has an origin or a size above " + std::to_string(kMaxCoord));
+    }
+    check_merged_region(patches, d, R);
 }
 } // namespace surgery_detail
 
@@ -219,13 +287,7 @@ inline SurgeryLattice make_surgery_lattice(int d, const std::vector<SurgeryPatch
     }
     std::map<std::pair<int, int>, std::pair<bool, char>> s;   // (x, y) -> (data, type)
     for (const auto& R : L.all_regions) {
-        if (R.i0 % 2 || R.j0 % 2 || R.w % 2 == 0 || R.h % 2 == 0) throw std::runtime_error("surgery: regions need even origins and odd sizes");
-        if (R.i0 < 0 || R.j0 < 0) throw std::runtime_error("surgery: regions need non-negative coordinates");
-        for (const auto& r : R.more) {
-            if (r.w < 1 || r.h < 1 || r.i0 < 0 || r.j0 < 0) throw std::runtime_error("surgery: a route rectangle needs a size and non-negative coordinates");
-            if (r.edge != 0 && r.edge != 'X' && r.edge != 'Z') throw std::runtime_error("surgery: a route rectangle's edge type must be 0, X or Z");
-        }
-        surgery_detail::check_merged_region(patches, d, R);
+        surgery_detail::check_region(patches, d, R);
         for (const auto& [i, j] : R.cells()) s[{2 * i + 1, 2 * j + 1}] = {true, 'D'};
         for (const auto& f : region_faces(R, {})) s[{f.x, f.y}] = {false, f.type};
     }
@@ -331,10 +393,12 @@ struct SurgeryFault {
 // A mechanism that flips the observable and no detector gives distance 1 (`path`: the first such mechanism of the
 // list). `path` lists the mechanisms of one shortest cycle (indices into the fault list); which cycle, and which of
 // several mechanisms on one edge, depends on the order of the list. The distance, the hyperedge count and whether
-// the range check throws do not: the count and the check cover the whole list (the check: the detectors of the
-// mechanisms with one or two; a mechanism with more is counted, its detectors are not checked).
+// the check of the detectors throws do not: the count and the check cover the whole list (the check: a mechanism with
+// one or two detectors names each once, from 0 to n_det - 1; one with more is counted, its detectors are not checked).
 struct SurgeryFaultDistance { int distance{-1}; std::vector<int> path; int hyperedges{0}; };
 inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFault>& faults, int n_det, int bit) {
+    if (bit < 0 || bit > 7) throw std::runtime_error("surgery_fault_distance: the observable must be a bit of SurgeryFault::mask, 0 to 7");
+    if (n_det < 0 || n_det > std::numeric_limits<int>::max() / 2 - 1) throw std::runtime_error("surgery_fault_distance: number of detectors out of range");
     SurgeryFaultDistance R;
     const int V = n_det + 1, B = n_det;               // vertex n_det is the boundary
     struct Arc { int to, par, fault; };
@@ -346,11 +410,11 @@ inline SurgeryFaultDistance surgery_fault_distance(const std::vector<SurgeryFaul
             const int par = (f.mask >> bit) & 1;
             if (f.dets.empty()) { if (par && R.distance < 0) { R.distance = 1; R.path = {i}; } continue; }
             if (f.dets.size() > 2) { ++R.hyperedges; continue; }
+            for (int v : f.dets) if (v < 0 || v >= n_det) throw std::runtime_error("surgery_fault_distance: detector index out of range");
             int a = f.dets[0], b = f.dets.size() == 2 ? f.dets[1] : B;
-            if (a < 0 || a >= n_det || b < 0 || b > n_det) throw std::runtime_error("surgery_fault_distance: detector index out of range");
+            if (a == b) throw std::runtime_error("surgery_fault_distance: a mechanism names a detector twice");
             if (R.distance == 1) continue;             // an undetectable flip was found: no graph is needed, only the rest of the list
             if (a > b) std::swap(a, b);
-            if (a == b) continue;
             if (!seen.insert({a, b, par}).second) continue;
             adj[std::size_t(a)].push_back({b, par, i});
             adj[std::size_t(b)].push_back({a, par, i});
@@ -443,6 +507,7 @@ inline std::vector<Gf2Row> gf2_logicals(const std::vector<Gf2Row>& T, const std:
 // surgery_fault_distance, one logical at a time), or -1 if the region holds no logical qubit. The CZ orders are those of
 // `faces` (the region's faces); time plays no part: a model of the merged rounds' spatial distance.
 inline int hook_distance(const SurgeryLattice& L, const SurgeryRegion& R, const std::vector<SurgeryFace>& faces, char e) {
+    if (e != 'X' && e != 'Z') throw std::runtime_error("surgery: hook_distance needs the error type X or Z");
     std::map<int, int> local;   // data qubit -> bit
     for (const auto& [i, j] : R.cells()) {
         const int q = L.data_qubit(i, j);
@@ -570,16 +635,19 @@ inline SurgeryExperiment build_surgery(const SurgerySchedule& Sd) {
     std::map<int, FaceRec> last;                    // face qubit -> its previous measurement
     auto config_data = [&](const SurgeryPhase& ph) {
         std::map<int, char> m;                     // data qubit -> basis if it is a gap qubit of a merge, else patch marker
-        for (const auto& R : ph.regions)
+        for (const auto& R : ph.regions) {
+            surgery_detail::check_region(L.patches, L.d, R);
             for (const auto& [i, j] : R.cells()) {
                 const int q = L.data_qubit(i, j);
                 if (q < 0) throw std::runtime_error("surgery: region outside the lattice");
+                if (m.count(q)) throw std::runtime_error("surgery: regions of a phase overlap");
                 const int p = surgery_detail::patch_of(L, i, j);
                 if (p >= 0) m[q] = 'P';
                 else if (R.merge == 'Z') m[q] = 'X';        // ZZ merge: gap in |+>, read out in X
                 else if (R.merge == 'X') m[q] = 'Z';        // XX merge: gap in |0>, read out in Z
                 else throw std::runtime_error("surgery: a stand-alone region must be a patch");
             }
+        }
         return m;
     };
     int cb = 0;
@@ -593,6 +661,9 @@ inline SurgeryExperiment build_surgery(const SurgerySchedule& Sd) {
         std::vector<SurgeryFace> fs;
         for (const auto& R : Sd.phases[std::size_t(p)].regions) {
             auto rf = region_faces(R, L.at);
+            // a region that make_surgery_lattice was not given can have all its data on the lattice and a face that is not
+            for (const auto& f : rf)
+                if (f.qubit < 0) throw std::runtime_error("surgery: a region of a phase has a face at (" + std::to_string(f.x) + "," + std::to_string(f.y) + ") that is not on the lattice");
             if (Sd.hook_aware_routes) surgery_detail::orient_route_hooks(L, R, rf);
             for (const auto& f : rf) fs.push_back(f);
         }
@@ -688,12 +759,11 @@ inline SurgeryExperiment build_surgery(const SurgerySchedule& Sd) {
             // face qubits of this phase: reset (those of the previous phase were reset after its last round)
             std::set<int> prevf;
             for (const auto& f : E.phase_faces[std::size_t(p - 1)]) prevf.insert(f.qubit);
+            std::map<int, int> region_of;   // face qubit -> its region in this phase (one: regions do not overlap)
+            for (int r = 0; r < int(ph.regions.size()); ++r) for (const auto& rf : region_faces(ph.regions[std::size_t(r)], L.at)) region_of.emplace(rf.qubit, r);
             for (const auto& f : E.phase_faces[std::size_t(p)]) {
                 if (prevf.count(f.qubit)) continue;
-                int reg = -1;
-                for (int r = 0; r < int(ph.regions.size()) && reg < 0; ++r)
-                    for (const auto& rf : region_faces(ph.regions[std::size_t(r)], L.at)) if (rf.qubit == f.qubit) { reg = r; break; }
-                join_reset.push_back({f.qubit, int(C.gates.size()), p, reg});
+                join_reset.push_back({f.qubit, int(C.gates.size()), p, region_of.at(f.qubit)});
                 C.reset(f.qubit);
             }
         }
@@ -869,6 +939,8 @@ struct SurgeryRounds { int pre{1}, merge{0}, post{1}; };   // merge = 0: d round
 
 namespace surgery_detail {
 inline constexpr int kMaxGap = 999;   // longest routing strip (keeps every lattice coordinate far from int overflow)
+inline constexpr int kMaxBend = 99;   // deepest band, widest shift and longest way between the patches of a route with bends
+                                      // (hook_distance keeps a bit per face and data qubit: the band's area squared)
 inline void check_gap(int gap) {
     if (gap < 1 || gap > kMaxGap || gap % 2 == 0) throw std::runtime_error("surgery: the gap (routing strip length) must be odd, from 1 to " + std::to_string(kMaxGap));
 }
@@ -1029,13 +1101,15 @@ inline void check_parity_args(char type, char in_a, char in_b, int gap) {
 // shift (even, >= 0): B moved sideways by `shift` data columns to the right (ZZ) or rows down (XX), so that the route
 // bends twice (an S): it leaves A's seam side into a band `gap` deep that runs across both patches and enters B. The band
 // is a routing rectangle whose boundaries are all of the merge's type (region_faces); corners that would leave a data
-// qubit unprotected are notched (surgery_detail::notch_corners). shift = 0 is the straight strip; a bent route needs
-// gap >= 3. The conserved product crosses the band along the shortest string that closes it (surgery_detail::route_path).
+// qubit unprotected are notched (surgery_detail::notch_corners). shift = 0 is the straight strip; a bent route needs a
+// band 3 to 99 deep and a shift of at most 98 (surgery_detail::kMaxBend). The conserved product crosses the band along
+// the shortest string that closes it (surgery_detail::route_path).
 inline SurgeryExperiment surgery_parity(int d, char type, char in_a, char in_b, SurgeryRounds rr = {}, int gap = 1, int shift = 0) {
     using namespace surgery_detail;
     check_parity_args(type, in_a, in_b, gap);
-    if (shift < 0 || shift % 2 || shift > kMaxGap) throw std::runtime_error("surgery: the shift must be even, from 0 to " + std::to_string(kMaxGap));
+    if (shift < 0 || shift % 2 || shift > kMaxBend) throw std::runtime_error("surgery: the shift must be even, from 0 to " + std::to_string(kMaxBend - 1));
     if (shift > 0 && gap < 3) throw std::runtime_error("surgery: a route with bends needs a band at least 3 deep (gap >= 3)");
+    if (shift > 0 && gap > kMaxBend) throw std::runtime_error("surgery: a route with bends needs a band at most " + std::to_string(kMaxBend) + " deep");
     const bool zz = type == 'Z';
     const SurgeryPatch A{"A", 0, 0}, B{"B", zz ? shift : d + gap, zz ? d + gap : shift};
     SurgeryRegion merged{0, 0, zz ? d : 2 * d + gap, zz ? 2 * d + gap : d, type, {}};
@@ -1055,12 +1129,13 @@ inline SurgeryExperiment surgery_parity(int d, char type, char in_a, char in_b, 
 // with a bus `depth` deep along their bottom sides (ZZ) or right sides (XX) that both patches merge into. With
 // apart odd, the same pair of patches also has the straight strip between them for the other parity measurement (XX
 // for side-by-side patches: surgery_parity(d, 'X', ..., gap = apart)). The patch logicals next to the seam are those
-// on the bus side (bottom rows for ZZ, right columns for XX). depth >= 3; 0: depth d.
+// on the bus side (bottom rows for ZZ, right columns for XX). depth 3 to 99 (0: depth d); apart at most 99.
 inline SurgeryExperiment surgery_parity_bus(int d, char type, char in_a, char in_b, SurgeryRounds rr = {}, int apart = 1, int depth = 0) {
     using namespace surgery_detail;
     check_parity_args(type, in_a, in_b, apart);
     if (depth == 0) depth = d;
-    if (depth < 3 || depth > kMaxGap) throw std::runtime_error("surgery: the bus must be 3 to " + std::to_string(kMaxGap) + " deep");
+    if (apart > kMaxBend) throw std::runtime_error("surgery: patches on a bus must be at most " + std::to_string(kMaxBend) + " apart");
+    if (depth < 3 || depth > kMaxBend) throw std::runtime_error("surgery: the bus must be 3 to " + std::to_string(kMaxBend) + " deep");
     const bool zz = type == 'Z';
     const int W = 2 * d + apart;
     const SurgeryPatch A{"A", 0, 0}, B{"B", zz ? d + apart : 0, zz ? 0 : d + apart};
@@ -1974,7 +2049,8 @@ inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::u
 // where the shots of one block (kFrameBlock) follow each other, one operation every Compiled::duration_ns, the
 // decoder's queue carried from shot to shot (as run_stream_profile's stream). The counts and cycles are integers, and
 // the stream of each block runs in order on one thread from an idle decoder (its latencies rounded to whole cycles),
-// so the result does not depend on the thread count. Needs prepare_surgery(..., correlated = true).
+// so the result does not depend on the thread count. Needs prepare_surgery(..., correlated = true), costs from 0 to
+// 1,000,000 cycles and a clock above 0 and up to 1e6 MHz.
 struct SurgeryUFProfile {
     using Hist = StreamProfile::Hist;                 // value -> number of shots
     long shots{0};
@@ -1990,6 +2066,14 @@ inline SurgeryUFProfile run_surgery_uf_profile(const SurgerySetup& M, long shots
                                                long reweight_cycles = 1) {
     if (!M.other_uf) throw std::runtime_error("run_surgery_uf_profile: needs prepare_surgery(..., correlated = true)");
     if (models.empty()) throw std::runtime_error("run_surgery_uf_profile: no cost model");
+    if (shots > std::numeric_limits<long>::max() - kFrameBlock) throw std::runtime_error("run_surgery_uf_profile: number of shots out of range");
+    auto cost_ok = [](long c) { return c >= 0 && c <= 1000000; };
+    if (!cost_ok(reweight_cycles)) throw std::runtime_error("run_surgery_uf_profile: the re-weighting cost must be 0 to 1000000 cycles");
+    for (const auto& md : models) {
+        if (!cost_ok(md.empty) || !cost_ok(md.fixed) || !std::all_of(std::begin(md.per), std::end(md.per), cost_ok))
+            throw std::runtime_error("run_surgery_uf_profile: a model's costs must be 0 to 1000000 cycles");
+        if (!(md.clock_mhz > 0 && md.clock_mhz <= 1e6)) throw std::runtime_error("run_surgery_uf_profile: a model's clock must be above 0 and at most 1e6 MHz");
+    }
     const auto& F = M.frame;
     const auto& J = M.joint->union_find();
     const std::size_t no = M.obs.size(), nmod = models.size();

@@ -16,7 +16,7 @@ endif()
 # enough to change eps from 0.01200 to 0.01223 at 8 threads (see results/PROVENANCE.md).
 # Every target, including the fp_contract guard, must use this list (see tests/check_fp_contract_flags.cmake).
 set(QPUFORGE_COMPILE_OPTIONS -Wall -Wextra -O3 -ffp-contract=off)
-foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp surgery_stream_study:examples/surgery_stream_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp parallel_window_study:examples/parallel_window_study.cpp leak_prior_study:examples/leak_prior_study.cpp correlated_uf_study:examples/correlated_uf_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
+foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp layout_gates:tests/layout_gates.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp surgery_stream_study:examples/surgery_stream_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp parallel_window_study:examples/parallel_window_study.cpp leak_prior_study:examples/leak_prior_study.cpp correlated_uf_study:examples/correlated_uf_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)
   list(GET parts 1 src)
@@ -66,7 +66,7 @@ endforeach()
 target_compile_definitions(test_qpuforge PRIVATE QPUFORGE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 
 # One CTest entry per validation test, labelled by layer:  ctest -L unit | physics | pulse | qec | layout | smoke
-#   ctest -LE smoke    everything except the end-to-end review smoke runs
+#   ctest -LE smoke    everything except the end-to-end review smoke runs and the full mask gates of BF-49 and GF-97
 enable_testing()
 # Build-flag guard (not one of the validation checks): fails if this build contracts a*b+c into an FMA.
 # Built with QPUFORGE_COMPILE_OPTIONS via the target helper above, so dropping the flag fails this test.
@@ -450,6 +450,12 @@ list(APPEND QPUFORGE_TESTS "cz_spectator_followups:pulse" "cz_spectator_ls4:puls
 list(APPEND QPUFORGE_TESTS "cz_simultaneous:pulse" "cz_simultaneous_chip:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
+# the weight of the line's flux in M_cm: closed form, the etch above a T-bar, the same number without a weight (seconds)
+list(APPEND QPUFORGE_TESTS "flux_common_mode:layout")
+# the four fab-readiness decisions of 24 Dec 2026: 1050 um cells, both chips, the top-chip spec, the coupler's own flux line
+list(APPEND QPUFORGE_TESTS "fab_readiness:layout")
+# the grid flux solver on six AF-17 windows against recorded values (a guard for changes made for speed; about two minutes)
+list(APPEND QPUFORGE_TESTS "flux_reference:smoke")
 foreach(t ${QPUFORGE_TESTS})
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)
@@ -457,6 +463,23 @@ foreach(t ${QPUFORGE_TESTS})
   add_test(NAME ${name} COMMAND test_qpuforge ${name})
   set_tests_properties(${name} PROPERTIES LABELS ${label} FAIL_REGULAR_EXPRESSION "FAIL ")
 endforeach()
+# The full mask gates of BF-49 and GF-97 from the committed cell files (tests/layout_gates.cpp: DRC, connectivity, ground
+# bumps, the line budget with its crosstalk solves). Too slow for every CI job: layout_presets gates the line budget on
+# AF-17 only, and these run with the nightly smoke tests.
+add_test(NAME layout_gates_bf49 COMMAND layout_gates gates beta1 ${CMAKE_CURRENT_SOURCE_DIR}/designs/beta1/layout_cells.json)
+add_test(NAME layout_gates_gf97 COMMAND layout_gates gates gamma1 ${CMAKE_CURRENT_SOURCE_DIR}/designs/beta1/layout_cells.json)
+set_tests_properties(layout_gates_bf49 layout_gates_gf97 PROPERTIES LABELS smoke TIMEOUT 1800)
+# The flux solve against tools/flux_check.py (numpy) on an AF-17 window: registered only where python3 imports numpy.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy" RESULT_VARIABLE QPUFORGE_NO_NUMPY OUTPUT_QUIET ERROR_QUIET)
+  if(QPUFORGE_NO_NUMPY EQUAL 0)
+    add_test(NAME flux_against_numpy COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:layout_gates> -DPYTHON=${Python3_EXECUTABLE}
+             -DTOOL=${CMAKE_CURRENT_SOURCE_DIR}/tools/flux_check.py -DCELLS=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/layout/af17_dev_cells_combined.json
+             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/flux_against_numpy_window.json -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_flux_against_numpy.cmake)
+    set_tests_properties(flux_against_numpy PROPERTIES LABELS smoke TIMEOUT 900)
+  endif()
+endif()
 # Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators and cz_spectator_followups run
 # their reduced mode, the same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
@@ -480,16 +503,14 @@ set_tests_properties(correlated_uf_study_unwritable PROPERTIES LABELS unit TIMEO
 
 
 # Hard fill-proof ground-strip gate (tests/test_layout_strip.cpp).
-#   gate_ground_strip   every XY-to-coupler/bus ground strip in the final mask (after the ground-sliver fill)
-#                       is at least 4 um, on AF-17, BF-49 and GF-97. A violation prints "FAIL " and exits 1.
-#                       Until the scs-bot corrected geometry lands, the committed masks fail this by design
-#                       (narrowest strip 0 um). When the gate check runs to completion and is violated, the
-#                       program prints "GATE_VIOLATION <gate> <chip> <value>". The entry is registered with
-#                       PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a completed
-#                       violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup
-#                       failure before the gate is evaluated would not print GATE_VIOLATION, so the test
-#                       fails. When the geometry is fixed, flip to a normal pass-on-exit-0 gate: remove
-#                       PASS_REGULAR_EXPRESSION and drop expected_fail from the labels.
+#   gate_ground_strip   every ground strip between a drive line and a coupler or bus pad within 60 um, in the
+#                       final mask (after the ground-sliver fill), is at least 4 um, on AF-17, BF-49 and GF-97.
+#                       The drive line is the XY line where a chip has one, otherwise the combined flux/drive
+#                       line (FQ): the owner decided on 3 Dec 2026 that the gate applies to the combined line.
+#                       No combined line comes within 60 um of a coupler or bus pad on the three masks (nearest
+#                       87-89 um), so the gate is met and is a normal gate: a violation prints "FAIL " and exits 1
+#                       (FAIL_REGULAR_EXPRESSION "FAIL "); it passes on exit 0. With XY lines it was an expected
+#                       failure (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label expected_fail). Threshold unchanged.
 #   gate_strip_measure  the same measurement, printed; this entry passes (it does not gate) so the widths
 #                       stay visible in CI.  Run:  ctest -L gate   or  ctest -R 'gate_(ground_strip|strip_measure)'
 add_executable(test_layout_strip tests/test_layout_strip.cpp)
@@ -503,9 +524,8 @@ target_compile_definitions(test_layout_strip PRIVATE QPUFORGE_SOURCE_DIR="${CMAK
 # The asan+ubsan (gcc) job times out at 75 min because ctest runs serially; under gcc ASan,
 # gate_strip_measure is ~85 s and only repeats the gate's measurement, and gate_ground_strip is
 # ~83 s across three chips. In sanitizer builds only: do not register gate_strip_measure, and run
-# gate_ground_strip on AF-17 only (CLI arg). The 4 um check still runs and still prints
-# GATE_VIOLATION. Normal gcc, clang and werror builds keep the full three-chip workload; the
-# thresholds do not change.
+# gate_ground_strip on AF-17 only (CLI arg). The 4 um check still runs. Normal gcc, clang and
+# werror builds keep the full three-chip workload; the thresholds do not change.
 string(FIND "${CMAKE_CXX_FLAGS}" "-fsanitize" _qpuforge_fsanitize_pos)
 if(NOT _qpuforge_fsanitize_pos EQUAL -1)
   add_test(NAME gate_ground_strip COMMAND test_layout_strip strip AF-17)
@@ -515,10 +535,8 @@ else()
   set_tests_properties(gate_strip_measure PROPERTIES LABELS "gate;layout;measure;strip"
                        FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
 endif()
-# PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Flip to a normal
-# pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) the moment the strips pass 4 um.
-set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;hard;layout;strip"
-                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 180)
+set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;hard;layout;strip"
+                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 180)
 
 # Fabrication gates (include/qpuforge/fab_gates.hpp, tests/test_fab_gates.cpp). A violation prints "FAIL " and exits 1.
 #   fab_gates_mutants   synthetic reference layout passes the LVS plane-ground, strap and flux-reach gates; the mutants
@@ -530,14 +548,9 @@ set_tests_properties(gate_ground_strip PROPERTIES LABELS "gate;expected_fail;har
 #                       inductance in any return path, no ground without a path to plane metal
 #   gate_flux_reach     flux reach on AF-17: every qubit flux line gives Phi0/2 in its SQUID loop with at most 2 mA
 #   fab_gates_measure   the AF-17 LVS / strap numbers, printed; passes (it does not gate)
-# The committed AF-17 mask fails gate_lvs_plane, gate_strap_load and gate_flux_reach BY DESIGN (shared ground bridge,
-# flux lines that cannot tune the qubits: docs/design/mask-connectivity.md). They are TEMPORARY hard gates pending the
-# scs-bot/fab-readiness geometry, not relaxed gates: nothing in them is loosened. While they are expected failures they
-# pass only if the program prints "GATE_VIOLATION <gate> AF-17 <value>", which it does only after the AF-17 count
-# asserts pass and the gate has fully run and found a violation; a crash or an early exit prints no such line and
-# fails (no WILL_FAIL, which would count a crash as a pass). Label expected_fail.
-# To flip one back to a normal gate when the geometry lands: delete its PASS_REGULAR_EXPRESSION, add
-# FAIL_REGULAR_EXPRESSION "FAIL " and drop expected_fail from its labels; it then passes on exit 0.
+# The AF-17 mask has the scs-bot/fab-readiness geometry and meets all three gates, so they are normal gates: a violation
+# prints "FAIL " and exits 1 (FAIL_REGULAR_EXPRESSION "FAIL "), and the test passes on exit 0. Until that geometry they
+# were expected failures (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label expected_fail); the thresholds are unchanged.
 # Run:  ctest -L fab   (or -L gate)
 add_executable(test_fab_gates tests/test_fab_gates.cpp)
 target_link_libraries(test_fab_gates PRIVATE qpuforge)
@@ -553,19 +566,27 @@ add_test(NAME gate_flux_reach COMMAND test_fab_gates flux)
 add_test(NAME fab_gates_measure COMMAND test_fab_gates measure)
 set_tests_properties(fab_gates_mutants PROPERTIES LABELS "fab;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
 set_tests_properties(fab_gates_measure PROPERTIES LABELS "fab;gate;layout;measure" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
-# expected_fail: temporary hard gates pending the scs-bot geometry (see above), not relaxed gates. The exit status 1 of
-# a violated gate is ignored; the GATE_VIOLATION line decides.
-set_tests_properties(gate_lvs_plane gate_strap_load gate_flux_reach PROPERTIES LABELS "fab;gate;expected_fail;hard;layout"
-                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 300)
+set_tests_properties(gate_lvs_plane gate_strap_load PROPERTIES LABELS "fab;gate;hard;layout"
+                     FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
+# gate_flux_reach solves the flux coupling of every qubit's line (17 grid solves): 78-102 s in the normal CI builds, and
+# over 300 s under ASan + UBSan, where it timed out at the old 300 s limit (the gcc and clang sanitizer jobs).
+set_tests_properties(gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 900)
 
 
 
 # Hard control-line gates (tests/test_layout_gates.cpp). These are HARD checks, not relaxed gates.
-#   gate_drive_crosstalk  worst XY drive crosstalk <= 10 % (literal; also fails if kMaxDriveCrosstalk is looser)
-#   gate_coupler_t1       coupler T1 limit through the XY line >= 10x the longest qubit design T1 (kLineT1Margin)
-#   gate_lines_measure    the control-line budget once, printed and written to a fixture file; this entry passes.
-# Until the scs-bot corrected geometry lands, the committed masks fail both hard gates by design. When a gate
-# check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>". The
+#   gate_drive_crosstalk  worst drive crosstalk <= 10 % (literal; also fails if kMaxDriveCrosstalk is looser). It
+#                         reads the crosstalk solve (line_budget_crosstalk): the drive the representative measure and
+#                         data qubits' combined flux/drive lines put on every coupled neighbour.
+#   gate_coupler_t1       coupler T1 limit through the coupler's own flux line >= 10x the longest qubit design T1
+#                         (kLineT1Margin).
+#   gate_lines_measure    the control-line budget once, with its crosstalk solve, printed and written to a fixture
+#                         file; this entry passes.
+# What the gates read was re-pointed from the XY lines (which the masks no longer have) by the owner's decision of
+# 3 Dec 2026; thresholds unchanged. Until the scs-bot corrected geometry lands on every chip, the committed masks fail
+# both hard gates on all three chips. When a gate
+# check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>" (and "at_least"
+# after a crosstalk that is the worst of those pairs that have one). The
 # entries are registered with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
 # completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup failure before
 # the gate is evaluated would not print GATE_VIOLATION, so the test fails. When the geometry is fixed, flip
@@ -597,11 +618,25 @@ set(_qpuforge_gate_lines_sanitizer FALSE)
 if(NOT _qpuforge_fsanitize_lines_pos EQUAL -1)
   set(_qpuforge_gate_lines_sanitizer TRUE)
 endif()
+# A skipped solve must never read as a met gate. gate_lines_selftest: a budget whose crosstalk or coupler solve did not
+# run, and a fixture row with the values it leaves, are refused. gate_lines_unevaluated_*: the two hard gates, run on
+# tests/data/gate_lines_unevaluated.txt (what such a budget wrote before this check: crosstalk 0, coupler T1 1e300 on
+# each chip), fail on the three rows as a setup failure and print no GATE_VIOLATION. Seconds; no solve.
+add_test(NAME gate_lines_selftest COMMAND test_layout_gates selftest)
+set_tests_properties(gate_lines_selftest PROPERTIES LABELS "gate;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 60)
+add_test(NAME gate_lines_unevaluated_crosstalk
+         COMMAND test_layout_gates crosstalk ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/gate_lines_unevaluated.txt)
+add_test(NAME gate_lines_unevaluated_coupler_t1
+         COMMAND test_layout_gates coupler_t1 ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/gate_lines_unevaluated.txt)
+set_tests_properties(gate_lines_unevaluated_crosstalk gate_lines_unevaluated_coupler_t1 PROPERTIES LABELS "gate;layout"
+                     PASS_REGULAR_EXPRESSION "checks passed, 3 failed" FAIL_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
 add_test(NAME gate_lines_measure COMMAND test_layout_gates measure ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_drive_crosstalk COMMAND test_layout_gates crosstalk ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_coupler_t1 COMMAND test_layout_gates coupler_t1 ${QPUFORGE_GATE_LINES})
+# TIMEOUT 3600: the crosstalk solve on every coupled neighbour (16 grid solves per chip) took the three chips to 540 to
+# 860 s on the CI runners; the second solve for the charge of the owner's mode adds about half of that.
 set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;lines"
-                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 600)
+                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 3600)
 # PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Not a relaxed gate.
 # Flip to a normal pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) when the geometry is fixed.
 # A completed violation also prints a line starting "expected_fail:" so the status is in the test

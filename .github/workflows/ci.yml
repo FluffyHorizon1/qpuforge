@@ -32,7 +32,8 @@ jobs:
     runs-on: ubuntu-24.04
     # ctest runs one test at a time here. On main 21dd8fe (run 51565838671) the clang job
     # 159372164332 passed tests 1-182 and hit the 60-minute cap 2m35s into gate_lines_measure,
-    # with no test failure. 90 minutes leaves room for a slow runner.
+    # with no test failure. The flux solves that also solve for the charge of the owner's mode
+    # (gate_lines_measure and layout_presets) add about 15 minutes. 90 minutes leaves room for a slow runner.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -98,7 +99,7 @@ jobs:
     if: github.event_name != 'schedule'
     name: werror (${{ matrix.compiler }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90  # as build-and-test
     strategy:
       fail-fast: false
       matrix:

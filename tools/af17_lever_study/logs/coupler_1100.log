@@ -1,0 +1,8 @@
+C5-1 at 8.500 GHz: own line M 1.8697 pH, M_cm -0.0024 pH: T1 4.11e+03 us = 54.35x (common mode only 40334.62x)
+  FQ1  -> C5-1: M 0.0009 pH, M_cm +0.0289 pH: T1 4.48e+04 us = 593.3x
+  FQ2  -> C5-1: M 0.0007 pH, M_cm +0.0046 pH: T1 1.55e+06 us = 20563.7x
+  FQ4  -> C5-1: M 0.0003 pH, M_cm +0.0050 pH: T1 1.35e+06 us = 17830.5x
+  FQ5  -> C5-1: M 0.0027 pH, M_cm +0.0375 pH: T1 2.67e+04 us = 353.3x
+  FQ7  -> C5-1: M 0.0005 pH, M_cm +0.0058 pH: T1 5.64e+05 us = 7467.2x
+  FQ8  -> C5-1: M 0.0001 pH, M_cm +0.0007 pH: T1 4.03e+06 us = 53358.0x
+C5-1 summed over its own and the combined lines: T1 3.26e+03 us = 43.15x (common mode only 209.61x)

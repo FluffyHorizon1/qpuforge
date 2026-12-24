@@ -1,0 +1,75 @@
+slots: measure 24.5 (coupler on the launcher arm) / 16.5 (none); data 20.0 / 13.5; coupler short side 44.5
+pitch 1100 um, outline 6600 x 6600 um; placement/island-spacing checks clean (0 problems); merged-etch width/space (4/4 um, projection metric): 0 width + 0 space violations; problems 0
+metal connectivity clean (nets clean, ground ok): 98 components; islands merged 0, on the plane 0; shorted lines on the ground net 58/58 (qubit flux lines 17/17); floating ground fragments 0; junctions landing owner-to-ground 41/41 (owner errors 0); ground straps 216 (landed 216; crossing 0 lines, 216 coupler/bus strips); small fragments removed 0
+    ground: plane metal 9 component(s), 2938 ground bumps; on plane metal with no strap in the path: qubit SQUID grounds 17/17, qubit flux-line shorts 17/17 (return continuous to the bump pad 17/17), coupler SQUID grounds 24/24, other line shorts 41/41; strapped fragments 24, on a single strap 0 (cut straps 0), deepest 1 straps (limit 2); circuits: deepest 0 straps, longest summed bridge 0 um, most returns through one strap 0
+    ground bumps ok: SQUID grounds on metal joined to the chip border in 2D: qubits 9, couplers 8; on plaquette metal grounded by bumps alone: qubits 8, couplers 16 (8 plaquettes, fewest bumps on one 206, rule 4; farthest SQUID ground from a bump 98 um, rule 400 um); signal bumps without a ground bump within 75 um: 0/58; bump rule violations 0
+LVS plane-ground PASS: junctions landed 41/41, owner errors 0, touching another island 0; qubit SQUIDs on plane metal 17/17, coupler SQUIDs 24/24; flux shorts on plane metal 17/17, returns continuous 17/17
+strap gate PASS: 216 straps, max returns per strap 0 (limit 1, 0 shared), largest strap 40.5 pH, largest series strap inductance in a return 0.0 pH (-; limit 30 pH), unreachable grounds 0
+Q0  measure-X B: M 1.2563 pH, M_cm +0.5575 pH (1 um +0.5392), I(Phi0/2) 0.823 mA, Lb/N 0.0016 pH; T1 common mode 13.06x, loop 998x; drive -76.9 dBm; mesh 0.0183 pH
+Q1  data      B: M 1.2481 pH, M_cm +0.6049 pH (1 um +0.5802), I(Phi0/2) 0.828 mA, Lb/N 0.0016 pH; T1 common mode 16.16x, loop 1465x; drive -76.1 dBm; mesh 0.0247 pH
+Q2  data      A: M 1.2787 pH, M_cm +0.5989 pH (1 um +0.5912), I(Phi0/2) 0.809 mA, Lb/N 0.0016 pH; T1 common mode 15.90x, loop 1347x; drive -76.1 dBm; mesh 0.0077 pH
+Q3  data      B: M 1.2412 pH, M_cm +0.5914 pH (1 um +0.5758), I(Phi0/2) 0.833 mA, Lb/N 0.0016 pH; T1 common mode 16.90x, loop 1480x; drive -75.9 dBm; mesh 0.0156 pH
+Q4  measure-Z A: M 1.2640 pH, M_cm +0.5155 pH (1 um +0.5003), I(Phi0/2) 0.818 mA, Lb/N 0.0016 pH; T1 common mode 14.30x, loop 923x; drive -76.5 dBm; mesh 0.0152 pH
+Q5  measure-X A: M 1.2563 pH, M_cm +0.5236 pH (1 um +0.5096), I(Phi0/2) 0.823 mA, Lb/N 0.0016 pH; T1 common mode 13.55x, loop 914x; drive -76.8 dBm; mesh 0.0140 pH
+Q6  measure-Z A: M 1.2563 pH, M_cm +0.5234 pH (1 um +0.5094), I(Phi0/2) 0.823 mA, Lb/N 0.0097 pH; T1 common mode 13.59x, loop 937x; drive -76.5 dBm; mesh 0.0140 pH
+Q7  data      A: M 1.2724 pH, M_cm +0.6304 pH (1 um +0.6324), I(Phi0/2) 0.813 mA, Lb/N 0.0097 pH; T1 common mode 13.63x, loop 1317x; drive -76.6 dBm; mesh 0.0020 pH
+Q8  data      A: M 1.2729 pH, M_cm +0.6130 pH (1 um +0.6153), I(Phi0/2) 0.812 mA, Lb/N 0.0096 pH; T1 common mode 13.91x, loop 1271x; drive -76.5 dBm; mesh 0.0024 pH
+Q9  data      B: M 1.2419 pH, M_cm +0.6200 pH (1 um +0.6044), I(Phi0/2) 0.833 mA, Lb/N 0.0016 pH; T1 common mode 14.33x, loop 1379x; drive -76.6 dBm; mesh 0.0157 pH
+Q10 measure-Z A: M 1.2563 pH, M_cm +0.5236 pH (1 um +0.5096), I(Phi0/2) 0.823 mA, Lb/N 0.0097 pH; T1 common mode 14.02x, loop 967x; drive -76.4 dBm; mesh 0.0140 pH
+Q11 measure-X A: M 1.2563 pH, M_cm +0.5234 pH (1 um +0.5094), I(Phi0/2) 0.823 mA, Lb/N 0.0096 pH; T1 common mode 14.42x, loop 993x; drive -76.3 dBm; mesh 0.0140 pH
+Q12 measure-Z B: M 1.2464 pH, M_cm +0.5585 pH (1 um +0.5411), I(Phi0/2) 0.830 mA, Lb/N 0.0016 pH; T1 common mode 12.55x, loop 977x; drive -77.1 dBm; mesh 0.0175 pH
+Q13 data      A: M 1.2780 pH, M_cm +0.6183 pH (1 um +0.6101), I(Phi0/2) 0.809 mA, Lb/N 0.0016 pH; T1 common mode 15.44x, loop 1395x; drive -76.3 dBm; mesh 0.0082 pH
+Q14 data      A: M 1.2722 pH, M_cm +0.5892 pH (1 um +0.5918), I(Phi0/2) 0.813 mA, Lb/N 0.0096 pH; T1 common mode 16.10x, loop 1361x; drive -75.9 dBm; mesh 0.0026 pH
+Q15 data      A: M 1.2716 pH, M_cm +0.6072 pH (1 um +0.6093), I(Phi0/2) 0.813 mA, Lb/N 0.0096 pH; T1 common mode 15.69x, loop 1408x; drive -76.0 dBm; mesh 0.0021 pH
+Q16 measure-X A: M 1.2549 pH, M_cm +0.5164 pH (1 um +0.5023), I(Phi0/2) 0.824 mA, Lb/N 0.0097 pH; T1 common mode 13.54x, loop 911x; drive -76.5 dBm; mesh 0.0140 pH
+worst common-mode T1: 12.55x (Q12); largest I(Phi0/2) 0.833 mA
+pick-up FQ0 -> Q2: M_cm -0.0231 pH (M 0.0013), ratio 3.94 %
+pick-up FQ0 -> Q3: M_cm +0.0487 pH (M 0.0011), ratio 8.32 %
+pick-up FQ1 -> Q4: M_cm -0.0207 pH (M 0.0012), ratio 4.10 %
+pick-up FQ1 -> Q5: M_cm +0.0469 pH (M 0.0011), ratio 9.04 %
+pick-up FQ2 -> Q0: M_cm -0.0218 pH (M 0.0017), ratio 3.98 %
+pick-up FQ2 -> Q5: M_cm -0.0218 pH (M 0.0012), ratio 4.26 %
+pick-up FQ2 -> Q6: M_cm +0.0472 pH (M 0.0011), ratio 9.22 %
+pick-up FQ3 -> Q0: M_cm -0.0031 pH (M 0.0021), ratio 0.62 %
+pick-up FQ3 -> Q6: M_cm -0.0220 pH (M 0.0012), ratio 4.35 %
+pick-up FQ4 -> Q1: M_cm -0.0226 pH (M 0.0018), ratio 3.81 %
+pick-up FQ4 -> Q7: M_cm +0.0503 pH (M 0.0013), ratio 8.13 %
+pick-up FQ5 -> Q1: M_cm -0.0051 pH (M 0.0017), ratio 0.91 %
+pick-up FQ5 -> Q2: M_cm -0.0326 pH (M 0.0017), ratio 5.52 %
+pick-up FQ5 -> Q7: M_cm -0.0212 pH (M 0.0012), ratio 3.46 %
+pick-up FQ5 -> Q8: M_cm +0.0499 pH (M 0.0011), ratio 8.31 %
+pick-up FQ6 -> Q2: M_cm -0.0127 pH (M 0.0016), ratio 2.53 %
+pick-up FQ6 -> Q8: M_cm -0.0225 pH (M 0.0012), ratio 4.11 %
+pick-up FQ6 -> Q3: M_cm -0.0211 pH (M 0.0019), ratio 3.98 %
+pick-up FQ6 -> Q9: M_cm +0.0492 pH (M 0.0011), ratio 8.34 %
+pick-up FQ7 -> Q4: M_cm -0.0131 pH (M 0.0015), ratio 3.02 %
+pick-up FQ7 -> Q5: M_cm -0.0318 pH (M 0.0016), ratio 6.55 %
+pick-up FQ7 -> Q10: M_cm +0.0471 pH (M 0.0011), ratio 9.59 %
+pick-up FQ8 -> Q5: M_cm -0.0117 pH (M 0.0015), ratio 2.70 %
+pick-up FQ8 -> Q6: M_cm -0.0317 pH (M 0.0016), ratio 6.61 %
+pick-up FQ8 -> Q10: M_cm -0.0215 pH (M 0.0012), ratio 4.62 %
+pick-up FQ8 -> Q11: M_cm +0.0461 pH (M 0.0010), ratio 9.40 %
+pick-up FQ9 -> Q6: M_cm -0.0104 pH (M 0.0017), ratio 2.09 %
+pick-up FQ9 -> Q11: M_cm -0.0216 pH (M 0.0012), ratio 4.25 %
+pick-up FQ9 -> Q12: M_cm +0.0448 pH (M 0.0010), ratio 8.12 %
+pick-up FQ10 -> Q7: M_cm -0.0137 pH (M 0.0015), ratio 2.59 %
+pick-up FQ10 -> Q13: M_cm -0.0211 pH (M 0.0012), ratio 3.82 %
+pick-up FQ10 -> Q8: M_cm -0.0330 pH (M 0.0017), ratio 5.85 %
+pick-up FQ10 -> Q14: M_cm +0.0490 pH (M 0.0011), ratio 8.84 %
+pick-up FQ11 -> Q8: M_cm -0.0126 pH (M 0.0015), ratio 2.48 %
+pick-up FQ11 -> Q9: M_cm -0.0226 pH (M 0.0018), ratio 4.04 %
+pick-up FQ11 -> Q14: M_cm -0.0210 pH (M 0.0013), ratio 4.03 %
+pick-up FQ11 -> Q15: M_cm +0.0475 pH (M 0.0012), ratio 8.32 %
+pick-up FQ12 -> Q9: M_cm -0.0018 pH (M 0.0020), ratio 0.36 %
+pick-up FQ12 -> Q15: M_cm -0.0201 pH (M 0.0013), ratio 3.41 %
+pick-up FQ13 -> Q10: M_cm -0.0321 pH (M 0.0015), ratio 6.29 %
+pick-up FQ13 -> Q16: M_cm +0.0453 pH (M 0.0012), ratio 8.98 %
+pick-up FQ14 -> Q10: M_cm -0.0113 pH (M 0.0016), ratio 2.64 %
+pick-up FQ14 -> Q11: M_cm -0.0314 pH (M 0.0017), ratio 6.55 %
+pick-up FQ14 -> Q16: M_cm -0.0192 pH (M 0.0012), ratio 4.24 %
+pick-up FQ15 -> Q11: M_cm -0.0112 pH (M 0.0015), ratio 2.63 %
+pick-up FQ15 -> Q12: M_cm -0.0197 pH (M 0.0019), ratio 3.96 %
+pick-up FQ16 -> Q13: M_cm -0.0134 pH (M 0.0016), ratio 2.57 %
+pick-up FQ16 -> Q14: M_cm -0.0315 pH (M 0.0018), ratio 5.83 %
+worst drive crosstalk, every line on every coupled neighbour: 9.59 % (FQ7 -> Q10)
+coupler C5-1 own flux line: M 1.8697 pH, M_cm 0.0024 pH, I(Phi0/2) 0.553 mA, T1 limit 3.048e+06 us = 40334.62x the longest qubit T1; park gap 0.525 MHz

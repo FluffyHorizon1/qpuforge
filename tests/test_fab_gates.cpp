@@ -10,10 +10,10 @@
 //   fab_gates_measure   the same numbers on AF-17, printed; passes unless the measurement cannot be made
 //
 // A violation prints "FAIL " and the program exits 1. An AF-17 gate that has fully run (after its AF-17 count asserts)
-// and found a violation also prints "GATE_VIOLATION <gate> AF-17 <value>". The committed mask fails these gates by
-// design, so CMakeLists.txt registers them with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" (no WILL_FAIL: a crash or an
-// early exit prints no such line and fails): TEMPORARY hard gates pending the scs-bot/fab-readiness geometry, not
-// relaxed gates. When that geometry lands, drop the regex and the expected_fail label so the gate is a normal exit-0 test.
+// and found a violation also prints "GATE_VIOLATION <gate> AF-17 <value>". The AF-17 mask has the scs-bot/fab-readiness
+// geometry and meets the three gates, so CMakeLists.txt registers them as normal gates (FAIL_REGULAR_EXPRESSION "FAIL ",
+// pass on exit 0). Before that geometry they were expected failures (PASS_REGULAR_EXPRESSION "GATE_VIOLATION", label
+// expected_fail); nothing in them was loosened.
 //
 // Run:  test_fab_gates mutants | lvs | strap | flux | measure
 #include "qpuforge/qpuforge.hpp"
@@ -48,8 +48,9 @@ void finish(ChipLayout& L) {
 
 // Reference cell: Q1 (a square island) in its cut-out with its SQUID landing on the plane below it, a flux line FQ1
 // from a bump, shorted to the plane `short_y` (below the cut-out at y = 220), and an open XY line XY1 from its own bump.
-// `loop_x`: the SQUID's x (the flux line runs at x = 300).
-struct Cell { double short_y{212}, loop_x{340}; };
+// `loop_x`: the SQUID's x (the flux line runs at x = 300). 320, 20 um from the line's axis: under the corrected flux
+// model (docs/design/mask-connectivity.md) the reference needs 1.39 mA for Phi0/2; at 340 it needed 2.39 mA.
+struct Cell { double short_y{212}, loop_x{320}; };
 ChipLayout reference(const Cell& c = {}) {
     ChipLayout L; L.outline = {0, 0, 700, 600};
     std::vector<Rect> fm, fh, xm, xh;
@@ -141,7 +142,7 @@ static int run_mutants() {
     }
     // mutant 2, too-far flux: the flux line shorted 80 um further from the SQUID
     {
-        const ChipLayout M = reference({140, 340});
+        const ChipLayout M = reference({140, 320});
         const FabGates G = fab_gates(M, &kFluxMesh);
         print("mutant: flux short too far from the SQUID", G);
         GATE(M.conn.nets_clean() && G.lvs_ok() && G.strap_ok(), "too-far flux mutant: nets %d, LVS %d, strap %d (it must differ from the reference only in flux reach)",
@@ -186,8 +187,8 @@ static int run_chip(const std::string& gate) {
     const int setup_failures = g_fail;                 // the AF-17 count asserts above: no GATE_VIOLATION after any of them fails
     const FabGates G = fab_gates(L, gate == "flux" ? &kFluxMesh : nullptr);
     print("AF-17", G);
-    // A gate that has fully run and found a violation prints "GATE_VIOLATION <gate> <chip> <value>": CTest requires that
-    // line (PASS_REGULAR_EXPRESSION) while the gate is an expected failure, so a crash or an early exit cannot pass.
+    // A gate that has fully run and found a violation prints "GATE_VIOLATION <gate> <chip> <value>" besides its FAIL line
+    // (an expected-failure registration would require it; these three gates are normal gates now).
     bool ok = true; char value[96] = "";
     if (gate == "lvs") {
         ok = G.lvs_ok();

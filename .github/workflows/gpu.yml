@@ -56,7 +56,7 @@ jobs:
           # here is a broken install, not "no CUDA device". Fail the job and
           # say so. There is no no-nvcc skip to fall through to: a missing nvcc fails too.
           if ! sudo apt-get -o Acquire::Retries=5 install -y nvidia-cuda-toolkit; then
-            echo "::warning::nvidia-cuda-toolkit apt install failed. This is an install failure, not a missing CUDA device and not the no-nvcc skip."
+            echo "::warning::nvidia-cuda-toolkit apt install failed. This is an install failure, not a missing CUDA device."
             exit 1
           fi
           echo "/usr/lib/nvidia-cuda-toolkit/bin" >> "$GITHUB_PATH"

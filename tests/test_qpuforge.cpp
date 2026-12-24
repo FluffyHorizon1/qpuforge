@@ -4798,6 +4798,22 @@ static void test_surgery_stream() {
             twins_refused += refused([&] { run_surgery_stream(Ma, {&Sb}, 10, 1); }, "built for another setup") + refused([&] { surgery_stream_info(Ma, Sa, &Ab); }, "arrival times belong to another setup");
         }
         CHECK(twins == 4 && twins_refused == 8, "decoders and arrival times of another operation of the same size: %d of 8 refused (%d pairs of the same size)", twins_refused, twins);
+        // graphs with as many edges that differ in one place: another mask, another end, a detector more; and the same graph with
+        // other priors, which is accepted
+        int near_miss = 0;
+        for (int change = 0; change < 4; ++change) {
+            auto edges = M.jdem.edges;
+            auto rounds = M.view.detector_round;
+            std::size_t e = 0; while (edges[e].b >= 0) ++e;                 // a boundary edge (a, -1)
+            if (change == 0) edges[e].obs ^= 2;
+            if (change == 1) { std::set<Pair> have; for (const auto& x : edges) have.insert({x.a, x.b}); int b = edges[e].a + 1; while (have.count({edges[e].a, b}) || std::abs(M.view.detector_round[std::size_t(b)] - M.view.detector_round[std::size_t(edges[e].a)]) > 1) ++b; edges[e].b = b; }
+            if (change == 2) rounds.push_back(0);
+            if (change == 3) for (auto& x : edges) x.p *= 0.5;
+            const StreamingUnionFind s(int(rounds.size()), edges, rounds, 6, 3);
+            const bool no = refused([&] { surgery_stream_info(M, s); }, "built for another setup");
+            near_miss += s.global().edge.size() == M.jdem.edges.size() && no == (change < 3);
+        }
+        CHECK(near_miss == 4, "a decoder whose graph differs in one mask, one end or one detector, or only in its priors: %d of 4 judged right", near_miss);
         SurgeryStreamOptions no_arrival; no_arrival.models = {none};
         SurgeryStreamOptions no_unit = o, no_units = o; no_unit.units = {1, 0}; no_units.units.clear();
         const int no = refused([&] { run_surgery_stream(M, {&other}, 10, 1); }, "another setup") + refused([&] { run_surgery_stream(M, {nullptr}, 10, 1); }, "null layout") +

@@ -102,6 +102,9 @@ expect_status(1 surgery --gap 2)                     # the strip length is odd
 expect_status(1 surgery --gap 0)
 expect_status(1 surgery --gap 17)
 expect_status(1 surgery --decoder exact)             # qec's decoder names are not surgery's
+expect_status(1 surgery --hints unfiltered --shots 0)                      # the hints belong to the two-pass decoders
+expect_status(1 surgery --decoder correlated-uf --hints none --shots 0)    # filtered or unfiltered
+expect_status(0 surgery --op zz --d 3 --decoder correlated-uf --hints filtered --shots 0 --samples 1)   # the default, named
 # analyze: the materials options
 expect_status(1 analyze "${MISSING}" --loss-tangent)
 expect_status(1 analyze "${MISSING}" --materials "")

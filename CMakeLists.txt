@@ -16,7 +16,7 @@ endif()
 # enough to change eps from 0.01200 to 0.01223 at 8 threads (see results/PROVENANCE.md).
 # Every target, including the fp_contract guard, must use this list (see tests/check_fp_contract_flags.cmake).
 set(QPUFORGE_COMPILE_OPTIONS -Wall -Wextra -O3 -ffp-contract=off)
-foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp parallel_window_study:examples/parallel_window_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
+foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp parallel_window_study:examples/parallel_window_study.cpp leak_prior_study:examples/leak_prior_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)
   list(GET parts 1 src)
@@ -59,7 +59,7 @@ target_compile_options(qpuforge_git_stamp PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
 # Every program that includes git_stamp.hpp (through review_io.hpp) belongs in this list. One that is left out says
 # "unknown" in its outputs; the CTest guard git_stamp_wiring fails for it.
 foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study flux_distortion_study cz_spectator_study
-             parallel_window_study)
+             parallel_window_study leak_prior_study)
   target_link_libraries(${name} PRIVATE qpuforge_git_stamp)
 endforeach()
 # the materials group reads its forge.materials.v0 sidecar fixtures from the source tree
@@ -138,6 +138,13 @@ qpuforge_cli_test(herald_factor_is_fixed_only "qpuforge qec: --herald-factor app
   qec ${CLI_CHIP} --herald --herald-weights derived --herald-factor 0.3)
 qpuforge_cli_test(dqlr_herald_needs_dqlr "qpuforge qec: --dqlr-herald needs --leakage-removal lrr\\+dqlr" qec ${CLI_CHIP} --herald --dqlr-herald)
 qpuforge_cli_test(bad_herald_weights "qpuforge qec: --herald-weights expects fixed or derived, got 'model'" qec ${CLI_CHIP} --herald --herald-weights model)
+# accepted: the leakage prior alone, with heralds, with the impact section (the text says which part is decoded without
+# it), and on a chip whose leakage is switched off (nothing to add)
+qpuforge_cli_test(leak_prior "leakage prior: [0-9.]+ excitations per shot; [0-9.]+ expected faults per shot added on [1-9][0-9]* edges \\(0 new\\)"
+  qec ${CLI_CHIP} --rounds 2 --shots 500 --leak-prior)
+qpuforge_cli_test(leak_prior_bursts "decoded by exact matching, without heralds and without a leakage prior(.|\n)*impact veto, memory-Z(.|\n)*without heralds and without a leakage prior"
+  qec ${CLI_CHIP} --rounds 2 --shots 100 --herald --herald-weights derived --leak-prior --bursts --veto)
+qpuforge_cli_test(leak_prior_no_leakage "leakage prior: .*leakage is not simulated: nothing to add" qec ${CLI_CHIP} --rounds 2 --shots 500 --off leakage --leak-prior)
 qpuforge_cli_test(window_needs_stream "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --window 4)
 qpuforge_cli_test(commit_below_window "qpuforge qec: --commit \\(4\\) must be smaller than --window \\(4\\)"
   qec ${CLI_CHIP} --decoder uf-stream --window 4 --commit 4)
@@ -253,6 +260,10 @@ set_tests_properties(cli_exit_status PROPERTIES LABELS unit)
 add_test(NAME cli_herald_stream COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:qpuforge_cli> -DCHIP=${CLI_CHIP}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_herald_stream.cmake)
 set_tests_properties(cli_herald_stream PROPERTIES LABELS unit)
+# `qec --leak-prior`: the prior must reach the decoder of the run with heralds and of its comparison, batch and streaming
+add_test(NAME cli_leak_prior_decoders COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:qpuforge_cli> -DCHIP=${CLI_CHIP} -DOUT=${CLI_OUT}_leaky.json
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_leak_prior.cmake)
+set_tests_properties(cli_leak_prior_decoders PROPERTIES LABELS unit)
 # usage on request (exit 0, stdout): the pass-regex tests cannot see the exit status, so a script checks it
 foreach(m long:cli_help short:cli_help_short word:cli_help_word command:cli_help_command)
   string(REPLACE ":" ";" mp ${m})
@@ -374,7 +385,7 @@ set(QPUFORGE_TESTS
   "surface_geometry:qec" "qec_circuits:qec" "frame_vs_statevector:qec" "eigensolver:unit" "pulse_cz:pulse" "flux_predistortion:pulse"
   "leakage_frame:qec" "calibrated_noise_plumbing:qec" "layout:layout" "layout_geometry:layout" "layout_checks:layout" "layout_presets:layout" "json_rfc:unit" "json_depth:unit" "gds_write:layout"
   "matching:qec" "fault_enumeration:qec" "memory_bases:qec" "bursts:qec" "characterisation:qec" "designs_v04:physics"
-  "union_find:qec" "heralds:qec" "impact_veto:qec" "streaming_uf:qec" "herald_weights:qec" "dqlr_herald:qec" "stream_ops:qec" "parallel_windows:qec"
+  "union_find:qec" "heralds:qec" "impact_veto:qec" "streaming_uf:qec" "herald_weights:qec" "dqlr_herald:qec" "leak_prior:qec" "stream_ops:qec" "parallel_windows:qec"
   "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec")
 # fast unit groups for the serialisation layers (JSON parser/writer + design files, GDSII stream writer)
 list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")

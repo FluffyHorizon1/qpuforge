@@ -51,6 +51,8 @@
     "results/surgery_study.txt",
     "results/decoder_study2.json",
     "results/decoder_study2.txt",
+    "results/leak_prior_study.json",
+    "results/leak_prior_study.txt",
     "results/parallel_window_study.json",
     "results/parallel_window_study.txt"
   ],

@@ -756,7 +756,7 @@ inline SpectatorDrive spectator_pulse_drive(const SpectatorCZSystem& S, const st
 // 0.005 ns grid with u linear in each sub-step (exact exponential weights). No offset and no tails: simulate_cz's drive.
 inline SpectatorDrive spectator_flux_line_drive(const SpectatorCZSystem& S, const CZPulse& P, const FluxLineSpec& L, double dt = CZModel::dt_ns,
                                                 double flat_dt = 0.5, double pad_ns = 0, double pad_dt = 0.5) {
-    for (const auto& x : L.tails) if (!(x.tau_ns > 0) || !std::isfinite(x.amplitude)) throw std::invalid_argument("spectator_flux_line_drive: a tail needs tau_ns > 0 and a finite amplitude");
+    for (const auto& x : L.tails) if (!(x.tau_ns > 0) || !std::isfinite(x.tau_ns) || !std::isfinite(x.amplitude)) throw std::invalid_argument("spectator_flux_line_drive: a tail needs a finite tau_ns > 0 and a finite amplitude");
     if (!(flat_dt > 0) || !(pad_dt > 0)) throw std::invalid_argument("spectator_flux_line_drive: flat_dt and pad_dt must be positive");
     const double tr = P.t_rise, T = P.duration();
     auto u = [&](double t) {
@@ -918,6 +918,17 @@ inline bool use_chebyshev(const SpectatorCZSystem& S, const Basis& B) {
     return S.propagator == SpectatorPropagator::chebyshev || (S.propagator == SpectatorPropagator::automatic && int(B.states[0].size() + B.states[1].size()) > 300);
 }
 
+// Refuse a drive the propagation cannot run. Checked before the parallel regions: an exception thrown inside one ends the
+// process.
+inline void check_drive(const SpectatorCZSystem& S, const SpectatorDrive& W) {
+    if (W.flux.size() != W.h.size()) throw std::invalid_argument("SpectatorDrive: one set of fluxes per step");
+    for (double h : W.h) if (!std::isfinite(h) || h < 0) throw std::invalid_argument("SpectatorDrive: step lengths must be finite and not negative");
+    for (const auto& f : W.flux) {
+        if (int(f.size()) != S.n_el()) throw std::invalid_argument("SpectatorDrive: a step needs one flux per element");
+        for (double x : f) if (!std::isfinite(x)) throw std::invalid_argument("SpectatorDrive: fluxes must be finite");
+    }
+}
+
 // The computational states of one parity block propagated through a drive (psi of the other block is left alone).
 inline void propagate_drive(const SpectatorCZSystem& S, const Basis& B, const std::vector<Coupling>& cpl, const SpectatorDrive& W, const SpectatorDressed& d0,
                             int parity, std::vector<std::vector<cplx>>& psi) {
@@ -1029,11 +1040,7 @@ inline SpectatorCZResult simulate_cz_spectators_drive(const SpectatorCZSystem& S
     const int k = S.n_spec(), nc = 1 << (2 + k);
     if (target_phase.empty()) target_phase = spectator_target_phases(k, true);
     if (int(target_phase.size()) != nc) throw std::invalid_argument("simulate_cz_spectators_drive: target_phase needs 2^(2+k) entries");
-    if (W.flux.size() != W.h.size()) throw std::invalid_argument("simulate_cz_spectators_drive: one set of fluxes per step");
-    for (const auto& f : W.flux) if (int(f.size()) != S.n_el()) throw std::invalid_argument("simulate_cz_spectators_drive: a step needs one flux per element");
-    // checked here because an exception cannot leave the parallel region below
-    for (double h : W.h) if (!std::isfinite(h) || h < 0) throw std::invalid_argument("simulate_cz_spectators_drive: step lengths must be finite and not negative");
-    for (const auto& f : W.flux) for (double x : f) if (!std::isfinite(x)) throw std::invalid_argument("simulate_cz_spectators_drive: fluxes must be finite");
+    check_drive(S, W);
     const Basis B(S.levels(), S.max_excitations);
     const auto cpl = couplings(S);
     const auto d0 = use_chebyshev(S, B) ? spectator_dressed_sparse(S) : spectator_dressed(S, S.pair.flux1_idle, S.pair.fluxc_idle);
@@ -1130,6 +1137,7 @@ inline SimultaneousCZResult simulate_simultaneous_cz(const CZSystem& X, const CZ
     const std::array<SpectatorDrive, 3> W = {spectator_pulse_drive(S, {ex, ey}, dt),
                                              spectator_pulse_drive(S, {ex}, dt, std::max(0.0, Pyc.duration() - Pxc.duration())),
                                              spectator_pulse_drive(S, {ey}, dt, std::max(0.0, Pxc.duration() - Pyc.duration()))};
+    for (const auto& w : W) check_drive(S, w);
     const std::array<std::vector<double>, 3> target = {spectator_target_phases(2, true, {{0, 1}}), spectator_target_phases(2, true), spectator_target_phases(2, false, {{0, 1}})};
     const Basis B(L, S.max_excitations);
     const auto cpl = couplings(S);

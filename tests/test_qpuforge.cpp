@@ -4905,9 +4905,13 @@ static void test_cz_simultaneous() {
         CHECK(refused([&] { spectator_pulse_drive(S, {{7, 1, P}}); }), "a pulse on an element that does not exist");
         FluxLineSpec L; L.tails.push_back({1e-3, -5.0});
         CHECK(refused([&] { spectator_flux_line_drive(S, P, L); }), "a tail with a negative time constant");
+        L.tails[0].tau_ns = std::numeric_limits<double>::infinity();
+        CHECK(refused([&] { spectator_flux_line_drive(S, P, L); }), "a tail that never decays (a static offset instead)");
         const auto c = neighbour_case(F, 5, 1, 1, 4, 7, 4);
         auto run = [&](int Ls, int nmax) { simulate_simultaneous_cz(c.X, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, Ls, 3, nmax, 0.7); };
         CHECK(refused([&] { run(2, 7); }) && refused([&] { run(3, 2); }), "two levels for a gate that needs |2>, or a cap below the computational states");
+        auto bad_pulse = c.Px; bad_pulse.flux1_int = std::nan("");
+        CHECK(refused([&] { simulate_simultaneous_cz(c.X, bad_pulse, c.f_xa, c.a_xa, c.N, F.D0.coupler, 3, 3, 6, 0.7); }), "two gates, one pulse not a number");
         // the additive carry-over takes a chain: only the neighbour attached to the pair counts
         auto one = S, two = S;
         for (auto* q : {&one, &two}) { q->Ls = q->Lsc = 2; q->max_excitations = 6; }

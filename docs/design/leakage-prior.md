@@ -174,8 +174,10 @@ are taken not to overlap.
   neither prior costs as much as three paired errors; a smaller cost is not excluded (see Limits);
 - one streaming window over the whole shot gives the batch union-find count on the model with the prior.
 
-The counts the group prints are not in `results/test_output.txt`, which predates it. The thread-count determinism digest
-(`tests/test_determinism.cpp`) covers both priors, a decoded run on each and the excitation model.
+`results/test_output.txt` was recorded before the herald model was corrected and before the prior took its edges from
+it: this group has 39 checks there, and its counts with a prior or with derived weights will change when the log is next
+regenerated. The thread-count determinism digest (`tests/test_determinism.cpp`) covers both priors, a decoded run on each
+and the excitation model.
 `tests/check_cli_leak_prior.cmake` checks that `--leak-prior` reaches the decoder of the run with heralds, of its
 comparison without them (batch and streaming) and of the impact veto, and that it leaves the burst profile and the
 state-vector check alone.

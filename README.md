@@ -283,8 +283,8 @@ trajectory (`--traj` sets their number, `--shots` has no effect), and no state f
   heralded bit the prior and the derived herald model have each consequence of the leakage on the same edge: in ten
   configurations both are compared, edge by edge, with the excitations followed one by one (within 1e-5). With derived
   weights, heralds that carry no information change no decoding. At d = 5 with leaking data qubits the prior lowers the
-  failures by more than four paired standard errors. (The counts this group prints are not in
-  `results/test_output.txt`, which predates it.)
+  failures by more than four paired standard errors. (`results/test_output.txt` has this group from before the check of
+  the edges, with 39 checks.)
 * Windowed surgery decoding: on 7,200 random syndromes of the ZZ, XX and CNOT graphs (d = 3, one of them through a route
   with two bends) the committed corrections clear the syndrome, and one window over the whole operation predicts what
   batch union-find predicts. Flipping detectors after an outcome's final round never changes it (2,700 trials); flipping

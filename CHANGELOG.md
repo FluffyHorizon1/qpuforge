@@ -507,8 +507,8 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   not in that model. A single leakage event can still be decoded wrongly with hints and rightly without.)
   `results/surgery_study.txt` was made with the earlier decoder and stands: `surgery_study` is pinned to it.
 - `run_surgery_decoders` timed every decoder on a shot straight after the decoders before it in the list had decoded
-  the same shot, so the later ones found warm caches and looked cheaper than they are. Each decoder is now timed over
-  blocks of shots on its own. The decode times in `results/surgery_study.txt` are from before. What a joint matching
+  the same shot, so its time depended on its place in the list. Each decoder is now timed over blocks of shots on its
+  own. The decode times in `results/surgery_study.txt` are from before. What a joint matching
   decoder saves over one per observable was 1.9–3.7× there and is 1.6–2.4× with the new timing
   (`results/correlated_uf_study.txt`, section 1; for the XX measurement at d = 5 with Alpha-1 v1.1 physics 3.7× then,
   2.1× now). README, ROADMAP and the Gamma-1 spec have the new figure.

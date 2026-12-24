@@ -57,9 +57,7 @@ the same device path.
 
 The GPU path gives the same result **bit for bit**:
 
-- `gpu_frame_equivalence` (CTest, GPU builds), 243 checks when it last ran on a device. The correlated union-find
-  decoder and the tally `SurgeryResult::worse_than` were added to the surgery cases later (three checks more), and have
-  not run on a device yet:
+- `gpu_frame_equivalence` (CTest, GPU builds), 243 checks:
   - eight memory setups without hooks (Alpha-1 v1.1 leakage variants incl. DQLR with transfer, memory X, 50 rounds
     without leakage removal, Beta-1 d = 5, Gamma-1 d = 7);
   - ten memory setups with hooks: heralds with footprint, detector-rule and derived weights, a low-fidelity herald not
@@ -79,6 +77,9 @@ The GPU path gives the same result **bit for bit**:
   decoder, impact injection with a calibrated veto; surgery ZZ, CNOT and routing strip with every decoder) with
   `QPUFORGE_FRAME_GPU=0` and `=1`: identical. The CPU build's digest is also byte-identical to that of the CPU build
   before this change.
+- Added since: the correlated union-find decoder in the surgery cases of the first two entries (three checks more) and
+  in the digest, with more runs of the two-pass decoders, and the tally `SurgeryResult::worse_than`. None of the three
+  entries has run on a device with these yet.
 - Before heralds, impacts and surgery moved over (#55): the whole suite with `QPUFORGE_FRAME_GPU=1`, and soaks of more
   than 400 million GPU-sampled shots without hooks, 0 differences. No soak was run for the hook paths; their coverage
   is the tests above.
@@ -110,7 +111,8 @@ impacted shot, the same evaluations the CPU sampler makes) dominate, so the gain
 
 ## Limits
 
-- The decoder, detectors and tallies stay on the CPU, and so does `run_stream_profile`'s sampling.
+- The decoder, detectors and tallies stay on the CPU, and so does the sampling of `run_stream_profile` and
+  `run_correlated_profile`.
 - Impact injection: the channel probabilities are evaluated on the host, so runs with a large p_shot gain much less
   than quiet runs (table above).
 - The device code is a transcription: a change to `sample_shot` (including its herald or impact hooks) has to be made

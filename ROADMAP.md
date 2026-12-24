@@ -177,9 +177,9 @@ the chip in the same data file.
   d = 3 and 5, with the qubits that join at a merge prepared just in time. With Beta-1 physics at d = 5 the ZZ outcome
   is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets some output wrong in 0.62 % of runs
   (`results/surgery_study.txt`). Also simulated: one joint decoder for all observables (same predictions as the
-  separate decoders on 1,600,000 shots, 1.6–2.4× less decode time); a two-pass correlated decoder (CNOT at d = 5:
-  0.62 % to 0.39 % with matching for the second pass, and 0.40 % with union-find in both at 2.4 times the decode time
-  of one union-find pass, `docs/design/correlated-union-find.md`); and operations through a
+  separate decoders on 1,600,000 shots, with matching 1.6–2.4× less decode time); a two-pass correlated decoder
+  (CNOT at d = 5: 0.62 % to 0.39 % with matching for the second pass, and 0.40 % with union-find in both at 2.4 times
+  the decode time of one union-find pass, `docs/design/correlated-union-find.md`); and operations through a
   straight routing strip (CNOT at d = 5 with strips of 7: 1.09 %, same 12 rounds, 289 qubits against 169), where the
   merge outcome and the logical that crosses the strip pay for its length. Chip account for "2×d5 + routing": two
   adjacent d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines, and 169 qubits with a strip of 7; a

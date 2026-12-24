@@ -47,8 +47,8 @@ the commands below to reproduce them.
   not between runs: a run rewrites tracked files (the committed outputs), and a build made after that records
   `source_tree_dirty: true`. A binary that is not rebuilt after a commit keeps the stamp of the tree it was built
   from. The stamp is `"unknown"` / `false` outside a git checkout, without git, and for a program compiled by hand.
-  The outputs in the table, except `results/decoder_study2.*`, `results/parallel_window_study.*` and
-  `results/correlated_uf_study.*`, predate this: their stamp was taken when CMake configured
+  Five outputs in the table predate this: the three reviews, `results/decoder_sweeps.*` and
+  `results/flux_distortion_study.*`. Their stamp was taken when CMake configured
   the build directory, and a directory configured at an earlier commit would have recorded that commit.
 - **Seeds** are fixed in the programs. Each JSON carries the list under `provenance.seeds`:
   - alpha: frame Monte Carlo seeds 101 + rounds (v1.0 vs v1.1), 111 + rounds (memory-X), 202/303/404 + rounds (leakage schemes), 505 + rounds (budget), 606 + rounds (sensitivity), 707 + rounds (distance 5).
@@ -76,8 +76,8 @@ the commands below to reproduce them.
 - **Machine-dependent fields.** `runtime_s` and the decode times (`decode_us_per_round*`, `decode_us_per_shot*`,
   `decode_ns_per_shot`) are wall-clock measurements
   and change from run to run, as do the group times, the decode times and the fault-enumeration times (reference,
-  sparse and linear-time) printed in `results/test_output.txt`, and the run time on the last line of the study texts
-  (`study complete in N s`). With the same toolchain, a rerun at any thread count reproduces every
+  sparse and linear-time) printed in `results/test_output.txt`, the decode times and their ratios printed in the
+  review and study texts, and the run time on the last line of the study texts (`study complete in N s`). With the same toolchain, a rerun at any thread count reproduces every
   other number.
 - **Cell files.** Both were synthesised with the DRC-aware generator (bus no narrower than its strip, shorted staircase
   ends, ground-sliver clean-up of the extraction cells, G_md aimed 1.5 % high) in one run each, warm-started from the 0.4

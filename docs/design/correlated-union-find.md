@@ -165,9 +165,10 @@ failures with unfiltered hints:
 | 5 | 10 | +12 ± 33 (of 8,929) | +37 ± 33 (of 8,332) |
 | 7 | 2 | +2 ± 3 (of 66) | +1 ± 4 (of 61) |
 
-At d = 3 the rules are a clear gain. At d = 5 and 7 these runs show no difference; the largest at a single point, 45
-more with the rules at the Alpha-1 CNOT on \|00⟩ (z 2.2), does not repeat. Section 2d has more shots at d = 5, with
-seeds of its own. In brackets, the difference to the default on the same shots:
+At d = 3 the rules are a clear gain. At d = 5 and 7 these runs show no difference. The largest at a single point is at
+the Alpha-1 CNOT on \|00⟩, where the rules have 45 more failures with union-find second (z 2.2) and 40 more with
+matching second (z 2.0). Section 2d has more shots at d = 5, with seeds of its own. In brackets, the difference to the
+default on the same shots:
 
 | Section 2d, d = 5 | shots | second pass | one pass of its kind | the default | unfiltered hints | without the exclusive rule |
 |---|---|---|---|---|---|---|
@@ -180,11 +181,19 @@ seeds of its own. In brackets, the difference to the default on the same shots:
 | CNOT on \|00⟩, Alpha-1 v1.1 | 1,000,000 | union-find | 48,545 | 28,605 | 28,895 (+290, z +4.6) | 28,543 (−62, z −1.7) |
 | CNOT on \|00⟩, Alpha-1 v1.1 | 1,000,000 | matching | 44,838 | 26,895 | 27,088 (+193, z +3.1) | 26,824 (−71, z −1.9) |
 
-**The rules lower the failures at d = 5 too**: with a union-find second pass by 3.1 % at the memories (z 5.2) and
-1.0 % at the Alpha-1 CNOT (z 4.6), with a matching one by 2.4 % (z 3.7) and 0.7 % (z 3.1). At the Beta-1 CNOT neither
-shows a difference (−10 ± 17 of 1,959, −2 ± 17 of 1,840). They also leave fewer broken pairs of faults (section 2b): 5
-against 19 at the memory, 1 against 4 at the CNOT and 13 against 21 at the Alpha-1 CNOT. At d = 7 there are 400,000
-shots in all with some 70 failures, too few to tell.
+**The rules lower the failures at d = 5 too**: with a union-find second pass by 3.0 % at the memories (z 5.2) and 1.0 %
+at the Alpha-1 CNOT (z 4.6), with a matching one by 2.3 % (z 3.7) and 0.7 % (z 3.1). At the Beta-1 CNOT neither shows a
+difference (−10 ± 17 of 1,959, −2 ± 17 of 1,840). They also leave fewer broken pairs of faults (section 2b): 5 against
+19 at the memory, 1 against 4 at the CNOT and 13 against 21 at the Alpha-1 CNOT. At d = 7 there are 400,000 shots in all
+with some 70 failures, too few to tell.
+
+At the Alpha-1 CNOT the two sections disagree. Per 100,000 shots the rules have 45 ± 20 failures more in section 1 and
+29 ± 6 fewer in section 2d with union-find second, and 40 ± 20 more and 19 ± 6 fewer with matching second: 3.5 and 2.8
+standard errors apart. Only the seed and the number of shots differ between the two runs. A longer run sides with
+section 2d: section 1's seed carried on to 1,100,000 shots (`run_surgery_decoders` with seed 1520 and union-find second,
+not part of the study) has 31,427 failures with the rules and 31,781 without, 32 ± 6 fewer per 100,000. Over the
+1,100,000 shots that the study itself has here the rules save 0.8 % with union-find second (z 3.7) and 0.5 % with
+matching second (z 2.4).
 
 ### What the rules do not fix
 
@@ -203,9 +212,7 @@ but the tables and the weights know nothing of it. Section 2e has shots in which
 leakage event can still be decoded wrongly with hints and rightly without.** In such shots two passes with the rules
 fail more often than one with a matching second pass (both bases) and with a union-find one in the X basis. At d = 5
 they fail less often. The rules were not made for leakage: against unfiltered hints they fail more often in the Z
-basis at d = 3 and less often in the X basis. One event is enough for such a failure at d = 3, so these fall only as
-fast as the noise. At k = 1/8 in the table of less noise above they are about a third of what is left with the rules:
-73 of 214 in the Z basis and 66 of 193 in the X basis, taking an eighth of the figures here.
+basis at d = 3 and less often in the X basis.
 
 | Section 2e, leakage only | leaked qubits a shot | joint matching | two passes, matching: unfiltered, rules | joint union-find | two passes, union-find: unfiltered, rules |
 |---|---|---|---|---|---|
@@ -215,6 +222,18 @@ fast as the noise. At k = 1/8 in the table of less noise above they are about a 
 | memory-X, d = 5 | 0.0572 | 40 | 33, 30 (z −2.2) | 40 | 25, 26 (z −3.0) |
 
 (shots with a wrong observable, of 1,000,000; z: with the rules, against one pass of the same kind on the same shots.)
+
+One event is enough to defeat either decoder at d = 3 (far more of these shots fail than have two), so these failures
+fall only as fast as the noise, and the others faster. Taking an eighth of the figures here, leakage alone makes about a
+third of the failures that two union-find passes with the rules leave at k = 1/8 in the table of less noise above (73 of
+214 in the Z basis, 66 of 193 in the X basis) and about a quarter of those of one pass (75 of 271 and 58 of 250). The
+hints cause 18 and 15 of them and repair 19 and 7.
+
+**So at d = 3 the rules do not keep two passes ahead of one at every noise.** Where leakage alone defeats two passes more
+often than one (matching second in both bases, union-find second in the X basis), they fall behind once the noise is low
+enough. With b·k failures from leakage (b from this table) and a·k² others (a fitted to the four values of k in section
+2c) that happens near a fiftieth of Beta-1's noise. This is an extrapolation: no run is below an eighth. At distance 5
+leakage alone favours two passes.
 
 ## Variants that are not the default
 

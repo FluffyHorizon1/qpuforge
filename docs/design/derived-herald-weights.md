@@ -3,9 +3,8 @@
 Status: implemented and merged into `main` in PR #35 (`HeraldSpec::derived`, `HeraldModel`, `frame_detail::leak_chain`,
 `build_herald_model`, `prepare_herald_model` in `include/qpuforge/qec.hpp`). The fixed-factor rules of
 `heralded-leakage.md` are unchanged and remain the default. Two probabilities of the chain were corrected after that
-merge: the Z that a leaked qubit puts on its CZ partner counts only if the leakage stays, and the heralded readout is an
-assignment. The text describes the corrected model. The numbers taken from `results/decoder_study2.*` are still those of
-the run before the correction and are being regenerated.
+merge: the Z that a leaked qubit puts on its CZ partner counts only if the leakage stays, and the heralded readout is
+an assignment. Every number in this note is from the corrected model.
 
 ## Purpose
 
@@ -80,12 +79,13 @@ consequences by carrying the measured operator back through the circuit along wi
 - nothing is left: flipping bit c was its only effect, and it is skipped;
 - a decoder-graph edge is left: the consequence goes on that edge;
 - something else is left (three or four detectors): it stays on the edge of its full signature, which stands for the same
-  Pauli and so for the same correction. The model reports the probability of these consequences as `unmoved_mass`.
+  Pauli and so for the same correction. The model reports the probability of these consequences as `unmoved_mass`. On
+  Gamma-1 it is 0.3% of the conditional probability (`model_unmoved_mass` in `results/decoder_study2.json`).
 
 Edges whose conditional probability is below `min_prob` (5e-3) are left out: each would add less than π_c × 5e-3 to
 its edge's fault probability, and every re-weighted edge adds two terminals to the exact decoder's per-shot graph
-(`decode_scaled`). On Gamma-1 the pruning removes 3 to 4% of the conditional probability (at d = 5, 17.5 of 464.5 at ×1
-and 18.0 of 460.3 at ×10: `model_pruned_mass` against `model_pruned_mass` + `model_kept_mass` in
+(`decode_scaled`). On Gamma-1 the pruning removes 3 to 4% of the conditional probability (at d = 5, 15.2 of 458.7 at ×1
+and 15.6 of 455.1 at ×10: `model_pruned_mass` against `model_pruned_mass` + `model_kept_mass` in
 `results/decoder_study2.json`). Its effect on the failure counts is not part of the committed study.
 
 `prepare_memory` does not build the model; `prepare_herald_model(M)` does, once per setup.
@@ -108,7 +108,7 @@ Two cases need care.
   two detectors are toggled, its logical bit enters the prediction, and it keeps the weight of the complement,
   log(p'_e / (1 − p'_e)). This is the usual treatment of a negative edge in matching. It is what happens to the
   measurement edge of a Z-type measure qubit when a herald is probably true: a leaked qubit reads |1⟩, the noiseless
-  value is 0, so the bit is wrong with a probability close to π_c (0.671 against π_c = 0.689 in the example below), not
+  value is 0, so the bit is wrong with a probability close to π_c (0.685 against π_c = 0.689 in the example below), not
   1/2. The fixed rule erases that edge (probability 1/2).
 - **Weights are only lowered.** `decode_scaled` is exact only when edges get cheaper. Combining independent faults never
   makes an edge dearer: 1 − 2p'_e = (1 − 2p_e) ∏ (1 − 2π_c q_e) over the heralds that touch it, so
@@ -130,7 +130,7 @@ false-herald rate of 1e-3 a herald on it is true with probability 0.183:
 
 | Edge | P(fault \| leaked) | p: prior → with herald | weight: prior → derived | fixed rule |
 |---|---|---|---|---|
-| its measurement edge | 0.976 | 9.5e-03 → 0.185 | 4.65 → 1.49 | 0.00 |
+| its measurement edge | 1.000 | 9.5e-03 → 0.189 | 4.65 → 1.46 | 0.00 |
 | another edge | 0.245 | 4.1e-03 → 0.049 | 5.50 → 2.98 | 2.20 |
 | another edge | 0.125 | 1.4e-03 → 0.024 | 6.54 → 3.69 | 2.61 |
 | another edge | 0.078 | 2.1e-03 → 0.016 | 6.17 → 4.10 | 2.47 |
@@ -139,7 +139,7 @@ The same qubit at ten times the leakage (P(leaked) 2.33e-03, herald true with pr
 
 | Edge | P(fault \| leaked) | p: prior → with herald | weight: prior → derived | fixed rule |
 |---|---|---|---|---|
-| its measurement edge | 0.978 | 9.5e-03 → 0.671 | 4.65 → 0.71 (applied) | 0.00 |
+| its measurement edge | 1.000 | 9.5e-03 → 0.685 | 4.65 → 0.78 (applied) | 0.00 |
 | another edge | 0.248 | 4.1e-03 → 0.173 | 5.50 → 1.56 | 2.20 |
 | another edge | 0.127 | 1.4e-03 → 0.088 | 6.54 → 2.33 | 2.61 |
 | another edge | 0.078 | 2.1e-03 → 0.056 | 6.17 → 2.83 | 2.47 |
@@ -152,10 +152,10 @@ all of its effect is on the data qubits it touches:
 | another edge | 0.388 | 3.8e-03 → 0.259 | 5.56 → 1.05 | 2.23 |
 | another edge | 0.278 | 1.5e-03 → 0.185 | 6.52 → 1.48 | 2.61 |
 | another edge | 0.169 | 1.4e-03 → 0.113 | 6.58 → 2.06 | 2.63 |
-| another edge | 0.062 | 3.6e-03 → 0.044 | 5.63 → 3.07 | 2.25 |
+| another edge | 0.061 | 3.6e-03 → 0.044 | 5.63 → 3.08 | 2.25 |
 
 Three things differ from the fixed rule. A herald that is probably false lowers the weights of the fixed rule's
-footprint less than the fixed rule does: at ×1 the measurement edge falls from 4.65 to 1.49, where the fixed rule
+footprint less than the fixed rule does: at ×1 the measurement edge falls from 4.65 to 1.46, where the fixed rule
 erases it, and the other three edges shown fall by 34 to 46%, where the fixed rule takes 60% off. Edges outside the
 footprint, which the fixed rule leaves alone, are lowered too (at ×1 the fifth edge of the X-type qubit in the study
 output goes from 4.65 to 4.43). A herald that is probably true does more than erase: the measurement edge is applied.
@@ -164,7 +164,7 @@ And the data edges are not treated alike. The partner of the CZ where the leakag
 with probability 1/2), and each later CZ at which the qubit stays leaked puts a Z on its partner with probability 1/2.
 The Hadamard that follows an X-type CZ turns such a Z into a bit flip, so for the X-type qubit the errors build up
 through the round: the partner of the last CZ is the likeliest to carry one and the partner of the first the least
-(0.388, 0.278, 0.169 and 0.062 at ×10, in near-equal steps), because the leakage can have started at any of the four
+(0.388, 0.278, 0.169 and 0.061 at ×10, in near-equal steps), because the leakage can have started at any of the four
 CZs and only the partners from that CZ on are affected. For the Z-type qubit the Z errors on its data partners are not
 seen by the detectors of the memory-Z experiment. Its data edges come mainly from the X that the randomisation puts on
 the partner of the CZ where the leakage started, so they follow the leak probabilities of its four pairs, not the order
@@ -211,11 +211,11 @@ false-herald rate 1e-3, CZ leakage as calibrated (×1) and ×10. Each row is one
 | d | leakage | shots | heralds per shot (leaked) | exact: none | fixed | derived | union-find: none | fixed | derived |
 |---|---|---|---|---|---|---|---|---|---|
 | 3 | ×1 | 100000 | 0.13 (12%) | 1111 | 1177 (+6%) | 1092 (-2%) | 1143 | 1194 (+4%) | 1113 (-3%) |
-| 3 | ×10 | 100000 | 0.26 (57%) | 1835 | 1609 (-12%) | 1521 (-17%) | 1951 | 1634 (-16%) | 1543 (-21%) |
+| 3 | ×10 | 100000 | 0.26 (57%) | 1835 | 1609 (-12%) | 1522 (-17%) | 1951 | 1634 (-16%) | 1543 (-21%) |
 | 5 | ×1 | 100000 | 0.39 (14%) | 225 | 226 (+0%) | 207 (-8%) | 244 | 247 (+1%) | 225 (-8%) |
 | 5 | ×10 | 100000 | 0.85 (61%) | 603 | 416 (-31%) | 386 (-36%) | 638 | 445 (-30%) | 424 (-34%) |
 | 7 | ×1 | 200000 | 0.79 (14%) | 72 | 65 (-10%) | 65 (-10%) | 76 | 65 (-14%) | 65 (-14%) |
-| 7 | ×10 | 200000 | 1.76 (62%) | 375 | 227 (-39%) | 199 (-47%) | 380 | 235 (-38%) | 209 (-45%) |
+| 7 | ×10 | 200000 | 1.76 (62%) | 375 | 227 (-39%) | 198 (-47%) | 380 | 235 (-38%) | 210 (-45%) |
 
 Because the three runs of a row decode the same shots, they are compared shot by shot. Each cell is the difference in
 failures, first minus second, with its paired standard error √(a + b), where a and b are the shots that fail in one
@@ -225,23 +225,23 @@ run only (McNemar), and z = difference / error:
 |---|---|---|---|---|---|
 | 3 | ×1 | exact | +66 ± 13.0 (z +5.1) | −19 ± 6.2 (z −3.0) | −85 ± 12.2 (z −7.0) |
 | 3 | ×1 | union-find | +51 ± 13.4 (z +3.8) | −30 ± 7.2 (z −4.2) | −81 ± 12.2 (z −6.6) |
-| 3 | ×10 | exact | −226 ± 26.2 (z −8.6) | −314 ± 26.2 (z −12.0) | −88 ± 14.4 (z −6.1) |
-| 3 | ×10 | union-find | −317 ± 28.1 (z −11.3) | −408 ± 28.1 (z −14.5) | −91 ± 14.4 (z −6.3) |
+| 3 | ×10 | exact | −226 ± 26.2 (z −8.6) | −313 ± 26.2 (z −11.9) | −87 ± 14.5 (z −6.0) |
+| 3 | ×10 | union-find | −317 ± 28.1 (z −11.3) | −408 ± 28.2 (z −14.5) | −91 ± 14.5 (z −6.3) |
 | 5 | ×1 | exact | +1 ± 7.0 (z +0.1) | −18 ± 5.7 (z −3.2) | −19 ± 5.9 (z −3.2) |
 | 5 | ×1 | union-find | +3 ± 7.3 (z +0.4) | −19 ± 5.6 (z −3.4) | −22 ± 6.0 (z −3.7) |
 | 5 | ×10 | exact | −187 ± 17.3 (z −10.8) | −217 ± 17.7 (z −12.2) | −30 ± 10.2 (z −2.9) |
 | 5 | ×10 | union-find | −193 ± 17.9 (z −10.8) | −214 ± 18.4 (z −11.6) | −21 ± 9.6 (z −2.2) |
 | 7 | ×1 | exact | −7 ± 3.6 (z −1.9) | −7 ± 3.3 (z −2.1) | +0 ± 1.4 (z +0.0) |
 | 7 | ×1 | union-find | −11 ± 4.4 (z −2.5) | −11 ± 3.6 (z −3.1) | +0 ± 2.4 (z +0.0) |
-| 7 | ×10 | exact | −148 ± 14.8 (z −10.0) | −176 ± 15.4 (z −11.4) | −28 ± 8.2 (z −3.4) |
-| 7 | ×10 | union-find | −145 ± 15.5 (z −9.4) | −171 ± 15.8 (z −10.8) | −26 ± 8.2 (z −3.2) |
+| 7 | ×10 | exact | −148 ± 14.8 (z −10.0) | −177 ± 15.5 (z −11.4) | −29 ± 8.3 (z −3.5) |
+| 7 | ×10 | union-find | −145 ± 15.5 (z −9.4) | −170 ± 15.7 (z −10.8) | −25 ± 8.2 (z −3.1) |
 
 - **The model matches the sampler.** True heralds per shot from the model and from the Monte Carlo agree to within 3% in
   all six cases (for example 1.0910 against 1.0908 at d = 7, ×10).
 - **At ten times the leakage the derived weights beat the fixed factors at every distance**, for both decoders, by 2.2
-  to 6.3 paired standard errors. At d = 7, exact matching goes from 375 failures to 227 with the fixed factors and 199
-  with the derived weights: 48 shots fail only with the fixed factors and 20 only with the derived weights, so the
-  difference of 28 is 3.4 standard errors. Union-find goes from 380 to 235 and 209 (3.2). The closest case is
+  to 6.3 paired standard errors. At d = 7, exact matching goes from 375 failures to 227 with the fixed factors and 198
+  with the derived weights: 49 shots fail only with the fixed factors and 20 only with the derived weights, so the
+  difference of 29 is 3.5 standard errors. Union-find goes from 380 to 235 and 210 (3.1). The closest case is
   union-find at d = 5 (445 against 424, 2.2 standard errors).
 - **At the chip's own leakage most heralds are false** (12 to 14% are true), and what matters is not to be misled by
   them. At d = 3 the fixed factors give more failures than no heralds at all: 1177 against 1111 with exact matching

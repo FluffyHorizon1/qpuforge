@@ -151,7 +151,7 @@ the review does not use; what is still open is named in each item:
   the chip's own CZ leakage and by 40 % at ten times that (`../../results/decoder_study.txt` §3).
   Weights derived from the leakage model (`--herald-weights derived`, `../../docs/design/derived-herald-weights.md`)
   are an option; the fixed factors stay the default. On the same syndromes with exact matching (CZ model version 4),
-  at d = 7 and ten times the leakage they give 199 failures in 200,000 shots against 227 for the fixed factors (3.4
+  at d = 7 and ten times the leakage they give 198 failures in 200,000 shots against 227 for the fixed factors (3.5
   standard errors, shot by shot) and 375 without heralds (`../../results/decoder_study2.txt` §1). Heralding data-qubit
   leakage by leaving it on the measure qubit after DQLR was modelled and does not pay: with heralds it is never better
   than DQLR that dumps the leakage on a resolved difference (§2 of the same file).

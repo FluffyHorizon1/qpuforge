@@ -2,10 +2,8 @@
 
 Status: implemented and merged into `main` in PR #35 (`LeakageSpec::dqlr_transfer`, `NoiseModel::dqlr_transfer`,
 `FrameProgram::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived
---dqlr-herald`). Off by default. The herald model behind the numbers below was corrected after their run
-(`derived-herald-weights.md`); they are being regenerated. The measured result is negative: with heralds the transfer
-is nowhere resolved ahead of DQLR that dumps the leakage, and it is resolved behind it in five of the eight cases
-studied: see "Results".
+--dqlr-herald`). Off by default. The measured result is negative: with heralds the transfer is nowhere resolved ahead
+of DQLR that dumps the leakage, and it is resolved behind it in five of the eight cases studied: see "Results".
 
 ## The problem
 
@@ -116,32 +114,32 @@ with heralds, shot by shot:
 | d | case | leakage | LRR alone | LRR + DQLR (dump) | LRR + DQLR with herald | transfer − dump, with heralds |
 |---|---|---|---|---|---|---|
 | 5 | designed | ×1 | 230 → 224 | 267 → 257 | 272 → 257 | +0 ± 2.4 (z +0.0) |
-| 5 | designed | ×10 | 594 → 418 | 632 → 405 | 676 → 434 | +29 ± 9.5 (z +3.0) |
-| 5 | data leak | ×1 | 302 → 282 | 254 → 253 | 314 → 281 | +28 ± 8.1 (z +3.4) |
-| 5 | data leak | ×10 | 1734 → 1239 | 458 → 458 | 1124 → 609 | +151 ± 24.2 (z +6.2) |
+| 5 | designed | ×10 | 594 → 418 | 632 → 405 | 676 → 436 | +31 ± 9.5 (z +3.2) |
+| 5 | data leak | ×1 | 302 → 282 | 254 → 253 | 314 → 280 | +27 ± 8.1 (z +3.3) |
+| 5 | data leak | ×10 | 1734 → 1240 | 458 → 459 | 1124 → 611 | +152 ± 24.3 (z +6.3) |
 | 7 | designed | ×1 | 38 → 31 | 43 → 41 | 52 → 46 | +5 ± 2.6 (z +1.9) |
-| 7 | designed | ×10 | 182 → 94 | 137 → 70 | 168 → 96 | +26 ± 6.3 (z +4.1) |
-| 7 | data leak | ×1 | 83 → 70 | 45 → 45 | 52 → 39 | −6 ± 4.5 (z −1.3) |
-| 7 | data leak | ×10 | 851 → 545 | 94 → 94 | 356 → 146 | +52 ± 14.2 (z +3.7) |
+| 7 | designed | ×10 | 182 → 94 | 137 → 70 | 168 → 95 | +25 ± 6.2 (z +4.0) |
+| 7 | data leak | ×1 | 83 → 70 | 45 → 45 | 52 → 40 | −5 ± 4.6 (z −1.1) |
+| 7 | data leak | ×10 | 851 → 553 | 94 → 94 | 356 → 146 | +52 ± 14.1 (z +3.7) |
 
 What the table shows:
 
 - **The herald works as a herald.** With the transfer, about as many true heralds arrive per shot as the model predicts
   (d = 7, data leak, ×10: 1.0121 sampled, 1.0176 from the model). In the data-leak case at ×10 decoding with them
-  removes 46 and 59% of that scheme's failures (d = 5: 1124 → 609; d = 7: 356 → 146; 18.6 and 12.2 paired standard
-  errors), where the dump's heralds remove none (458 → 458, 94 → 94). On the designed chip the transfer's heralds remove
+  removes 46 and 59% of that scheme's failures (d = 5: 1124 → 611; d = 7: 356 → 146; 18.4 and 12.2 paired standard
+  errors), where the dump's heralds remove none (458 → 459, 94 → 94). On the designed chip the transfer's heralds remove
   36 and 43% at ×10, about as much as the dump's (36 and 49%), because there they mostly see the measure qubits' own
   leakage.
 - **It does not pay.** With heralds the transfer is never better than the dump on a resolved difference. Shot by shot,
-  the dump is better in all four rows at ×10, by 26 to 151 failures (3.0 to 6.2 standard errors; with union-find at
-  d = 5, 2.7 and 6.2), and in the data-leak case at d = 5 and ×1 (281 against 253, 3.4). On the designed chip at d = 5
-  and ×1 the two are level (257 each; with union-find 274 against 277, 1.0 standard errors in the transfer's favour).
+  the dump is better in all four rows at ×10, by 25 to 152 failures (3.2 to 6.3 standard errors; with union-find at
+  d = 5, 3.1 and 6.2), and in the data-leak case at d = 5 and ×1 (280 against 253, 3.3). On the designed chip at d = 5
+  and ×1 the two are level (257 each; with union-find 275 against 277, 0.7 standard errors in the transfer's favour).
   At d = 7 and ×1 neither difference is resolved: the dump is ahead by 5 ± 2.6 on the designed chip (1.9 standard
-  errors) and the transfer by 6 ± 4.5 in the data-leak case (1.3).
+  errors) and the transfer by 5 ± 4.6 in the data-leak case (1.1).
 - **Why.** Leaving the excitation on a measure qubit for a round costs that qubit's syndrome bit and puts random phases
   on its data partners (four in the bulk). In the data-leak case the herald recovers most of that damage, not all of
-  it: at ×10 its heralds cut the transfer's excess over the dump from 666 to 151 failures at d = 5 (1124 → 609, against
-  458 → 458) and from 262 to 52 at d = 7 (356 → 146, against 94 → 94), by 77% and 80%. The transfer still has 1.3 and
+  it: at ×10 its heralds cut the transfer's excess over the dump from 666 to 152 failures at d = 5 (1124 → 611, against
+  458 → 459) and from 262 to 52 at d = 7 (356 → 146, against 94 → 94), by 77% and 80%. The transfer still has 1.3 and
   1.6 times the dump's failures, against 2.5 and 3.8 times without heralds.
 - **On Gamma-1 as designed, DQLR itself is marginal.** The reset alone and DQLR are different circuits (DQLR's round is
   30 ns longer, and each pulse adds a Pauli error with probability 5e-4), so they are compared with the unpaired error.
@@ -152,10 +150,10 @@ What the table shows:
   −13 ± 28.7) and ahead at d = 7 by 1.9 standard errors with heralds (70 against 94) and 2.5 without (137 against
   182). The data qubits here leak only by transport.
 - **Where data qubits leak directly, DQLR matters far more than any herald**: at d = 7, ×10, the leakage-removing
-  reset alone gives 851 failures (545 with heralds), the dump 94 (24.6 and 17.8 unpaired standard errors). At the
+  reset alone gives 851 failures (553 with heralds), the dump 94 (24.6 and 18.0 unpaired standard errors). At the
   chip's own leakage the dump is ahead of the reset alone there too, by 3.4 standard errors without heralds and 2.3 with
   at d = 7 (45 against 83 and 70), by 2.0 and 1.3 at d = 5 (254 against 302, 253 against 282). The measure-qubit heralds
-  still help the reset-only scheme at ×10 (851 → 545 at d = 7, −36%; 1734 → 1239 at d = 5, −29%; 13.8 and 17.2 paired
+  still help the reset-only scheme at ×10 (851 → 553 at d = 7, −35%; 1734 → 1240 at d = 5, −28%; 13.4 and 17.0 paired
   standard errors), because a data qubit's leakage is seen once transport hands it to a measure qubit, and the chain
   then points back at the rounds it spent on the data qubit. It points back at most 8 rounds, and with the reset alone a
   data qubit can stay leaked for longer: for the reset alone in the data-leak case the look-back leaves up to 0.24 of a
@@ -177,7 +175,7 @@ comparison.
 - The second-readout variant, which would avoid leaving a measure qubit leaked for a round, is not modelled.
 - **Counting error.** A count of n failures has a relative error of about 1/√n: 2 to 7% for the counts at d = 5 (224
   to 1734 failures), but 7 to 18% for most counts at d = 7 (31 to 182 failures; only three are larger, all in the
-  data-leak case at ×10: the reset alone, 851 and 545, and the transfer without heralds, 356). The reset alone and DQLR
+  data-leak case at ×10: the reset alone, 851 and 553, and the transfer without heralds, 356). The reset alone and DQLR
   are compared on different syndromes, with the unpaired error: two counts of about 40 must differ by about 18
   failures, nearly half of either, to be two standard errors apart. The dump and the transfer, and the runs with and
   without heralds, are compared shot by shot, which resolves much smaller differences: the transfer's 5 extra failures

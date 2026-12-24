@@ -79,9 +79,16 @@ of its bits, so these are the detectors that list bit c an odd number of times. 
 
 - nothing is left: flipping bit c was its only effect, and it is skipped;
 - a decoder-graph edge is left: the consequence goes on that edge;
-- something else is left (three or four detectors): it stays on the edge of its full signature, which stands for the same
-  Pauli and so for the same correction. The model reports the probability of these consequences as `unmoved_mass`. On
-  Gamma-1 it is 0.3% of the conditional probability (`model_unmoved_mass` in `results/decoder_study2.json`).
+- something else is left (three or four detectors, or two that no fault connects): it stays on the edge of its full
+  signature, which stands for the same Pauli and so for the same correction. The model reports the probability of these
+  consequences as `unmoved_mass`. On Gamma-1 it is 0.3% of the conditional probability (`model_unmoved_mass` in
+  `results/decoder_study2.json`).
+
+This is for a reset that removes leakage. It ends the leakage after the readout, so an excitation is leaked at one
+measure-qubit readout at most. After a plain reset the qubit is read leaked again in the rounds that follow, and a rule
+for one readout would put the same consequence on another edge for every herald. There every consequence stays on the edge
+of its full signature. The leakage prior (`leakage-prior.md`) takes its edges from the same rule
+(`frame_detail::LeakedReadout`), so that a herald finds there what it replaces.
 
 Edges whose conditional probability is below `min_prob` (5e-3) are left out: each would add less than π_c × 5e-3 to
 its edge's fault probability, and every re-weighted edge adds two terminals to the exact decoder's per-shot graph

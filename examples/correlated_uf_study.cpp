@@ -3,12 +3,13 @@
 // named by the first pass are made cheaper for the second.
 //   1. logical failures and decode times on the same shots: joint matching, joint union-find, and the two-pass decoder
 //      with a matching and with a union-find second pass, each with unfiltered hints (the decoder of
-//      results/surgery_study.txt) and with the default rules. Points: one patch in memory (14 rounds, d = 3, 5, 7, both
+//      results/surgery_study.txt) and with the default rules; for the operations also one decoder per observable. Points: one patch in memory (14 rounds, d = 3, 5, 7, both
 //      bases: the seeds of the Gamma-1 review's distance scaling) and the 16 operations of section 2 of
 //      results/surgery_study.txt (its seeds), so the shots are theirs when all are made with the same CZ model version.
 //   2. what the hints cost in distance: every single fault at every point; the rules one by one and the two ways of
-//      weighing the named edges (failures, single faults, pairs of faults drawn by probability); and one patch at d = 3
-//      with less noise
+//      weighing the named edges (failures, single faults, pairs of faults drawn by probability); one patch at d = 3
+//      with less noise; the rules and the variants again at d = 5 on more shots, with seeds of their own; and shots in
+//      which leakage, which is in no list of faults, is the only error
 //   3. variants that were tried and are not the default: four passes, hints from clusters, softened hints
 //   4. operations of the two passes and their cycles on the two hardware models of
 //      docs/design/streaming-union-find-fpga.md. A model: nothing here ran on hardware.
@@ -62,7 +63,8 @@ struct Case {
     }
 };
 struct Chip { ChipDesign D; ChipReport R; };
-struct Point { Case c; std::unique_ptr<SurgerySetup> M; std::vector<SurgeryResult> rs; };
+// vars, sep: places in the run of the variants (section 3) and of the decoders per observable, 0 = none
+struct Point { Case c; std::unique_ptr<SurgerySetup> M; std::vector<SurgeryResult> rs; std::size_t vars{0}, sep{0}; };
 
 // Every error probability of the noise model times k (to first order): the rates of relaxation and dephasing, and the
 // control, readout, reset and leakage errors. The thermal population stays, since it only divides the relaxation into decay
@@ -98,6 +100,15 @@ static std::vector<Variant> variants() {
     std::vector<Variant> v = {{"four passes", "four_passes", {}}, {"hints from clusters", "cluster_hints", {}}, {"strength 0.75", "strength_0.75", {}}, {"strength 0.5", "strength_0.5", {}}};
     v[0].o.passes = 4; v[1].o.cluster_hints = true; v[2].o.strength = 0.75; v[3].o.strength = 0.5;
     return v;
+}
+
+// Place k of a run has to hold the decoder and the options that the text says it does.
+static void expect(const std::vector<SurgeryResult>& rs, std::size_t k, SurgeryDecoder decoder, const CorrelatedOptions& o = {}) {
+    const SurgeryResult& r = rs.at(k);
+    const CorrelatedOptions& c = r.correlated;
+    if (r.decoder != decoder || (surgery_decoder_two_pass(decoder) && (c.support != o.support || c.exclusive != o.exclusive || c.weights != o.weights || c.passes != o.passes ||
+                                                                       c.cluster_hints != o.cluster_hints || c.strength != o.strength)))
+        throw std::runtime_error("correlated_uf_study: place " + std::to_string(k) + " of a run holds another decoder than expected");
 }
 
 struct SweepTask { DecodeMethod second; CorrelatedOptions o; };
@@ -223,9 +234,12 @@ int main(int argc, char** argv) {
             std::vector<SurgeryDecoderSpec> specs = {{SurgeryDecoder::Joint, {}}, {SurgeryDecoder::JointUF, {}}, {SurgeryDecoder::Correlated, unfiltered},
                                                      {SurgeryDecoder::CorrelatedUF, unfiltered}, {SurgeryDecoder::Correlated, {}}, {SurgeryDecoder::CorrelatedUF, {}}};
             if (in_rules(c)) for (const auto& r : kRules) if (r.at >= kDec) specs.push_back({SurgeryDecoder::CorrelatedUF, options_of(r)});
-            if (in_variants(c)) for (const auto& v : vars) specs.push_back({SurgeryDecoder::CorrelatedUF, v.o});
+            if (in_variants(c)) { p.vars = specs.size(); for (const auto& v : vars) specs.push_back({SurgeryDecoder::CorrelatedUF, v.o}); }
+            if (c.op != "memory") { p.sep = specs.size(); specs.push_back({SurgeryDecoder::Separate, {}}); specs.push_back({SurgeryDecoder::SeparateUF, {}}); }
             p.rs = run_surgery_decoders(M, c.shots, c.seed, specs);
             const auto& rs = p.rs;
+            expect(rs, JM, SurgeryDecoder::Joint); expect(rs, JU, SurgeryDecoder::JointUF); expect(rs, CMu, SurgeryDecoder::Correlated, unfiltered);
+            expect(rs, CUu, SurgeryDecoder::CorrelatedUF, unfiltered); expect(rs, CM, SurgeryDecoder::Correlated); expect(rs, CU, SurgeryDecoder::CorrelatedUF);
             mixed += M.jdem.mixed_edges; minority = std::max(minority, M.jdem.minority_p);
             say(text("   %-30s %7ld  %6d + %-6zu %6d | %8ld   %8ld | %16ld %7ld | %12ld %7ld |    %6.2f / %6.2f / %6.2f / %6.2f\n", c.label().c_str(), c.shots, M.jdem.n_det,
                      M.other_detectors.size(), correlation_pairs(M.correlated_relative), rs[JM].any_errors, rs[JU].any_errors, rs[CMu].any_errors, rs[CUu].any_errors, rs[CM].any_errors, rs[CU].any_errors,
@@ -234,11 +248,18 @@ int main(int argc, char** argv) {
             j.set("rounds", M.exp.total_rounds); j.set("duration_ns", M.prog.duration_ns); j.set("detectors", M.jdem.n_det); j.set("other_detectors", int(M.other_detectors.size()));
             j.set("fault_mechanisms", double(M.n_faults)); j.set("joint_edges", int(M.jdem.edges.size())); j.set("correlated_pairs_rules", correlation_pairs(M.correlated_relative));
             j.set("correlated_pairs_unfiltered", M.correlated_pairs);
+            j.set("first_graph_edges", int(M.other_uf->edge.size()));
             j.set("mixed_edges", M.jdem.mixed_edges); j.set("minority_p", M.jdem.minority_p);
             j.set("mechanisms_outside_joint_graph", M.jdem.hyperedge_faults); j.set("mechanisms_outside_other_graph", M.other_hyperedge_faults);
             j.set("mean_defects", rs[JM].mean_defects);
             Json f = Json::object(), t = Json::object();
             for (int k = 0; k < kDec; ++k) { f.set(kDecKey[k], double(rs[std::size_t(k)].any_errors)); t.set(kDecKey[k], rs[std::size_t(k)].decode_ns / 1e3); }
+            if (p.sep) for (std::size_t k : {std::size_t(0), std::size_t(1)}) {
+                expect(rs, p.sep + k, k ? SurgeryDecoder::SeparateUF : SurgeryDecoder::Separate);
+                const auto& r = rs[p.sep + k];
+                const std::string key = k ? "separate_union_find" : "separate_matching";
+                f.set(key, double(r.any_errors)); t.set(key, r.decode_ns / 1e3); j.set("shots_" + key + "_differs_from_joint", double(r.differ_with[k ? JU : JM]));
+            }
             j.set("failures", f); j.set("decode_us_per_shot", t);
             Json q = Json::object();
             q.set("two_pass_union_find_vs_joint_union_find", pair_json(pair_of(rs, CU, JU))); q.set("two_pass_union_find_vs_joint_matching", pair_json(pair_of(rs, CU, JM)));
@@ -261,6 +282,7 @@ int main(int argc, char** argv) {
             for (int d : {3, 5, 7}) {
                 long f[kDec] = {}; Pair uj, um, ru, rm; int n = 0;
                 double lo_u = 1e9, hi_u = 0, lo_m = 1e9, hi_m = 0;   // decode time of the two-pass decoders over that of joint union-find
+                double lo_x = 1e9, hi_x = 0;                         // of two union-find passes over that of joint matching
                 auto acc = [](Pair& a, const Pair& b) { a.first += b.first; a.second += b.second; };
                 for (const auto& p : all) {
                     if (p.c.chip != chip || p.c.d != d) continue;
@@ -268,15 +290,16 @@ int main(int argc, char** argv) {
                     for (int k = 0; k < kDec; ++k) f[k] += p.rs[std::size_t(k)].any_errors;
                     acc(uj, pair_of(p.rs, CU, JU)); acc(um, pair_of(p.rs, CU, CM)); acc(ru, pair_of(p.rs, CU, CUu)); acc(rm, pair_of(p.rs, CM, CMu));
                     const double u = p.rs[CU].decode_ns / p.rs[JU].decode_ns, m = p.rs[CM].decode_ns / p.rs[JU].decode_ns;
-                    lo_u = std::min(lo_u, u); hi_u = std::max(hi_u, u); lo_m = std::min(lo_m, m); hi_m = std::max(hi_m, m);
+                    const double x = p.rs[CU].decode_ns / p.rs[JM].decode_ns;
+                    lo_u = std::min(lo_u, u); hi_u = std::max(hi_u, u); lo_m = std::min(lo_m, m); hi_m = std::max(hi_m, m); lo_x = std::min(lo_x, x); hi_x = std::max(hi_x, x);
                 }
                 if (!n) continue;
                 auto ratio = [](long a, long b) { return b ? double(a) / double(b) : 0.0; };
                 say(text("   %-12s d=%d (%d points): joint M %5ld, joint UF %5ld, unfiltered 2p-M %5ld, 2p-UF %5ld, rules 2p-M %5ld, 2p-UF %5ld;  2p-UF / joint UF %.3f, 2p-UF / joint M %.3f, 2p-UF / 2p-M %.3f\n",
                          chip == "beta1" ? "Beta-1" : "Alpha-1 v1.1", d, n, f[JM], f[JU], f[CMu], f[CUu], f[CM], f[CU], ratio(f[CU], f[JU]), ratio(f[CU], f[JM]), ratio(f[CU], f[CM])));
                 say(text("                2p-UF against joint UF %s;  against 2p-M %s\n                rules against unfiltered: 2p-UF %s;  2p-M %s\n"
-                         "                decode time over that of joint UF: 2p-UF %.2f to %.2f, 2p-M %.2f to %.2f\n",
-                         pair_text(uj).c_str(), pair_text(um).c_str(), pair_text(ru).c_str(), pair_text(rm).c_str(), lo_u, hi_u, lo_m, hi_m));
+                         "                decode time over that of joint UF: 2p-UF %.2f to %.2f, 2p-M %.2f to %.2f;  over that of joint M: 2p-UF %.2f to %.2f\n",
+                         pair_text(uj).c_str(), pair_text(um).c_str(), pair_text(ru).c_str(), pair_text(rm).c_str(), lo_u, hi_u, lo_m, hi_m, lo_x, hi_x));
                 Json o = Json::object();
                 o.set("chip", chip); o.set("d", d); o.set("points", n);
                 Json fj = Json::object();
@@ -286,6 +309,23 @@ int main(int argc, char** argv) {
                 o.set("rules_vs_unfiltered_union_find", pair_json(ru)); o.set("rules_vs_unfiltered_matching", pair_json(rm));
                 sj.push(o);
             }
+        // one decoder per observable against one joint decoder: the same predictions, and what the joint one saves
+        {
+            long n = 0, differ[2] = {};
+            double lo[2] = {1e9, 1e9}, hi[2] = {};
+            for (const auto& p : all) {
+                if (!p.sep) continue;
+                n += p.c.shots;
+                for (std::size_t k : {std::size_t(0), std::size_t(1)}) {
+                    const std::size_t joint = k ? JU : JM;
+                    const double r = p.rs[p.sep + k].decode_ns / p.rs[joint].decode_ns;
+                    differ[k] += p.rs[p.sep + k].differ_with[joint]; lo[k] = std::min(lo[k], r); hi[k] = std::max(hi[k], r);
+                }
+            }
+            say(text("   the operations decoded with one decoder per observable (%ld shots): its prediction differs from the joint decoder's in %ld shots with matching\n"
+                     "                and %ld with union-find; its decode time is %.2f to %.2f times the joint one's with matching, %.2f to %.2f times with union-find\n",
+                     n, differ[0], differ[1], lo[0], hi[0], lo[1], hi[1]));
+        }
         Json s1 = Json::object();
         s1.set("points", pj); s1.set("by_distance", sj);
         out.set("logical_failures", s1);
@@ -324,8 +364,8 @@ int main(int argc, char** argv) {
             j.set("union_find_second_pass", sweep_json(w[2], true)); j.set("matching_second_pass", sweep_json(w[3], true)); j.set("broken_by_the_rules", left);
             aj.push(j);
             if (!in_rules(c)) continue;
-            // the rules one by one; more pairs for the distance-5 patch, where few of them are broken
-            const long np = c.op == "memory" && c.d == 5 ? 4 * n_pairs : n_pairs;
+            // the rules one by one; more pairs at distance 5, where few of them are broken
+            const long np = c.d == 5 ? 4 * n_pairs : n_pairs;
             const auto& rs = p.rs;
             std::vector<FaultSweep> pairs;
             for (const auto& r : kRules) pairs.push_back(sweep_fault_pairs(M, faults, np, 4242, U, options_of(r)));
@@ -339,6 +379,7 @@ int main(int argc, char** argv) {
                 const FaultSweep& s = w[4 + k];
                 const FaultSweep& q = pairs[k];
                 const Pair pr = pair_of(rs, std::size_t(r.at), CU);
+                expect(rs, std::size_t(r.at), SurgeryDecoder::CorrelatedUF, options_of(r));
                 const double per_shot = q.cases ? double(q.broken) / double(q.cases) * q.total_p * q.total_p / 2 : 0.0;
                 detail += text("     %-42s %8ld  %-37s | %21ld (%.2e) %9ld | %12ld %7ld %9ld  %.2e\n", r.name, rs[std::size_t(r.at)].any_errors, r.at == CU ? "" : pair_text(pr).c_str(), s.broken,
                                s.broken_p, s.repaired, q.wrong, q.broken, q.repaired, per_shot);
@@ -362,7 +403,7 @@ int main(int argc, char** argv) {
                  "   group as on its own, log((1 - c_max) / c_max), any other log(c_max / c) above it, unless \"own weights\" is named: each edge on its\n"
                  "   own, log((1 - c) / c). An edge with c >= 1/2 costs nothing.\n"
                  "   failures: on the shots of section 1, with the paired comparison against the default rule.\n"
-                 "   pairs: %ld pairs of mechanisms (%ld for the memory at d = 5) drawn in proportion to their probability (seed 4242, the same pairs for\n"
+                 "   pairs: %ld pairs of mechanisms (%ld at d = 5) drawn in proportion to their probability (seed 4242, the same pairs for\n"
                  "   every rule; a pair that draws one mechanism twice is skipped). From d = 5 up two faults are within the code's reach, so a broken pair\n"
                  "   is a failure below the distance; at d = 3 two faults can defeat the code itself. \"per shot\": broken / pairs x (summed\n"
                  "   probability)^2 / 2, the number of such pairs a shot would hold if every pair in it counted on its own; an estimate of scale, not a\n"
@@ -402,24 +443,112 @@ int main(int argc, char** argv) {
         out.set("less_noise", lj);
         std::fprintf(stderr, "  [section 2c: %.0f s]\n", since(t_all));
     }
+    // distance 5 again on more shots, for the comparisons that 100000 shots leave open; seeds that no other section uses
+    {
+        struct More { const char* chip; const char* op; const char* in; long times; std::uint64_t seed; };
+        const std::vector<More> more = {{"beta1", "memory", "Z", 20, 9001}, {"beta1", "memory", "X", 20, 9002}, {"beta1", "cnot", "00", 5, 9003}, {"alpha1_v11", "cnot", "00", 10, 9004}};
+        CorrelatedOptions group; group.exclusive = false;
+        struct Alternative { const char* name; const char* key; CorrelatedOptions o; };
+        const std::vector<Alternative> alt = {{"unfiltered hints", "unfiltered", unfiltered}, {"without the exclusive rule", "group", group}, {"four passes", "four_passes", vars[0].o},
+                                              {"hints from clusters", "cluster_hints", vars[1].o}, {"strength 0.75", "strength_0.75", vars[2].o}};
+        const std::size_t n_alt[2] = {alt.size(), 2};   // of these with a union-find and with a matching second pass
+        say("\n2d. Distance 5 on more shots, with seeds of their own (9001 to 9004). Shots with a wrong observable, and each alternative paired against\n"
+            "   the default rules with the same second pass: positive means that the default fails less\n");
+        Json mj = Json::array();
+        for (const auto& m : more) {
+            const Point* p = nullptr;
+            for (const auto& q : all) if (q.c.chip == m.chip && is(q.c, m.op, m.in) && q.c.d == (smoke ? 3 : 5)) p = &q;
+            if (!p) throw std::runtime_error("section 2d: no such point");
+            const long n = smoke ? 2 * shots : m.times * shots;
+            std::vector<SurgeryDecoderSpec> specs = {{SurgeryDecoder::JointUF, {}}, {SurgeryDecoder::Joint, {}}};
+            for (int second = 0; second < 2; ++second) {
+                const auto dec = second == 0 ? SurgeryDecoder::CorrelatedUF : SurgeryDecoder::Correlated;
+                specs.push_back({dec, {}});
+                for (std::size_t k = 0; k < n_alt[second]; ++k) specs.push_back({dec, alt[k].o});
+            }
+            const auto rs = run_surgery_decoders(*p->M, n, m.seed, specs);
+            Case c = p->c; c.shots = n; c.seed = m.seed;
+            say(text("   %s: %ld shots (seed %llu), joint matching %ld failures, joint union-find %ld\n", c.label().c_str(), n, static_cast<unsigned long long>(m.seed), rs[1].any_errors, rs[0].any_errors));
+            Json j = c.json(), sj = Json::array();
+            j.set("failures_joint_matching", double(rs[1].any_errors)); j.set("failures_joint_union_find", double(rs[0].any_errors));
+            std::size_t at = 2;
+            for (int second = 0; second < 2; ++second) {
+                const std::size_t def = at++;
+                const auto dec = second == 0 ? SurgeryDecoder::CorrelatedUF : SurgeryDecoder::Correlated;
+                expect(rs, def, dec);
+                say(text("     %-46s %7ld\n", second == 0 ? "union-find second pass, default" : "matching second pass, default", rs[def].any_errors));
+                Json o = Json::object(), aj = Json::array();
+                o.set("second_pass", second == 0 ? "union_find" : "matching"); o.set("failures_default", double(rs[def].any_errors));
+                for (std::size_t k = 0; k < n_alt[second]; ++k, ++at) {
+                    expect(rs, at, dec, alt[k].o);
+                    const Pair pr = pair_of(rs, at, def);
+                    say(text("       %-44s %7ld  %s\n", alt[k].name, rs[at].any_errors, pair_text(pr).c_str()));
+                    Json a = Json::object();
+                    a.set("alternative", alt[k].key); a.set("failures", double(rs[at].any_errors)); a.set("vs_default", pair_json(pr));
+                    aj.push(a);
+                }
+                o.set("alternatives", aj);
+                sj.push(o);
+            }
+            j.set("second_passes", sj);
+            mj.push(j);
+        }
+        out.set("more_shots", mj);
+        std::fprintf(stderr, "  [section 2d: %.0f s]\n", since(t_all));
+    }
+    // shots in which leakage is the only error: the setup of the full noise model, sampled with every other error off
+    {
+        const long n = smoke ? 2 * shots : 10 * shots;
+        say(text("\n2e. Leakage. The mechanisms of 2a and 2b are the Pauli errors of the noise model. Leakage is in the shots of every other section, but in\n"
+                 "   neither the lists of mechanisms nor the decoders' weights. Here it is the only error: one patch in memory, Beta-1's leakage rates, every\n"
+                 "   other error off (%ld shots each, seeds 9101 to 9104). events: leaked qubits a shot. Shots with a wrong observable; then the\n"
+                 "   two-pass decoder with the default rules against one pass of the same kind, paired on the same shots\n", n));
+        say("   point           events |  joint M   joint UF | unfiltered: 2p-M   2p-UF |  rules: 2p-M   2p-UF | rules 2p-UF against joint UF         | rules 2p-M against joint M\n");
+        const std::vector<SurgeryDecoderSpec> specs = {{SurgeryDecoder::Joint, {}}, {SurgeryDecoder::JointUF, {}}, {SurgeryDecoder::Correlated, unfiltered},
+                                                       {SurgeryDecoder::CorrelatedUF, unfiltered}, {SurgeryDecoder::Correlated, {}}, {SurgeryDecoder::CorrelatedUF, {}}};
+        Json lj = Json::array();
+        std::uint64_t seed = 9101;
+        for (int d : smoke ? std::vector<int>{3} : std::vector<int>{3, 5})
+            for (char b : {'Z', 'X'}) {
+                Case c{"beta1", "memory", std::string(1, b), d, b, seed++, n};
+                const Chip& chip = chips.at(c.chip_key());
+                NoiseModel nm = noise_model(chip.D, chip.R);
+                auto M = prepare_surgery(chip.D, chip.R, nm, c.experiment(), b, true);
+                nm.only("leakage"); nm.dqlr_err = 0;
+                M.frame = prepare_surgery(chip.D, chip.R, nm, c.experiment(), b).frame;
+                const auto rs = run_surgery_decoders(M, n, c.seed, specs);
+                say(text("   memory-%c d=%d   %.4f | %8ld   %8ld | %16ld %7ld | %12ld %7ld | %s | %s\n", b, d, rs[JM].leak_events_per_shot, rs[JM].any_errors, rs[JU].any_errors, rs[CMu].any_errors,
+                         rs[CUu].any_errors, rs[CM].any_errors, rs[CU].any_errors, pair_text(pair_of(rs, CU, JU)).c_str(), pair_text(pair_of(rs, CM, JM)).c_str()));
+                Json o = c.json();
+                o.set("leak_events_per_shot", rs[JM].leak_events_per_shot);
+                Json f = Json::object();
+                for (int i = 0; i < kDec; ++i) f.set(kDecKey[i], double(rs[std::size_t(i)].any_errors));
+                o.set("failures", f);
+                o.set("two_pass_union_find_vs_joint_union_find", pair_json(pair_of(rs, CU, JU))); o.set("two_pass_matching_vs_joint_matching", pair_json(pair_of(rs, CM, JM)));
+                o.set("unfiltered_two_pass_union_find_vs_joint_union_find", pair_json(pair_of(rs, CUu, JU))); o.set("rules_vs_unfiltered_union_find", pair_json(pair_of(rs, CU, CUu)));
+                lj.push(o);
+            }
+        out.set("leakage_only", lj);
+        std::fprintf(stderr, "  [section 2e: %.0f s]\n", since(t_all));
+    }
 
     // ------------------------------------------------------------------ 3. variants that are not the default
     say("\n3. Variants, union-find second pass, default rules, on the shots of section 1; paired against the default (two passes, hints from the\n"
         "   correction, full strength). four passes: the joint correction re-weights the other type's graph, whose second correction re-weights the\n"
         "   joint graph again. clusters: hints from every fully grown edge of the first pass, not only its correction. strength s: weights moved\n"
-        "   the fraction s of the way to the conditional weight\n");
+        "   the fraction s of the way to the conditional weight. Section 2d has the first three on more shots at d = 5\n");
     {
         Json vj = Json::array();
         for (const auto& p : all) {
             if (!in_variants(p.c)) continue;
             const auto& rs = p.rs;
-            const std::size_t at = rs.size() - vars.size();
             say(text("   %s\n     %-20s %6ld failures  %-37s  %7.2f us per shot\n", p.c.label().c_str(), "default", rs[CU].any_errors, "", rs[CU].decode_ns / 1e3));
             Json j = p.c.json(), list = Json::array();
             j.set("failures_default", double(rs[CU].any_errors)); j.set("decode_us_per_shot_default", rs[CU].decode_ns / 1e3);
             for (std::size_t k = 0; k < vars.size(); ++k) {
-                const auto& r = rs[at + k];
-                const Pair pr = pair_of(rs, at + k, CU);
+                expect(rs, p.vars + k, SurgeryDecoder::CorrelatedUF, vars[k].o);
+                const auto& r = rs[p.vars + k];
+                const Pair pr = pair_of(rs, p.vars + k, CU);
                 say(text("     %-20s %6ld failures  %s  %7.2f us per shot\n", vars[k].name, r.any_errors, pair_text(pr).c_str(), r.decode_ns / 1e3));
                 Json o = Json::object();
                 o.set("variant", vars[k].key); o.set("failures", double(r.any_errors)); o.set("vs_default", pair_json(pr)); o.set("decode_us_per_shot", r.decode_ns / 1e3);
@@ -449,6 +578,7 @@ int main(int argc, char** argv) {
             const double nb = double(std::max(P.both, 1L));
             say(text("\n   %s: operation %.2f us; %ld of %ld shots have defects of the decoded type, %ld of both types (failures %ld one pass, %ld two passes)\n", c.label().c_str(),
                      M.prog.duration_ns / 1e3, P.decoded, P.shots, P.both, P.any_plain, P.any_correlated));
+            say(text("     graphs: joint %d detectors, %zu edges; first pass %zu detectors, %zu edges\n", M.jdem.n_det, M.jdem.edges.size(), M.other_detectors.size(), M.other_uf->edge.size()));
             say(text("     per shot with defects of both types: %.2f table rows (%.2f of them without a fired end), %.1f pairs in them, %.1f let through by the rules, %.2f edges made cheaper\n"
                      "     (%.3f to length 0)\n", double(P.counts.hint_lookups) / nb, double(P.counts.hint_fallback_rows) / nb, double(P.counts.hint_pairs) / nb,
                      double(P.counts.hint_pairs - P.counts.hint_dropped) / nb, double(P.counts.hint_edges) / nb, double(P.counts.hint_erased) / nb));
@@ -491,7 +621,7 @@ int main(int argc, char** argv) {
     say(text("\nstudy complete in %.0f s\n", secs));
     out.set("shots", double(shots)); out.set("runtime_s", secs);
     out.set("provenance", provenance(g_opt, "frame Monte Carlo: memory 11 + 14 rounds (memory-X adds 7919), the seeds of the Gamma-1 review's distance scaling; operations "
-                                            "1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X, the seeds of surgery_study; less noise 25 (Z) and 7944 (X); fault pairs 4242"));
+                                            "1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X, the seeds of surgery_study; less noise 25 (Z) and 7944 (X); fault pairs 4242; more shots at d = 5 9001 to 9004; leakage only 9101 to 9104"));
     {
         std::ofstream f(g_opt.path("results/correlated_uf_study.json")); out.dump(f); f << "\n";
         std::ofstream t(g_opt.path("results/correlated_uf_study.txt")); t << g_txt;

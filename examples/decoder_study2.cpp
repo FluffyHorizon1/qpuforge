@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
                         o.set("herald_true_frac", rb.herald_true_frac); o.set("true_heralds_per_shot_model", true_heralds_model(M, fx.herald.fidelity));
                         o.set("model_entries", double(entries)); o.set("model_worst_unexplained", H.worst_unexplained);
                         o.set("model_dropped_mass", H.dropped_mass); o.set("model_pruned_mass", H.pruned_mass); o.set("model_kept_mass", H.kept_mass);
+                        o.set("model_unmoved_mass", H.unmoved_mass);
                     }
                     auto pct = [&](const MemoryResult& r) { return rb.logical_errors > 0 ? 100.0 * (double(r.logical_errors) / double(rb.logical_errors) - 1) : 0.0; };
                     say("       %-10s: failures of %ld: %ld without heralds, %ld fixed (%+.0f%%), %ld derived (%+.0f%%); eps %.3e / %.3e / %.3e\n", method_name(meth), n,

@@ -220,11 +220,11 @@ foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate un
   set_tests_properties(cli_ok_surgery_decoder_${choice} PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
 endforeach()
 set_tests_properties(cli_ok_surgery_decoders_all PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
-# correlated-uf alone, with --hints unfiltered. The hints printed are those that the run reports (SurgeryResult::correlated),
+# --hints unfiltered, with the union-find two-pass decoder alone. The hints printed are those that the run reports (SurgeryResult::correlated),
 # so the option reached the decoder; the run of every decoder above names the default
-qpuforge_cli_test(ok_surgery_decoder_correlated-uf "correlated edge pairs; hints unfiltered.*decoder: correlated joint union-find \\(.*any observable wrong  0\\.[0-9]+"
+qpuforge_cli_test(ok_surgery_hints_unfiltered "correlated edge pairs; hints unfiltered.*decoder: correlated joint union-find \\(.*any observable wrong  0\\.[0-9]+"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder correlated-uf --hints unfiltered --cache ${CLI_OUT}_surgery_cz_cache.json)
-set_tests_properties(cli_ok_surgery_decoder_correlated-uf PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
+set_tests_properties(cli_ok_surgery_hints_unfiltered PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
 qpuforge_cli_test(ok_synth_chip "wrote .*cli_synth.json: 17 qubits"
   synth-chip ${CLI_CHIP} ${CLI_OUT}_synth.json --seed 1 --shots 50 --rounds 2 --z-only --hidden-dephasing-us 0 --cache ${CLI_OUT}_unused_cache.json)
 qpuforge_cli_test(ok_hwgate "wrote .*cli_gate.json"   # exit 3 (gate not passed) is ignored by the pass regex

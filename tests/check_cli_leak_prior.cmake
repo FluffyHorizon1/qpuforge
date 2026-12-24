@@ -2,7 +2,8 @@
 # (with heralds, and "decoded without heralds"), also when that decoder is a streaming one. The committed example chip
 # leaks too little to tell, so this makes a copy with more leakage. With heralds that never fire (fidelity 0, false rate
 # 0) the two runs are the same decoding of the same syndromes; the prior must change their P_L, for the batch and for the
-# streaming union-find decoder, and the two decoders must differ (or the test could not tell them apart).
+# streaming union-find decoder, and the two decoders must differ (or the test could not tell them apart). It must also
+# reach the runs of the impact veto, and leave the burst profile and the state-vector check as they are.
 # Usage: cmake -DEXE=<qpuforge> -DCHIP=<examples/alpha1.json> -DOUT=<a chip file to write> -P check_cli_leak_prior.cmake
 foreach(v EXE CHIP OUT)
   if(NOT DEFINED ${v})
@@ -44,4 +45,34 @@ if(batch STREQUAL batch_prior OR stream STREQUAL stream_prior)
 endif()
 if(batch_prior STREQUAL stream_prior)
   message(FATAL_ERROR "batch and streaming union-find agree with the prior: this guard cannot tell them apart; change its window or seed")
+endif()
+# The impact section: the prior must reach the veto runs and stay out of the burst profile
+function(run_veto eps floor)
+  execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 6 --shots 4000 --seed 7 --decoder uf --bursts --veto ${ARGN}
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE text ERROR_VARIABLE err)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "qpuforge qec --bursts --veto ${ARGN}: exit status ${rc}\n${err}")
+  endif()
+  if(NOT text MATCHES "logical-error floor from impacts: ([^\n]+)\n")
+    message(FATAL_ERROR "no burst profile in:\n${text}")
+  endif()
+  set(${floor} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+  if(NOT text MATCHES "eps/round: burst-free ([0-9.]+); with impacts ([0-9.]+)")
+    message(FATAL_ERROR "no veto result in:\n${text}")
+  endif()
+  set(${eps} "${CMAKE_MATCH_1} ${CMAKE_MATCH_2}" PARENT_SCOPE)
+endfunction()
+run_veto(veto profile)
+run_veto(veto_prior profile_prior --leak-prior)
+message(STATUS "impact veto, eps burst-free and with impacts: ${veto}, with the prior ${veto_prior}; burst profile: ${profile}")
+if(veto STREQUAL veto_prior)
+  message(FATAL_ERROR "--leak-prior did not change the veto runs")
+endif()
+if(NOT profile STREQUAL profile_prior)
+  message(FATAL_ERROR "--leak-prior changed the burst profile, which is decoded without it: ${profile} and ${profile_prior}")
+endif()
+# The state-vector emulator has no leakage, and the library refuses a setup with a leakage prior for it
+execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 1 --shots 100 --seed 7 --leak-prior --statevector 2 RESULT_VARIABLE rc OUTPUT_VARIABLE text ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT text MATCHES "exact statevector \\(2 shots, decoded without the leakage prior\\)")
+  message(FATAL_ERROR "qpuforge qec --leak-prior --statevector 2: exit status ${rc}\n${text}${err}")
 endif()

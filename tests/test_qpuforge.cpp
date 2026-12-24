@@ -3346,15 +3346,16 @@ static void test_leak_prior() {
         try { run_memory_frame(Ma, 100, 1, h3); } catch (const std::exception&) { unused = true; }
         try { run_memory_frame(Ma, 100, 1, h4); } catch (const std::exception&) { other_rate = true; }
         const auto ok = run_memory_frame(Ma, 100, 1, h);
-        bool statevector = false, profile = false;               // these two draw no heralds
-        try { run_memory_statevector(Ma, nm, 1, 1); } catch (const std::exception&) { statevector = true; }
+        // the state-vector emulator has no leakage, so it takes neither prior; the stream profile draws no heralds
+        int statevector = 0; bool profile = false;
+        for (const MemorySetup* S : {&Ma, &Mp}) try { run_memory_statevector(*S, nm, 1, 1); } catch (const std::exception&) { ++statevector; }
         try {
             const StreamingUnionFind S(int(Ma.exp.detectors.size()), Ma.dem.edges, Ma.exp.detector_round, Ma.exp.rounds + 2, 1);
             run_stream_profile(Ma, S, 10, 1, false, {UFCostModel::serial_bram()});
         } catch (const std::exception&) { profile = true; }
-        CHECK(no_heralds && other_fidelity && other_rate && unused && statevector && profile && ok.shots == 100,
-              "herald-aware prior, refused uses: no heralds %d, another fidelity %d, another false rate %d, heralds unused %d, state vector %d, stream profile %d", int(no_heralds),
-              int(other_fidelity), int(other_rate), int(unused), int(statevector), int(profile));
+        CHECK(no_heralds && other_fidelity && other_rate && unused && statevector == 2 && profile && ok.shots == 100,
+              "herald-aware prior, refused uses: no heralds %d, another fidelity %d, another false rate %d, heralds unused %d, stream profile %d; state vector, both priors %d", int(no_heralds),
+              int(other_fidelity), int(other_rate), int(unused), int(profile), statevector);
         // a streaming decoder built before the prior has the old weights: heralds, whose factors are relative to the
         // new ones, are refused with it
         auto Ms = prepare_memory(D, R, nm, 6);

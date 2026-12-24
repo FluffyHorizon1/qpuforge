@@ -89,3 +89,5 @@ stands.
   decode in software: rounds are not read from a device, and nothing has been synthesised.
 - The decoder works on whole shots from the frame simulator. It does not take rounds incrementally from a stream,
   although the window order is the one a stream would deliver.
+- Memory experiments only. `windowed-surgery-decoding.md` puts the same windows on lattice-surgery operations, where the
+  position of the commit boundaries (`offset`) decides when a merge outcome is final.

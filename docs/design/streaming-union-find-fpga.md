@@ -318,7 +318,8 @@ gives 85 failures in 50,000 shots and a 20-round window 80).
   this note. Nothing has been synthesised.
 - **Syndromes of a quiet chip.** The counts are for Gamma-1's noise without impacts and without stressed leakage. A
   burst produces many defects at once; the tail under bursts has not been measured.
-- **Memory experiments only.** Lattice-surgery windows have a different graph.
+- **Memory experiments only.** Lattice-surgery windows have a different, larger graph. `windowed-surgery-decoding.md`
+  prices them with the same two models.
 - **Finite samples.** The 99.9th percentile rests on the top 0.1% of the windows of 50,000 shots; the maximum is
   the largest value seen, not a bound. The latency figures come from 49 blocks (48 of 1,024 shots and one of 848),
   about 1.9 s of chip time at d = 7. The windows of a block are correlated through the queue, so the latency tails rest

@@ -18,9 +18,10 @@
 // just-in-time schedule, joint model) rebuilt at every thread count; the ZZ shots again through run_surgery_decoders with
 // every surgery decoder (joint matching, union-find, two-pass correlated with a matching and with a union-find second
 // pass; the two-pass ones also with unfiltered hints, with four passes and with options per decoder), the operation
-// counts and model cycles of the two passes (run_correlated_profile), the fault sweeps of the two-pass decoders
-// (every single fault, and pairs of faults drawn in parallel), and an XX measurement through a routing strip decoded
-// jointly; and the trajectory emulator's sampled XEB (a double reduction).
+// counts and model cycles of the union-find decoders (run_correlated_profile, run_surgery_uf_profile), the fault sweeps
+// of the two-pass decoders (every single fault, and pairs of faults drawn in parallel), a ZZ measurement through a bus (a
+// route with bends), and an XX measurement through a routing strip decoded jointly; and the trajectory emulator's
+// sampled XEB (a double reduction).
 #include "qpuforge/qpuforge.hpp"
 #include <cstdio>
 #include <cstring>
@@ -245,6 +246,19 @@ static std::string surgery_decoders_line(SurgerySetup& setup) {
     return out + " ";
 }
 
+// the union-find cost profile: every histogram, value by value
+static std::string surgery_profile_line(const SurgerySetup& setup) {
+    const auto P = run_surgery_uf_profile(setup, 3000, 37, {UFCostModel::serial_bram(), UFCostModel::parallel_growth()});
+    std::uint64_t h = 1469598103934665603ULL;
+    auto mix = [&](long v) { for (int k = 0; k < 8; ++k) { h ^= (std::uint64_t(v) >> (8 * k)) & 0xff; h *= 1099511628211ULL; } };
+    auto hist = [&](const SurgeryUFProfile::Hist& m) { mix(long(m.size())); for (const auto& [v, n] : m) { mix(v); mix(n); } };
+    for (const auto* v : {&P.joint_counts, &P.pass1_counts, &P.pass2_counts, &P.joint_cycles, &P.corr_cycles, &P.joint_stream, &P.corr_stream})
+        for (const auto& m : *v) hist(m);
+    hist(P.reweights);
+    char b[32]; std::snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
+    return "ufprof=" + std::to_string(P.joint_any_errors) + "/" + std::to_string(P.corr_any_errors) + "/" + b + " ";
+}
+
 static std::string surgery_digest() {
     // the chips are built once per process; the setups (fault enumeration, just-in-time schedule, decoders) and the
     // Monte Carlo are repeated per thread count. The ZZ measurement has three observables; the three-patch CNOT has
@@ -254,11 +268,18 @@ static std::string surgery_digest() {
     static const auto ccnot = surgery_chip_for(surgery_cnot(3, '0', '0'));
     // routing strip: XX through a strip of length 3 on Z-basis inputs (the conserved Z_A Z_B crosses the strip), joint decoder
     static const auto crouted = surgery_chip_for(surgery_parity(3, 'X', '0', '1', {}, 3));
+    // a route with bends: ZZ through a bus 3 deep below two side-by-side patches (one notched corner, weight-3 faces)
+    static const auto cbus = surgery_chip_for(surgery_parity_bus(3, 'Z', '0', '1', {}, 1, 3));
     auto zz = surgery_setup(*czz, true);
-    const auto cnot = surgery_setup(*ccnot), routed = surgery_setup(*crouted);
+    const auto cnot = surgery_setup(*ccnot), routed = surgery_setup(*crouted), bus = surgery_setup(*cbus);
     const auto rr = run_surgery_frame(routed, 3000, 31, SurgeryDecoder::Joint);
-    return surgery_setup_line(zz) + surgery_line("surgery", zz) + surgery_decoders_line(zz) + surgery_setup_line(cnot) + surgery_line("cnot", cnot) +
-           surgery_setup_line(routed) + "strip=" + std::to_string(rr.errors[0]) + "/" + std::to_string(rr.any_errors) + "/" + hex(rr.mean_defects) + " ";
+    const auto rb = run_surgery_frame(bus, 3000, 41, SurgeryDecoder::Joint);
+    std::string sb = "bus=";
+    for (long e : rb.errors) sb += std::to_string(e) + ",";
+    sb += std::to_string(rb.any_errors) + "/" + hex(rb.mean_defects) + " ";
+    return surgery_setup_line(zz) + surgery_line("surgery", zz) + surgery_decoders_line(zz) + surgery_profile_line(zz) + surgery_setup_line(cnot) +
+           surgery_line("cnot", cnot) + surgery_setup_line(routed) + "strip=" + std::to_string(rr.errors[0]) + "/" + std::to_string(rr.any_errors) + "/" +
+           hex(rr.mean_defects) + " " + surgery_setup_line(bus) + sb;
 }
 
 static std::string digest() { return frame_digest() + surgery_digest() + xeb_digest(); }

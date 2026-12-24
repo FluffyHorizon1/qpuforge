@@ -185,10 +185,15 @@ the chip in the same data file.
   adjacent d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines, and 169 qubits with a strip of 7; a
   CNOT needs a third patch, 169 to 289 qubits and 672 to 1156 lines. The 8-frequency plan and the existing 16 CZ
   calibrations cover every lattice with no frequency collision. In the fabrication Monte Carlo 96–100 % of the chips
-  are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 66–91 % at 2 % (as fabricated), the
-  larger lattices lower. Still open: a layout and control-line routing for these chips (none exists), routes with
-  bends, real-time feed-forward of the corrections, and a correlated decoder in real time: the two union-find passes
-  decode whole experiments, and running both in the windows of the streaming decoder is not built.
+  are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 58–91 % at 2 % (as fabricated), the
+  larger lattices lower. Also simulated: the two union-find passes with unfiltered hints on the parallel-growth cost
+  model of the streaming decoder, where each of the 1,600,000 shots of the surgery study's decoder comparison is decoded
+  within 4.84 µs of its last round (a model of a design; nothing synthesised); the circuit-level fault distance of every decoded observable; and routes with bends, an
+  S between offset patches and a U bus along two patches, with the CZ orders in the route chosen by a model of hook
+  errors: an S band only d deep keeps the full distance, a U bus must be 2d − 1 deep. Still open: a layout and
+  control-line routing for these chips (none exists), the CNOT through bent routes and a router for more patches, a U at
+  full distance with a bus d deep, windowed decoding of surgery operations, a synthesis of the decoder, and real-time
+  feed-forward of the corrections.
 - Real-time decoding at < 1 µs per round: FPGA first, then an ASIC. The exact software decoder is the reference.
   Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)

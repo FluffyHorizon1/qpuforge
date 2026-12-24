@@ -148,7 +148,7 @@ the review does not use; what is still open is named in each item:
   the same number of rounds; with strips of 7 the CNOT is wrong in 1.09 % of runs. Two adjacent d = 5 patches need 109 qubits and 432 lines, the three patches of a CNOT 169
   to 289 qubits; the 8-frequency plan and the 16 CZ calibrations of this chip cover them without a frequency
   collision. Open: a layout and control-line routing for the patches and their routing region (only the qubit and line
-  count exists), routes with bends, real-time feed-forward of the corrections.
+  count exists), the CNOT through bent routes and a router for more patches, real-time feed-forward of the corrections.
 - **Leakage-aware decoding.** Implemented (`HeraldSpec`, `qpuforge qec --herald`,
   `../../docs/design/heralded-leakage.md`): three-state readout heralds a leaked measure qubit and the matching is
   re-weighted. At d = 7 with the leakage-removing reset and exact matching, heralds lower the logical error by 10 % at

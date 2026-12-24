@@ -122,6 +122,12 @@ qpuforge_cli_test(bad_circuit_file "error: qasm: h takes 1 qubit, got 2 in 'h q\
 qpuforge_cli_test(repeated_option "qpuforge run: option '--traj' given more than once" run ${CLI_CHIP} ghz:3 --traj 2 --traj 3)
 qpuforge_cli_test(extra_argument "qpuforge analyze: unexpected argument 'extra.json'" analyze ${CLI_CHIP} extra.json)
 qpuforge_cli_test(missing_argument "qpuforge run: missing <circuit>" run ${CLI_CHIP})
+# (tests/data/reuse_qubit.qasm resets a qubit after its measurement and uses it again)
+qpuforge_cli_test(run_reused_qubit "no state fidelity: the circuit resets a qubit or uses one again after its measurement\n  40 shots, one per trajectory\n  top outcomes:"
+  run ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/reuse_qubit.qasm --traj 40)
+qpuforge_cli_test(budget_reused_qubit "error: budget: no state fidelity to split up: the circuit resets a qubit or uses one again after its measurement"
+  budget ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/reuse_qubit.qasm --traj 40)
+qpuforge_cli_test(circuit_too_wide "error: circuit needs 2147483648 qubits, chip has 17" run ${CLI_CHIP} bv:2147483647)
 qpuforge_cli_test(preset_takes_only_distance "qpuforge new: --name cannot be combined with --preset" new ${CLI_OUT}.json --preset alpha1 --name X)
 qpuforge_cli_test(burst_options_need_bursts "qpuforge qec: --burst-rate needs --bursts" qec ${CLI_CHIP} --burst-rate 1)
 qpuforge_cli_test(veto_needs_bursts "qpuforge qec: --veto needs --bursts" qec ${CLI_CHIP} --veto)
@@ -214,13 +220,26 @@ set_tests_properties(cli_ok_surgery cli_ok_surgery_zz cli_ok_surgery_xx PROPERTI
 qpuforge_cli_test(ok_surgery_routing "CNOT d=3 \\|\\+\\+> strips 3: 89 qubits, .*noiseless tableau check, 2 random branches: 0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
   surgery --op cnot --d 3 --input ++ --gap 3 --decoder joint --shots 0 --samples 2)
 set_tests_properties(cli_ok_surgery_routing PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+# routes with bends: an S (B shifted sideways, the band 3 deep) and a bus below two side-by-side patches
+qpuforge_cli_test(ok_surgery_shift "ZZ measurement d=3 \\|00> strip 3 shift 4: 77 qubits, .*0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
+  surgery --op zz --d 3 --gap 3 --shift 4 --shots 0 --samples 2)
+qpuforge_cli_test(ok_surgery_bus "XX measurement d=3 \\|00> bus 3 \\(patches 1 apart\\): 75 qubits, .*0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
+  surgery --op xx --d 3 --input 00 --bus 3 --shots 0 --samples 2)
+set_tests_properties(cli_ok_surgery_shift cli_ok_surgery_bus PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+qpuforge_cli_test(surgery_odd_shift "qpuforge surgery: --shift expects an even shift from 0 to 30, got 3" surgery --gap 3 --shift 3 --shots 0)
+qpuforge_cli_test(surgery_shallow_bus "qpuforge surgery: --bus expects a depth from 3 to 15 \\(0: none\\), got 2" surgery --bus 2 --shots 0)
+qpuforge_cli_test(surgery_shift_and_bus "qpuforge surgery: --shift and --bus exclude each other" surgery --gap 3 --shift 2 --bus 3 --shots 0)
+qpuforge_cli_test(surgery_cnot_bus "qpuforge surgery: --shift and --bus apply to --op zz and xx only" surgery --op cnot --bus 3 --shots 0)
+qpuforge_cli_test(surgery_shallow_band "qpuforge surgery: a route with bends needs a band at least 3 deep \\(gap >= 3\\) \\(--op zz --input 00\\)"
+  surgery --shift 4 --shots 0)
 # runs that decode shots: every decoder choice once, and all of them on the same shots (in this order). They read a
 # copy of results/cz_cache.json (a full cache: nothing is calibrated and the copy is not rewritten).
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/results/cz_cache.json ${CLI_OUT}_surgery_cz_cache.json COPYONLY)
 qpuforge_cli_test(ok_surgery_decoders_all
   "ZZ measurement d=3 \\|00>.*prepared just in time.*correlated edge pairs; hints filtered.*decoder: separate matching.*any observable wrong.*decoder: joint matching.*decoder: separate union-find.*decoder: joint union-find.*decoder: correlated joint matching.*decoder: correlated joint union-find.*against separate matching on the same shots"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder all --cache ${CLI_OUT}_surgery_cz_cache.json)
-foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching")
+foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching"
+             "correlated-uf:correlated joint union-find")
   string(REPLACE ":" ";" parts ${pair})
   list(GET parts 0 choice)
   list(GET parts 1 name)
@@ -389,7 +408,7 @@ set(QPUFORGE_TESTS
   "leakage_frame:qec" "calibrated_noise_plumbing:qec" "layout:layout" "layout_geometry:layout" "layout_checks:layout" "layout_presets:layout" "json_rfc:unit" "json_depth:unit" "gds_write:layout"
   "matching:qec" "fault_enumeration:qec" "memory_bases:qec" "bursts:qec" "characterisation:qec" "designs_v04:physics"
   "union_find:qec" "heralds:qec" "impact_veto:qec" "streaming_uf:qec" "herald_weights:qec" "dqlr_herald:qec" "leak_prior:qec" "stream_ops:qec" "parallel_windows:qec"
-  "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec" "correlated_uf:qec")
+  "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec" "surgery_bends:qec" "correlated_uf:qec")
 # fast unit groups for the serialisation layers (JSON parser/writer + design files, GDSII stream writer)
 list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")
 # forge.materials.v0 sidecar reader (atomforge -> qpuforge, docs/DATA_CONTRACT.md); fixtures in tests/data
@@ -674,7 +693,7 @@ endif()
 # job excludes it, and sanitizers-nightly runs it. Regular jobs run `ctest -LE smoke`, so `slow`
 # does not drop the full measure there.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
-             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
+             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint surgery_bends
              APPEND PROPERTY LABELS slow)
 if(TEST gate_lines_measure)
   set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)

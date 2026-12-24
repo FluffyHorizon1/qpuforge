@@ -166,6 +166,7 @@ inline FrameProgram build_frame_program(const Compiled& prog, const NoiseModel& 
     //  * coherent ZZ windows: conditional phases commute with CZ and RZ, so each pair's phase is accumulated until a
     //    non-commuting op (SX, X, MEASURE, RESET) on either qubit and only then Pauli-twirled. A spectator known to be
     //    in |0> makes the phase vanish; one known in |1> turns it into a Z rotation of its partner.
+    emu_detail::require_cbits("build_frame_program", prog);
     FrameProgram F;
     const auto sim = sim_index(prog);
     {   // the model has to fit the chip in what is read below
@@ -252,7 +253,7 @@ inline FrameProgram build_frame_program(const Compiled& prog, const NoiseModel& 
                     busy.push_back({std::min(o.a, o.b), std::max(o.a, o.b)});
                 break;
             case Op::MEASURE:
-                o.cbit = g.cbit;
+                o.cbit = g.cbit >= 0 ? g.cbit : F.nclbits++;   // -1: a measurement that is not recorded gets a bit of its own
                 if (noisy && nm.readout) {
                     const int ref = (g.cbit >= 0 && std::size_t(g.cbit) < reference.size()) ? reference[std::size_t(g.cbit)] : -1;
                     const double p01 = nm.ro01[std::size_t(g.q[0])], p10 = nm.ro10[std::size_t(g.q[0])];

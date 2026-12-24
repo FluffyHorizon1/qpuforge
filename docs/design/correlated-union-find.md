@@ -319,21 +319,21 @@ These are whole-experiment decodes. A real-time decoder would work in windows, a
 
 ## Relation to the decoder of PR #95
 
-PR #95 (lattice surgery: routes with bends, a cost model; open when this was written) adds a decoder with the same
-name, `SurgeryDecoder::CorrelatedUF`, and the same option, `--decoder correlated-uf`. It is the decoder of this note
-with unfiltered hints: two union-find passes, with every edge that the first correction names lowered as if on its
-own. What is said above about single faults at d = 3 applies to it. The two were written independently and run the
-same shots: at its 16 operations the failures of the four decoders they share agree in all 64 cases, and so do the
-cycles of the one-pass decoder at the 4 operations priced in both (24 figures).
+PR #95 (lattice surgery: routes with bends, a cost model) added two union-find passes under the same name,
+`SurgeryDecoder::CorrelatedUF`, with every edge that the first correction names lowered as if on its own: the decoder of
+this note with unfiltered hints. What is said above about single faults at d = 3 applies to it. The two were written
+independently and run the same shots: at its 16 operations the failures of the four decoders they share agree in all 64
+cases, and so do the cycles of the one-pass decoder at the 4 operations priced in both (24 figures).
 
-Two definitions differ.
+`CorrelatedUF` now applies the three rules unless it is given `CorrelatedOptions::unfiltered()` (`--hints unfiltered`).
+The correlated figures of `lattice-surgery.md` and `results/surgery_study.txt` are for unfiltered hints, and so is
+`run_surgery_uf_profile`, the cost profile of PR #95.
 
-- **The default.** `CorrelatedUF` applies the three rules here and none there. `CorrelatedOptions::unfiltered()` and
-  `--hints unfiltered` are its decoder, and its failures are the "unfiltered" columns of this study.
-- **The price of the hint transfer.** `run_surgery_uf_profile` of PR #95 charges one cycle per table entry on both
-  hardware models. `UFCostModel::hint_cycles` charges the pipeline fill, each row and each pair, and on the serial
-  design each pair let through, because the rules have to look up both ends of an edge. The passes themselves are
-  counted and priced alike, except that a shot without defects of the decoded type runs no first pass here.
+That profile and `run_correlated_profile` price the hint transfer differently. `run_surgery_uf_profile` charges one
+cycle per table entry on both hardware models. `UFCostModel::hint_cycles` charges the pipeline fill, each row and each
+pair, and on the serial design each pair let through, because the rules have to look up both ends of an edge. The passes
+themselves are counted and priced alike, except that a shot without defects of the decoded type runs no first pass in
+`run_correlated_profile`.
 
 ## Verification
 

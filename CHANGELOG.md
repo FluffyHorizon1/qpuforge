@@ -552,6 +552,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that a wrong value would fail.
 
 ### Changed
+- **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
+  PATH, the GPU job now fails with an error instead of emitting a notice and exiting 0. The only skip left is the missing
+  CUDA device. Every `actions/checkout` step in `gpu.yml` and `ci.yml` now sets `persist-credentials: false`.
 - `qpuforge qec --decoder uf-parallel`: commit, buffer and gap default to the chip's code distance (they were 3 rounds
   each), as in the papers the layout follows. Shorter buffers cost failures at d = 7: 27 and 21 with buffers of 2 and
   4 rounds, against 19 with 7 and 18 for batch union-find (`results/parallel_window_study.txt` §1, 10,000 shots). The

@@ -535,6 +535,49 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
   correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
   defect could be left. Graphs with measurement errors only are still refused.
+- Compiler: the default layout no longer strands the tail of a chain. `compile()` placed the logical qubits greedily
+  from the chip's centre and nowhere else, which lays a chain out towards one edge and leaves its last qubits on the far
+  side: GHZ-5 on a five-qubit line took 3 SWAPs where the identity layout takes none, GHZ-n on a line of n qubits n - 2
+  from n = 4 on. The default now keeps the centre placement when the router needs no SWAP for it; otherwise it also
+  routes the identity layout and the greedy placement from every other physical qubit and takes the first of them all
+  with the fewest SWAPs, so it never takes more SWAPs than the centre placement or the identity. A circuit that fits one
+  piece of a chip in two pieces now compiles (both of those layouts put it across the gap). The search counts SWAPs and
+  nothing else, not the noise, the length of the schedule or the number of qubits to simulate: with fewer SWAPs the
+  schedule is usually shorter but can be longer, much longer where one coupler of the chip is much weaker than the
+  others and the circuit now runs across it. The circuit can also touch more physical qubits than before, or fewer
+  (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and whether it
+  fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement needs no
+  SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work limit
+  keeps it to every k-th qubit as a seed. If none of those can be routed, which happens on a chip in pieces, the others
+  are tried up to the first that can. The gates are read once for the whole search, so the gates on one qubit, of which
+  a circuit can have millions, are not gone through again for every candidate. Nineteen checks in `compiler`.
+
+  What moves: GHZ-n on a line of n qubits takes no SWAP; a GHZ state across the whole chip takes 3 SWAPs instead of 5 on
+  the 17-qubit presets, 9 instead of 13 on Beta-1 and 11 instead of 19 on Gamma-1; QFT-6 takes 12 instead of 13 on the
+  3×3 chip of the design study and 10 instead of 13 on the presets; the 48 random circuits of the `compiler` test take 7
+  to 14 % fewer. `qpuforge run` and `qpuforge budget` therefore print other figures for circuits that are not native to
+  the chip. No review, decoder or surgery number moves: those circuits are compiled with the trivial layout. Regenerated:
+  - `results/design_study.{csv,txt}`, which moves in its QFT-6 column only. On the tunable-coupler chip the
+    300-trajectory estimate goes 0.757 → 0.745 with a standard error of 0.023 on each, while the exact density-matrix
+    fidelity of the two compiled circuits goes 0.752 → 0.764. On the fixed-coupling chips both circuits use the same six
+    qubits; which logical qubit sits where, and when, then decides more than the one SWAP, because the ZZ interaction is
+    always on (exact: 0.014 → 0.009 at g = 6 MHz, 0.018 → 0.048 at 8 MHz, against 0.016 for a fully mixed state). The CSV
+    now quotes the variant name that contains a comma: that row had 13 fields under a header of 12.
+  - `results/run_ghz5_{tunable,fixed}.txt` (`qpuforge run` of GHZ-5 on a 3×3 chip): no SWAP instead of one, state fidelity
+    0.961 → 0.977 with tunable couplers and 0.848 → 0.942 with fixed ones. They now have a row in
+    `results/PROVENANCE.md`, and the fast tier of `tools/check_reproducibility.py` regenerates them.
+- Device model: a fixed coupling without capacitance (`"C_fF": 0`, one way to write a dead coupler in a chip file) is
+  no coupler any more. It counted as one whose CZ never ends or, where the rest of the capacitance network leaves the
+  pair a stray coupling, takes milliseconds or longer. Circuits were laid out across it, the mean CZ error of the
+  report was infinite or above 1, and a distance-3 memory experiment gave a logical error rate as if the gate worked.
+  `analyze` now names the pair in the warnings and does not count it as designed: circuits go around it, `compile()`
+  throws where nothing leads around it, and a memory experiment that needs it is refused. On chips with tunable
+  couplers nothing changes; there the coupler element carries the gate. No committed design has such a coupling. Three
+  checks in `compiler` (26 in the group).
+- Emulator: with more than 64 OpenMP threads `run()` could lose shots, crash or hang. It kept the counts in 64 maps, and
+  two threads whose numbers are 64 apart wrote into the same one: with 160 threads on four cores 3 of 12 runs of 600,000
+  shots reported fewer. Each trajectory now counts its own shots and adds them under a lock, so no storage is sized by a
+  number of threads. Up to 64 threads the results are the same as before. One check in `xeb`.
 - CLI: `qpuforge qec --herald --herald-weights derived --bursts --veto` stopped with exit status 2, because the setup of
   the veto runs had no herald model. The memory runs and the veto now make their setups in one place.
 - `test_determinism`: the per-shot record of the run with derived herald weights was hashed in the same expression as the
@@ -749,6 +792,20 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `compiler.hpp`. **Behaviour change:** `compile()` with the default layout (`CompileOptions::layout == "auto"`) returns
+  a different `layout_initial`, and with it different SWAPs, schedule, number of simulated qubits and fidelity, wherever
+  the identity or the greedy placement from another physical qubit needs fewer SWAPs than the placement from the chip's
+  centre. A circuit that the centre placement routes without a SWAP compiles exactly as before, and `"trivial"` and
+  `"manual"` are unchanged. New in `compile_detail`: `chip_centre`; `greedy_layout(nl, gates, G, seed)`, the former
+  `auto_layout` with the seed as a parameter (from `chip_centre(G)`, with the gates that `lower()` returns, it is the old
+  default and can be passed as a manual layout); `bring_together`, the router's rule; `routed_swaps`; `auto_layout` is now
+  the search and has an optional `work_limit`; `layout_candidate_work`; `interactions`, what the search keeps of the
+  gates. `ChipGraph::connected(a, b)`.
+- `emulator.hpp`. **Behaviour change:** where several outcomes of a circuit that is measured at its end are equally likely
+  (to one part in 10⁹), `RunResult::ideal_top` is the first of them as a bit string, and `p_ideal_top` is how often that
+  one was sampled. It was the one that a hash map listed first, so what `qpuforge run` prints for a GHZ state depended on
+  the standard library: 11111 for GHZ-5 with libstdc++, now 00000. `results/run_ghz5_{tunable,fixed}.txt` change in that
+  line and in the run time. One check in `xeb`.
 - `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
   `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
   `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.

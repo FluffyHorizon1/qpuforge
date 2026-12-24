@@ -25,6 +25,7 @@ struct ChipGraph {
         }
     }
     bool adjacent(int a, int b) const { for (int v : adj[a]) if (v == b) return true; return false; }
+    bool connected(int a, int b) const { return dist[a][b] < (1 << 28); }   // some path joins a and b (after finalize)
     std::vector<int> path(int a, int b) const {      // shortest path a -> b
         std::vector<int> p{a};
         while (a != b) {
@@ -139,18 +140,46 @@ inline std::vector<Gate> lower(const Circuit& C, std::vector<std::pair<int, int>
     return lower(C, meas, dynamic);
 }
 
-inline std::vector<int> auto_layout(int nl, const std::vector<Gate>& gs, const ChipGraph& G) {
-    std::vector<std::vector<double>> w(nl, std::vector<double>(nl, 0));
-    for (const auto& g : gs) if (g.q.size() == 2) { w[g.q[0]][g.q[1]] += 1; w[g.q[1]][g.q[0]] += 1; }
-    std::vector<double> tot(nl, 0);
-    for (int i = 0; i < nl; ++i) for (int j = 0; j < nl; ++j) tot[i] += w[i][j];
-    std::vector<int> l2p(nl, -1), used(G.n, 0);
-    // centre of the chip graph: min eccentricity, then max degree
+// centre of the chip graph: min eccentricity, then max degree
+inline int chip_centre(const ChipGraph& G) {
     int centre = 0; int best_ecc = 1 << 30;
     for (int p = 0; p < G.n; ++p) {
         int ecc = 0; for (int q = 0; q < G.n; ++q) ecc = std::max(ecc, G.dist[p][q]);
         if (ecc < best_ecc || (ecc == best_ecc && G.adj[p].size() > G.adj[centre].size())) { best_ecc = ecc; centre = p; }
     }
+    return centre;
+}
+
+// What the placement and the router read from the lowered gates gs, taken out of them in one pass. The layout search
+// goes through this for every candidate, not through the gates again: a gate on one qubit moves neither the placement
+// nor the SWAP count, and a circuit may have millions of them.
+struct Interactions {
+    std::vector<std::vector<double>> w;       // w[a][b]: the two-qubit gates on the logical qubits a and b
+    std::vector<double> tot;                  // tot[a]: the two-qubit gates on a
+    std::vector<std::pair<int, int>> pairs;   // the qubits the router brings together, gate by gate in program order
+    long n2q{0};                              // the two-qubit gates
+};
+inline Interactions interactions(int nl, const std::vector<Gate>& gs) {
+    Interactions I;
+    I.w.assign(nl, std::vector<double>(nl, 0));
+    I.tot.assign(nl, 0);
+    for (const auto& g : gs) {
+        if (g.q.size() < 2) continue;
+        I.pairs.push_back({g.q[0], g.q[1]});   // as the router: the first two qubits of every gate on more than one
+        if (g.q.size() == 2) { I.w[g.q[0]][g.q[1]] += 1; I.w[g.q[1]][g.q[0]] += 1; ++I.n2q; }
+    }
+    for (int i = 0; i < nl; ++i) for (int j = 0; j < nl; ++j) I.tot[i] += I.w[i][j];
+    return I;
+}
+
+// Greedy placement from one physical qubit, the seed: the logical qubits in the order of their interaction with those
+// already placed, each on the free physical qubit nearest to its partners. The first goes on the seed, and ties lean
+// towards it.
+inline std::vector<int> greedy_layout(const Interactions& I, const ChipGraph& G, int seed) {
+    const auto& w = I.w;
+    const auto& tot = I.tot;
+    const int nl = int(w.size());
+    std::vector<int> l2p(nl, -1), used(G.n, 0);
     std::vector<int> placed;
     for (int step = 0; step < nl; ++step) {
         int l = -1; double bw = -1;
@@ -164,12 +193,12 @@ inline std::vector<int> auto_layout(int nl, const std::vector<Gate>& gs, const C
         for (int p = 0; p < G.n; ++p) {
             if (used[p]) continue;
             double cost = 0;
-            if (placed.empty()) cost = G.dist[centre][p];
+            if (placed.empty()) cost = G.dist[seed][p];
             else {
                 double ws = 0;
                 for (int m : placed) { cost += w[l][m] * G.dist[p][l2p[m]]; ws += w[l][m]; }
                 if (ws == 0) { cost = 0; for (int m : placed) cost += G.dist[p][l2p[m]]; }
-                else cost += 1e-3 * G.dist[centre][p];
+                else cost += 1e-3 * G.dist[seed][p];
             }
             if (cost < bc) { bc = cost; bp = p; }
         }
@@ -177,6 +206,96 @@ inline std::vector<int> auto_layout(int nl, const std::vector<Gate>& gs, const C
     }
     return l2p;
 }
+inline std::vector<int> greedy_layout(int nl, const std::vector<Gate>& gs, const ChipGraph& G, int seed) { return greedy_layout(interactions(nl, gs), G, seed); }
+
+// The router's rule, shared by compile() and by the layout search: while the two qubits of a gate are not neighbours,
+// the first changes places with the next qubit on a shortest path to the second. swapped(pa, pb) is called for each
+// SWAP, before the two maps are updated.
+template <class OnSwap>
+inline void bring_together(const ChipGraph& G, std::vector<int>& l2p, std::vector<int>& p2l, int la, int lb, OnSwap&& swapped) {
+    while (G.dist[l2p[la]][l2p[lb]] > 1) {
+        const auto p = G.path(l2p[la], l2p[lb]);
+        const int pa = p[0], pb = p[1];
+        swapped(pa, pb);
+        const int a = p2l[pa], b = p2l[pb];
+        p2l[pa] = b; p2l[pb] = a;
+        if (a >= 0) l2p[a] = pb;
+        if (b >= 0) l2p[b] = pa;
+    }
+}
+
+// SWAPs the router inserts from the layout l2p for the lowered gates gs, or for what interactions() kept of them; -1 if
+// a gate's two qubits sit on parts of the chip that no path joins (compile() then throws)
+inline long routed_swaps(const Interactions& I, const ChipGraph& G, std::vector<int> l2p) {
+    std::vector<int> p2l(std::size_t(G.n), -1);
+    for (std::size_t l = 0; l < l2p.size(); ++l) p2l[std::size_t(l2p[l])] = int(l);
+    long n = 0;
+    for (const auto& [la, lb] : I.pairs) {
+        if (!G.connected(l2p[la], l2p[lb])) return -1;
+        bring_together(G, l2p, p2l, la, lb, [&](int, int) { ++n; });
+    }
+    return n;
+}
+inline long routed_swaps(const std::vector<Gate>& gs, const ChipGraph& G, std::vector<int> l2p) {
+    const Interactions I = interactions(int(l2p.size()), gs);   // before l2p is handed on
+    return routed_swaps(I, G, std::move(l2p));
+}
+
+// Work of one candidate of the layout search, in steps of the placement's inner loop (about half a nanosecond each):
+// nl^2 n for the placement, and for routing it about 256 per two-qubit gate and per SWAP (measured on the presets:
+// 0.1 to 0.25 us per SWAP). swaps: the SWAPs a typical candidate needs, here those of the centre placement. n2q: the
+// two-qubit gates. Gates on one qubit do not count: no candidate reads them (Interactions).
+inline double layout_candidate_work(int nl, long n2q, const ChipGraph& G, long swaps) {
+    return double(nl) * nl * G.n + 256.0 * double(n2q + std::max(0L, swaps));
+}
+inline double layout_candidate_work(int nl, const std::vector<Gate>& gs, const ChipGraph& G, long swaps) {
+    long n2q = 0;
+    for (const auto& g : gs) n2q += g.q.size() == 2;
+    return layout_candidate_work(nl, n2q, G, swaps);
+}
+
+// The layout compile() uses unless told otherwise. The greedy placement from the chip's centre comes first and is kept if
+// the router needs no SWAP for it. Otherwise the identity layout and the placements from the other physical qubits are
+// routed as well, and the first of them all with the fewest SWAPs is taken. From the centre alone the placement lays a
+// chain out towards one edge and strands its tail on the far side: GHZ-5 on a five-qubit line took 3 SWAPs where the
+// identity needs none. Where a candidate from every qubit would cost more than about work_limit steps
+// (layout_candidate_work for each; the default is about a second), every k-th qubit is a seed. On a chip in several
+// pieces these seeds can all lie where the circuit does not fit. So if no candidate routes, the qubits that were passed
+// over are seeds too, in ascending order up to the first whose placement routes; the limit does not hold for this part
+// of the search. Where neither the identity nor the placement from any qubit routes, the placement from the centre is
+// returned, and compile() throws.
+inline std::vector<int> auto_layout(const Interactions& I, const ChipGraph& G, double work_limit = 2e9) {
+    const int nl = int(I.w.size()), centre = chip_centre(G);
+    std::vector<int> best = greedy_layout(I, G, centre);
+    long best_swaps = routed_swaps(I, G, best);
+    if (best_swaps == 0) return best;
+    const double all_seeds = layout_candidate_work(nl, I.n2q, G, best_swaps) * G.n;
+    auto consider = [&](std::vector<int> l2p) {
+        const long k = routed_swaps(I, G, l2p);
+        if (k >= 0 && (best_swaps < 0 || k < best_swaps)) { best = std::move(l2p); best_swaps = k; }
+    };
+    std::vector<int> identity(nl);
+    std::iota(identity.begin(), identity.end(), 0);
+    consider(std::move(identity));
+    // The placement puts the logical qubit with the most two-qubit gates on the seed. Everything that interacts with it,
+    // directly or through others, has to be on the seed's piece of the chip, so a seed on a smaller piece is no candidate.
+    std::vector<int> group{int(std::max_element(I.tot.begin(), I.tot.end()) - I.tot.begin())}, in_group(std::size_t(nl), 0);
+    in_group[std::size_t(group[0])] = 1;
+    for (std::size_t k = 0; k < group.size(); ++k)
+        for (int l = 0; l < nl; ++l) if (!in_group[std::size_t(l)] && I.w[std::size_t(group[k])][std::size_t(l)] > 0) { in_group[std::size_t(l)] = 1; group.push_back(l); }
+    auto try_seed = [&](int seed) {
+        std::size_t room = 0;
+        for (int q = 0; q < G.n; ++q) room += G.connected(seed, q);
+        if (seed != centre && room >= group.size()) consider(greedy_layout(I, G, seed));
+    };
+    int stride = 1;
+    if (all_seeds > work_limit) stride = work_limit > 0 ? int(std::min(double(G.n), std::ceil(all_seeds / work_limit))) : G.n;
+    stride = std::max(1, stride);
+    for (int seed = 0; seed < G.n && best_swaps != 0; seed += stride) try_seed(seed);
+    for (int seed = 0; seed < G.n && best_swaps < 0; ++seed) if (seed % stride != 0) try_seed(seed);   // nothing routes yet
+    return best;
+}
+inline std::vector<int> auto_layout(int nl, const std::vector<Gate>& gs, const ChipGraph& G, double work_limit = 2e9) { return auto_layout(interactions(nl, gs), G, work_limit); }
 } // namespace compile_detail
 
 inline Compiled compile(const Circuit& C, const ChipGraph& G, const CompileOptions& opt = {}) {
@@ -211,24 +330,17 @@ inline Compiled compile(const Circuit& C, const ChipGraph& G, const CompileOptio
     std::vector<Gate> phys;
     std::vector<int> touched(G.n, 0);
     for (int l = 0; l < C.n; ++l) touched[l2p[l]] = 1;
-    auto do_swap = [&](int pa, int pb) {
+    auto swapped = [&](int pa, int pb) {
         phys.push_back({Op::CX, {pa, pb}, {}, 0, -1, "cx"});
         phys.push_back({Op::CX, {pb, pa}, {}, 0, -1, "cx"});
         phys.push_back({Op::CX, {pa, pb}, {}, 0, -1, "cx"});
-        const int la = p2l[pa], lb = p2l[pb];
-        p2l[pa] = lb; p2l[pb] = la;
-        if (la >= 0) l2p[la] = pb;
-        if (lb >= 0) l2p[lb] = pa;
         touched[pa] = touched[pb] = 1;
         ++out.n_swaps;
     };
     for (const auto& g : lowered) {
         if (g.q.size() == 1) { phys.push_back({g.op, {l2p[g.q[0]]}, g.u, g.theta, g.cbit, g.name}); continue; }
         const int la = g.q[0], lb = g.q[1];
-        while (G.dist[l2p[la]][l2p[lb]] > 1) {
-            const auto p = G.path(l2p[la], l2p[lb]);
-            do_swap(p[0], p[1]);
-        }
+        bring_together(G, l2p, p2l, la, lb, swapped);
         phys.push_back({g.op, {l2p[la], l2p[lb]}, {}, 0, -1, g.name});
     }
     out.layout_final = l2p;

@@ -101,11 +101,72 @@ inline ChipGraph chip_graph(const ChipDesign& D, const ChipReport& R) {
     return G;
 }
 
+namespace emu_detail {
+// What a run asks of a NoiseModel: per-qubit vectors, and the pair maps whose qubits it looks up in the table of
+// simulated qubits (leak_cz: the qubit a pair's leakage sits on). It follows the switches of the model and of the run,
+// not the ops of the program.
+struct NoiseReads {
+    bool T1{false}, p_thermal{false}, Tphi{false}, P1_init{false}, readout{false};
+    bool zz{false}, exchange{false}, leak_cz{false};
+};
+
+// What execute() reads: the decoherence vectors of the channels that are on, the assignment errors when it writes a
+// classical record, and both pair maps (it walks them whether or not their channels are on).
+inline NoiseReads execute_reads(const NoiseModel& nm, bool noisy, bool record) {
+    NoiseReads r;
+    r.zz = r.exchange = true;
+    r.T1 = noisy && nm.T1;
+    r.p_thermal = r.T1 && nm.thermal;
+    r.Tphi = noisy && nm.Tphi;
+    r.readout = noisy && nm.readout && record;
+    return r;
+}
+
+// Throws std::invalid_argument if `nm` does not fit a chip of n_phys qubits in what a run asks for, as with a model made
+// for a chip of another size: the per-qubit vectors are indexed by physical qubit and the qubits of the pair maps index
+// a table of n_phys entries, both without a further check. Such a vector must have exactly one entry per physical qubit,
+// and such a pair map must name qubits of the chip (leak_cz: one of the pair as the qubit that leaks). What is not asked
+// for (the channel is off) is not looked at, so a model set by hand for one channel stays valid.
+inline void require_noise_model(const char* who, const NoiseModel& nm, std::size_t n_phys, const NoiseReads& reads) {
+    const auto fail = [&](const std::string& what) {
+        throw std::invalid_argument(std::string(who) + ": the noise model does not match the chip (" + what + ")");
+    };
+    const auto vec = [&](bool read, const std::vector<double>& v, const char* name) {
+        if (read && v.size() != n_phys)
+            fail(std::string(name) + " has " + std::to_string(v.size()) + " entries for " + std::to_string(n_phys) + " qubits");
+    };
+    vec(reads.T1, nm.T1_ns, "T1_ns");
+    vec(reads.p_thermal, nm.p_thermal, "p_thermal");
+    vec(reads.Tphi, nm.Tphi_ns, "Tphi_ns");
+    vec(reads.P1_init, nm.P1_init, "P1_init");
+    vec(reads.readout, nm.ro01, "ro01");
+    vec(reads.readout, nm.ro10, "ro10");
+    const auto qubit = [&](int q, const char* name) {
+        if (q < 0 || std::size_t(q) >= n_phys)
+            fail(std::string(name) + " names qubit " + std::to_string(q) + " of " + std::to_string(n_phys));
+    };
+    if (reads.zz)
+        for (const auto& kv : nm.zz_GHz) { qubit(kv.first.first, "zz_GHz"); qubit(kv.first.second, "zz_GHz"); }
+    if (reads.exchange)
+        for (const auto& kv : nm.exchange) { qubit(kv.first.first, "exchange"); qubit(kv.first.second, "exchange"); }
+    if (reads.leak_cz)
+        for (const auto& kv : nm.leak_cz) {
+            const int a = kv.first.first, b = kv.first.second, leaks = kv.second.first;
+            qubit(a, "leak_cz"); qubit(b, "leak_cz");
+            if (leaks != a && leaks != b) fail("leak_cz names qubit " + std::to_string(leaks) + " for the pair " + std::to_string(a) + "-" + std::to_string(b));
+        }
+}
+} // namespace emu_detail
+
 // Execute the schedule on a backend (StateVector with sampling, or DensityMatrix exactly).
 // sim[p] = simulation index of physical qubit p, or -1 if it is not simulated.
+// A noise model that does not fit the chip in what this run asks for is refused with std::invalid_argument
+// (emu_detail::require_noise_model). run(), run_records() and run_ghz_fidelity() check at least the same before their
+// parallel loops, so it cannot throw inside them.
 template <class B, class RNG>
 void execute(B& S, const Compiled& prog, const std::vector<int>& sim, const NoiseModel& nm, bool noisy, RNG& rng,
              std::vector<std::uint8_t>* record = nullptr) {
+    emu_detail::require_noise_model("execute", nm, sim.size(), emu_detail::execute_reads(nm, noisy, record != nullptr));
     std::uniform_real_distribution<double> U01(0, 1);
     const double p1 = 1.5 * nm.err_1q_ctrl, p2 = 1.25 * nm.err_2q_ctrl;   // Pauli prob from average infidelity
     std::vector<std::pair<std::pair<int, int>, double>> zz;                 // (sim pair, rate)
@@ -213,7 +274,8 @@ struct RunResult {
     double xeb{std::numeric_limits<double>::quiet_NaN()};       // linear XEB: 2^m <p_ideal(x)> - 1
     double xeb_ideal{std::numeric_limits<double>::quiet_NaN()}; // same quantity for a perfect device: 2^m sum p^2 - 1
     double xeb_norm{std::numeric_limits<double>::quiet_NaN()};  // xeb / xeb_ideal (fidelity estimator for small n)
-    double p_ideal_top{0};                  // probability of the most likely ideal outcome, measured noisily
+    double p_ideal_top{0};                  // probability of the most likely ideal outcome, measured noisily (of equally
+                                            // likely ones the first as a bit string; no meaning for a dynamic circuit)
     std::string ideal_top;
     long shots{0};
     std::map<std::string, long> counts;
@@ -240,8 +302,16 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
     const auto sim = sim_index(prog);
     const int n = int(prog.active.size());
     if (n > 28) throw std::runtime_error("too many active qubits for the statevector backend (" + std::to_string(n) + ")");
+    {   // before the parallel loops: the initial state, and the assignment errors of a record or of sampled shots
+        emu_detail::NoiseReads reads = emu_detail::execute_reads(nm, opt.noisy, prog.dynamic);
+        reads.P1_init = opt.noisy && nm.thermal;
+        reads.readout = opt.noisy && nm.readout && (prog.dynamic || (!prog.measures.empty() && opt.shots_per_traj > 0));
+        emu_detail::require_noise_model("run", nm, sim.size(), reads);
+    }
     R.n_sim = n; R.nclbits = prog.nclbits; R.duration_ns = prog.duration_ns;
     R.n_cz = prog.n_cz; R.n_pulses = prog.n_pulses; R.n_swaps = prog.n_swaps; R.depth = int(prog.moments.size());
+    const int nc = prog.nclbits;
+    if (nc > 64) throw std::runtime_error("run: the outcomes are counted over at most 64 classical bits, the circuit has " + std::to_string(nc));
 
     std::mt19937_64 rng0(opt.seed);
     StateVector ideal(n);
@@ -250,14 +320,14 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
     // measured bits: (sim qubit, cbit)
     std::vector<std::pair<int, int>> meas;
     for (auto [p, c] : prog.measures) meas.push_back({sim[p], c});
-    const int nc = prog.nclbits;
     auto cbits_of = [&](std::size_t idx) { std::uint64_t k = 0; for (auto [q, c] : meas) if ((idx >> q) & 1) k |= (1ULL << c); return k; };
 
     // ideal distribution over classical bits
     std::unordered_map<std::uint64_t, double> pideal;
     for (std::size_t i = 0; i < ideal.dim(); ++i) { const double p = std::norm(ideal.amps()[i]); if (p > 1e-15) pideal[cbits_of(i)] += p; }
-    double ptop = -1; std::uint64_t ktop = 0;
-    for (auto& [k, p] : pideal) if (p > ptop) { ptop = p; ktop = k; }
+    double ptop = 0; std::uint64_t ktop = ~0ULL;
+    for (const auto& kv : pideal) ptop = std::max(ptop, kv.second);
+    for (const auto& kv : pideal) if (kv.second > ptop * (1 - 1e-9)) ktop = std::min(ktop, kv.first);
     R.ideal_top = emu_detail::key_to_bits(ktop, nc);
 
     if (prog.dynamic) {
@@ -285,18 +355,16 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
     }
     const int T = opt.noisy ? std::max(1, opt.trajectories) : 1;
     std::vector<double> F(T, 0.0);
-    std::vector<std::unordered_map<std::uint64_t, long>> local_counts(64);
+    std::unordered_map<std::uint64_t, long> merged;   // counts of all trajectories, by key
     // XEB partial sums per trajectory (not per thread), added in trajectory order below: a per-thread double sum under
-    // schedule(dynamic) depends on the thread count and on timing. Counts are integers and need no such care.
+    // schedule(dynamic) depends on the thread count and on timing. Counts are integers and need no such care: each
+    // trajectory counts its own shots and adds them to `merged` under a lock, so that no storage is sized by a number
+    // of threads. The lock has a name of its own: an unnamed critical section shares one lock with every other unnamed
+    // one in the program, and a caller that ran run() inside one of its own would wait for itself.
     std::vector<double> xeb_sum(std::size_t(T), 0.0);
-    std::vector<long> shots_n(64, 0);
 
 #pragma omp parallel for schedule(dynamic, 1)
     for (int t = 0; t < T; ++t) {
-        int tid = 0;
-#ifdef _OPENMP
-        tid = omp_get_thread_num() % 64;
-#endif
         std::mt19937_64 rng(opt.seed * 1000003ULL + std::uint64_t(t) * 7919ULL + 17ULL);
         std::uniform_real_distribution<double> U(0, 1);
         StateVector psi(n);
@@ -308,6 +376,7 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
         F[t] = std::norm(ideal.inner(psi));
         if (meas.empty() || opt.shots_per_traj <= 0) continue;
         // sample shots from this trajectory
+        std::unordered_map<std::uint64_t, long> own;
         std::vector<double> cdf(psi.dim());
         double acc = 0;
         for (std::size_t i = 0; i < psi.dim(); ++i) { acc += std::norm(psi.amps()[i]); cdf[i] = acc; }
@@ -324,22 +393,21 @@ inline RunResult run(const Compiled& prog, const NoiseModel& nm, const RunOption
                 }
                 if (bit) key |= (1ULL << c);
             }
-            ++local_counts[tid][key];
-            ++shots_n[tid];
+            ++own[key];
             auto it = pideal.find(key);
             xeb_sum[std::size_t(t)] += (it == pideal.end()) ? 0.0 : it->second;
         }
+#pragma omp critical(qpuforge_run_counts)
+        for (const auto& kv : own) merged[kv.first] += kv.second;
     }
     double mean = 0; for (double f : F) mean += f; mean /= T;
     double var = 0; for (double f : F) var += (f - mean) * (f - mean);
     R.fidelity = mean;
     R.fidelity_sem = T > 1 ? std::sqrt(var / (T - 1) / T) : 0.0;
     double xs = 0; long ns = 0;
-    std::unordered_map<std::uint64_t, long> merged;
     for (double v : xeb_sum) xs += v;
-    for (int k = 0; k < 64; ++k) { ns += shots_n[k]; for (auto& [key, c] : local_counts[k]) merged[key] += c; }
+    for (auto& [key, c] : merged) { R.counts[emu_detail::key_to_bits(key, nc)] += c; ns += c; }
     R.shots = ns;
-    for (auto& [key, c] : merged) R.counts[emu_detail::key_to_bits(key, nc)] += c;
     if (ns > 0) {
         double p2 = 0; for (auto& kv : pideal) p2 += kv.second * kv.second;
         R.xeb = std::pow(2.0, double(meas.size())) * (xs / ns) - 1.0;
@@ -356,6 +424,11 @@ inline std::vector<std::vector<std::uint8_t>> run_records(const Compiled& prog, 
     const auto sim = sim_index(prog);
     const int n = int(prog.active.size());
     if (n > 28) throw std::runtime_error("too many active qubits for the statevector backend");
+    {
+        emu_detail::NoiseReads reads = emu_detail::execute_reads(nm, noisy, true);
+        reads.P1_init = noisy && nm.thermal;
+        emu_detail::require_noise_model("run_records", nm, sim.size(), reads);
+    }
     std::vector<std::vector<std::uint8_t>> recs(std::size_t(shots), std::vector<std::uint8_t>(std::size_t(std::max(prog.nclbits, 1)), 0));
 #pragma omp parallel for schedule(dynamic, 1)
     for (int t = 0; t < shots; ++t) {
@@ -377,8 +450,18 @@ struct GHZResult { double fidelity{0}, populations{0}, coherence{0}; };
 inline GHZResult run_ghz_fidelity(const Compiled& prog, const NoiseModel& nm, const std::vector<int>& logical_qubits, const RunOptions& opt = {}) {
     const auto sim = sim_index(prog);
     const int n = int(prog.active.size());
+    {
+        emu_detail::NoiseReads reads = emu_detail::execute_reads(nm, true, false);
+        reads.P1_init = nm.thermal;
+        emu_detail::require_noise_model("run_ghz_fidelity", nm, sim.size(), reads);
+    }
     std::size_t ones = 0;
-    for (int l : logical_qubits) ones |= std::size_t(1) << sim[prog.layout_final[l]];
+    if (n > 28) throw std::runtime_error("too many active qubits for the statevector backend (" + std::to_string(n) + ")");
+    for (int l : logical_qubits) {
+        if (l < 0 || std::size_t(l) >= prog.layout_final.size())
+            throw std::runtime_error("run_ghz_fidelity: logical qubit " + std::to_string(l) + ", the program has " + std::to_string(prog.layout_final.size()));
+        ones |= std::size_t(1) << sim[prog.layout_final[l]];
+    }
     const int T = std::max(1, opt.trajectories);
     std::vector<double> P0(T), P1(T); std::vector<cplx> C(T);
 #pragma omp parallel for schedule(dynamic, 1)
@@ -405,6 +488,11 @@ inline double run_density_fidelity(const Compiled& prog, const NoiseModel& nm) {
     const auto sim = sim_index(prog);
     const int n = int(prog.active.size());
     if (n > 10) throw std::runtime_error("density-matrix backend limited to 10 qubits");
+    {
+        emu_detail::NoiseReads reads = emu_detail::execute_reads(nm, true, false);
+        reads.P1_init = nm.thermal;
+        emu_detail::require_noise_model("run_density_fidelity", nm, sim.size(), reads);
+    }
     std::mt19937_64 rng(1);
     StateVector ideal(n);
     execute(ideal, prog, sim, nm, false, rng);
@@ -416,8 +504,23 @@ inline double run_density_fidelity(const Compiled& prog, const NoiseModel& nm) {
     return rho.fidelity(ideal);
 }
 
-// Direct (uncompiled) ideal simulation of a logical circuit — reference for compiler tests.
+// Direct (uncompiled) ideal simulation of a logical circuit — reference for compiler tests: the state before the final
+// measurements. A circuit that uses a qubit again after its measurement, or resets one after a gate on it, is refused: in
+// general it has no such state.
 inline StateVector simulate_logical(const Circuit& C) {
+    check_circuit(C);
+    if (C.n > 28) throw std::runtime_error("simulate_logical: a circuit on " + std::to_string(C.n) + " qubits, the statevector takes 28");
+    enum : char { fresh, used, measured };
+    std::vector<char> qubit(std::size_t(C.n), fresh);
+    for (const auto& g : C.gates) {
+        if (g.op == Op::BARRIER) continue;
+        for (int q : g.q) {
+            char& now = qubit[std::size_t(q)];
+            if (now == measured) throw std::runtime_error("simulate_logical: the circuit uses a qubit again after its measurement");
+            if (now == used && g.op == Op::RESET) throw std::runtime_error("simulate_logical: the circuit resets a qubit after a gate on it");
+            now = g.op == Op::MEASURE ? measured : g.op == Op::RESET ? fresh : used;
+        }
+    }
     StateVector s(C.n);
     for (const auto& g : C.gates) {
         switch (g.op) {
@@ -432,7 +535,7 @@ inline StateVector simulate_logical(const Circuit& C) {
             for (std::size_t i = 0; i < a.size(); ++i) if ((i & ma) && (i & mb) && !(i & mt)) std::swap(a[i], a[i | mt]);
             break;
         }
-        default: break;
+        default: break;   // no change of the state: a final measurement, a reset of a fresh qubit, a barrier
         }
     }
     return s;

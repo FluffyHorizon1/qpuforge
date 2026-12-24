@@ -207,13 +207,6 @@ def test_masking():
         return fail("JSON files that differ in eps were treated as equal")
     if module.compare_files("json exact", a, b, "exact"):
         return fail("exact mode masked a runtime_s difference")
-    ta = os.path.join(DATA, "text_a.txt")
-    tb = os.path.join(DATA, "text_b_masked.txt")
-    tu = os.path.join(DATA, "text_b_unmasked.txt")
-    if not module.compare_files("text review-time masked", ta, tb):
-        return fail("text files that differ only in the review-complete line did not match")
-    if module.compare_files("text logical unmasked", ta, tu):
-        return fail("text files that differ in the logical-error line were treated as equal")
     # Rows of the surgery study from two runs: the second row's decode time gains a digit, so its column loses a space.
     sa = os.path.join(DATA, "a_surgery_study.txt")
     sb = os.path.join(DATA, "b_masked_surgery_study.txt")
@@ -222,10 +215,15 @@ def test_masking():
         return fail("surgery study rows that differ only in decode times and runtime did not match")
     if module.compare_files("surgery error count unmasked", sb, su):
         return fail("surgery study rows that differ in an error count were treated as equal")
-    print(
-        "masking: runtime_s, review-complete lines and the surgery study's decode times masked; "
-        "eps, logical-error lines and the surgery study's error counts not"
-    )
+    print("masking: the surgery study's decode times masked, its error counts not")
+    ta = os.path.join(DATA, "text_a.txt")
+    tb = os.path.join(DATA, "text_b_masked.txt")
+    tu = os.path.join(DATA, "text_b_unmasked.txt")
+    if not module.compare_files("text review-time masked", ta, tb):
+        return fail("text files that differ only in the review-complete line and the time of a run did not match")
+    if module.compare_files("text logical unmasked", ta, tu):
+        return fail("text files that differ in the logical-error line were treated as equal")
+    print("masking: runtime_s, review-complete lines and the time of a run masked; eps and logical-error lines not")
     return 0
 
 

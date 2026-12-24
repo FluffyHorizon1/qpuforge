@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -20,8 +21,18 @@
 #include <numeric>
 #include <set>
 #include <sstream>
+#include <tuple>
+
+#ifndef QPUFORGE_SOURCE_DIR
+#define QPUFORGE_SOURCE_DIR "."
+#endif
 
 using namespace qpuforge;
+// For LeakSanitizer (the asan+ubsan job with clang): LLVM's OpenMP runtime does not free what it holds for a team of
+// threads when a larger team follows, as in the check of run() with 160 threads. Any OpenMP program shows it. Only what
+// the runtime allocates for itself is left out; a leak of the library or of a test is still reported.
+extern "C" const char* __lsan_default_suppressions() { return "leak:___kmp_allocate\n"; }
+
 static int g_fail = 0, g_pass = 0;
 #define CHECK(cond, ...) do { if (cond) { ++g_pass; } else { ++g_fail; std::printf("  FAIL %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
@@ -183,6 +194,10 @@ static void test_zz_and_inverse_design() {
         CHECK(std::abs(p.zz_kHz - p.zz_pert_kHz) / std::abs(p.zz_pert_kHz) < 0.15, "ZZ exact vs perturbative");
         CHECK(std::abs(R.q[0].f01 - 5.4) < 1e-3 && std::abs(R.q[1].f01 - 4.8) < 1e-3, "inverse design f01 (%.4f, %.4f)", R.q[0].f01, R.q[1].f01);
         CHECK(std::abs(R.q[0].alpha + 0.22) < 2e-3, "inverse design alpha %.4f", R.q[0].alpha);
+        // each qubit keeps its name: the coupling pushes the upper one up and the lower one down by g^2 / (f0 - f1)
+        const double push = p.g_MHz * p.g_MHz * 1e-6 / (R.q[0].f01 - R.q[1].f01), d0 = R.q[0].f01_dressed - R.q[0].f01, d1 = R.q[1].f01_dressed - R.q[1].f01;
+        CHECK(std::abs(d0 / push - 1) < 0.1 && std::abs(d1 / push + 1) < 0.1, "dressed frequencies %.6f and %.6f GHz: moved by %.3f and %.3f times g^2/detuning",
+              R.q[0].f01_dressed, R.q[1].f01_dressed, d0 / push, d1 / push);
     }
     // ZZ scales as g^2
     GenSpec a; a.topology = "line"; a.rows = 1; a.cols = 2; a.g = 0.004; a.stagger = 0;
@@ -190,6 +205,75 @@ static void test_zz_and_inverse_design() {
     const double r = analyze(generate(b)).pairs[0].zz_kHz / analyze(generate(a)).pairs[0].zz_kHz;
     std::printf("  ZZ(2g)/ZZ(g) = %.3f (expect ~4)\n", r);
     CHECK(std::abs(r - 4) < 0.2, "ZZ ~ g^2");
+    // two qubits of exactly the same frequency: |01> and |10> mix half and half, and each stands for an eigenstate of its own
+    {
+        const double h = std::sqrt(0.5), u = std::sqrt(0.6), v = std::sqrt(0.3);
+        const auto even = dressed_columns({h, h, 0, -h, h, 0, 0, 0, 1}, 3, {2, 0, 1});
+        const std::vector<double> clash = {h, v, 0, u, v, 0, 0, 0, 1};   // both states prefer column 0, the second one with the larger weight
+        const auto both_first = dressed_columns(clash, 3, {0, 1}), other_order = dressed_columns(clash, 3, {1, 0});
+        CHECK(even[0] == 2 && even[1] + even[2] == 1 && both_first[0] == 1 && both_first[1] == 0 && other_order[0] == 0 && other_order[1] == 1,
+              "eigenvectors of three basis states: %d %d %d, of two: %d %d, in the other order: %d %d",
+              even[0], even[1], even[2], both_first[0], both_first[1], other_order[0], other_order[1]);
+        bool refused = false;
+        try { (void)dressed_columns({1.0}, 1, {0, 0}); } catch (const std::invalid_argument&) { refused = true; }
+        CHECK(refused, "two basis states on one eigenvector were accepted");
+        // a pair of equal transmons against one whose junctions differ by 1e-9 (2.6 Hz): the same ZZ, and dressed frequencies 2g apart
+        auto two = [](double dR) {
+            GenSpec e; e.topology = "line"; e.rows = 1; e.cols = 2; e.g = 0.005; e.f_hi = e.f_lo = 5.0; e.stagger = 0;
+            auto D = generate(e);
+            D.qubits[1].C_fF = D.qubits[0].C_fF; D.qubits[1].Rn_kOhm = D.qubits[0].Rn_kOhm * (1 + dR);
+            return analyze(D);
+        };
+        const auto E = two(0), N = two(1e-9);
+        const double split = std::abs(E.q[0].f01_dressed - E.q[1].f01_dressed) * 1e3;
+        std::printf("  two equal qubits, g %.3f MHz: ZZ %.4f kHz (2.6 Hz apart: %.4f kHz), dressed frequencies %.4f MHz apart\n", E.pairs[0].g_MHz, E.pairs[0].zz_kHz, N.pairs[0].zz_kHz, split);
+        CHECK(std::abs(E.q[0].f01 - E.q[1].f01) < 1e-12 && std::abs(N.q[0].f01 - N.q[1].f01) > 1e-9, "the qubits are %.2e and %.2e GHz apart, not 0 and 2.6e-9",
+              E.q[0].f01 - E.q[1].f01, N.q[0].f01 - N.q[1].f01);
+        CHECK(std::abs(E.pairs[0].zz_kHz - N.pairs[0].zz_kHz) < 1e-3 && std::abs(split - 2 * E.pairs[0].g_MHz) < 1e-3,
+              "equal qubits: ZZ %.4f kHz, 2.6 Hz apart %.4f kHz; dressed frequencies %.4f MHz apart", E.pairs[0].zz_kHz, N.pairs[0].zz_kHz, split);
+        // Frequency plans in which second neighbours have the same frequency: a line in the plain checkerboard plan, and a grid
+        // whose plan shifts every second row. Their direct coupling is weak, so is their ZZ, before and after the design is
+        // written to a file, which moves the last digits.
+        GenSpec c; c.topology = "line"; c.rows = 1; c.cols = 7; c.plan = 2;
+        GenSpec grid; grid.topology = "grid"; grid.rows = grid.cols = 3; grid.plan = 4; grid.g = 0.005;
+        for (const GenSpec& spec : {c, grid}) {
+            const auto D = generate(spec);
+            std::ostringstream text; design_to_json(D).dump(text);
+            const auto R0 = analyze(D), R1 = analyze(design_from_json(Json::parse(text.str())));
+            double moved = R0.pairs.size() == R1.pairs.size() ? 0 : 1e9, far = 0;
+            for (std::size_t k = 0; k < std::min(R0.pairs.size(), R1.pairs.size()); ++k) {
+                moved = std::max(moved, std::abs(R0.pairs[k].zz_idle_kHz - R1.pairs[k].zz_idle_kHz));
+                for (const auto* p : {&R0.pairs[k], &R1.pairs[k]}) if (!p->designed) far = std::max(far, std::abs(p->zz_idle_kHz));
+            }
+            CHECK(moved < 1e-3, "%s, plan %d: an idle ZZ moves by %.4f kHz when the design is written and read", spec.topology.c_str(), spec.plan, moved);
+            CHECK(far > 0 && far < 0.1, "%s, plan %d: idle ZZ %.4f kHz between qubits without a coupler", spec.topology.c_str(), spec.plan, far);
+        }
+        // The same with a coupler, where coupler_exchange_null parks it and in the pulse model. The coupler takes more weight from
+        // one of the two eigenstates, so both labels prefer the other one for a range of small differences too (0.4 MHz below).
+        auto levels = [](double f) { auto [ej, ec] = solve_EJ_EC(f, -0.22); return transmon_levels(ej, ec, 0.0, 4); };
+        auto parked = [&](double df) { return coupler_exchange_null(levels(5.2), levels(5.2 + df), 0.012, 0.120, 0.20); };
+        const auto same = parked(0);
+        double off = 0;
+        for (double df : {1e-9, 1e-5, 1e-4, 1e-2}) off = std::max(off, std::abs(parked(df).zz_kHz / same.zz_kHz - 1));
+        CHECK(same.ok && off < 0.01, "equal qubits with a parked coupler: ZZ %.2f kHz, up to %.2f %% off for qubits at most 10 MHz apart", same.zz_kHz, 100 * off);
+        const auto overlap = [](const std::vector<double>& x, const std::vector<double>& y) { return std::abs(std::inner_product(x.begin(), x.end(), y.begin(), 0.0)); };
+        auto pulse = [](double df) { return CZSystem::make(5.0, -0.22, 5.0 + df, -0.22, 8.5, -0.13, 0.1, 0.1, 0.006); };
+        const auto P = pulse(0), Q = pulse(1e-5);
+        const auto d = P.dressed(P.flux1_idle, P.fluxc_idle, P.flux2_idle);
+        CHECK(overlap(d.vec[1], d.vec[2]) < 1e-9 && std::abs(d.zz - Q.zz(Q.fluxc_idle)) < 1e-8, "equal qubits in the pulse model: overlap of |01> and |10> %.1e, ZZ %.4f kHz, 10 kHz apart %.4f kHz",
+              overlap(d.vec[1], d.vec[2]), d.zz * 1e6, Q.zz(Q.fluxc_idle) * 1e6);
+        SpectatorCZSystem S;   // the same pair beside a spectator that is not coupled to it: the pair's ZZ is the pulse model's
+        S.pair = P; S.spec.push_back(make_spectator(-1, 0, 5.0, -0.22, 5.6, -0.22, CouplerElement{}, 0.006)); S.spectator_coupling = 0;
+        const auto s = spectator_dressed(S, P.flux1_idle, P.fluxc_idle);
+        const double zz = s.E[6] - s.E[4] - s.E[2] + s.E[0];
+        CHECK(s.block[2] == s.block[4] && overlap(s.vec[2], s.vec[4]) < 1e-9 && std::abs(zz - d.zz) < 1e-8, "equal qubits beside a spectator: overlap %.1e, ZZ %.4f kHz, without it %.4f kHz",
+              overlap(s.vec[2], s.vec[4]), zz * 1e6, d.zz * 1e6);
+        double worst = 0;   // the weights the spectator model reports are those of the pair's own states
+        const std::size_t bare[4] = {std::size_t(P.index(0, 0, 0)), std::size_t(P.index(0, 0, 1)), std::size_t(P.index(1, 0, 0)), std::size_t(P.index(1, 0, 1))};
+        for (std::size_t k = 0; k < 4; ++k) worst = std::max(worst, std::abs(s.weight[2 * k] - d.vec[k][bare[k]] * d.vec[k][bare[k]]));
+        CHECK(worst < 1e-9, "a weight beside a spectator is %.1e off the pair's own", worst);
+        std::printf("  with a coupler: ZZ %.2f kHz where coupler_exchange_null parks it, %.2f kHz in the pulse model, %.2f kHz beside a spectator\n", same.zz_kHz, d.zz * 1e6, zz * 1e6);
+    }
 }
 
 static ChipDesign small_chip(int rows, int cols) {
@@ -205,6 +289,7 @@ static void test_compiler() {
         const auto R = analyze(D);
         const auto G = chip_graph(D, R);
         double worst = 0; int swaps = 0;
+        long swaps_centre = 0, swaps_identity = 0; int worse = 0, moved = 0, miscounted = 0;
         for (int trial = 0; trial < 12; ++trial) {
             Circuit C; C.n = nl;
             for (int k = 0; k < 40; ++k) {
@@ -221,6 +306,18 @@ static void test_compiler() {
             const auto ref = simulate_logical(C);
             const auto P = compile(C, G);
             swaps += P.n_swaps;
+            {   // the default layout against the two it is chosen over: the placement from the chip's centre alone (all there
+                // was before the search) and the identity
+                std::vector<std::pair<int, int>> meas; bool dynamic = false;
+                const auto low = compile_detail::lower(C, meas, dynamic);
+                std::vector<int> identity(nl); std::iota(identity.begin(), identity.end(), 0);
+                const auto centre = compile_detail::greedy_layout(nl, low, G, compile_detail::chip_centre(G));
+                const long kc = compile_detail::routed_swaps(low, G, centre), ki = compile_detail::routed_swaps(low, G, identity);
+                swaps_centre += kc; swaps_identity += ki;
+                if (P.n_swaps > kc || P.n_swaps > ki) ++worse;
+                if (P.n_swaps == kc && P.layout_initial != centre) ++moved;   // the centre placement stays unless another one saves a SWAP
+                if (compile_detail::routed_swaps(low, G, P.layout_initial) != P.n_swaps) ++miscounted;   // the search counts what the router does
+            }
             const auto sim = sim_index(P);
             StateVector out(int(P.active.size()));
             std::mt19937_64 r2(1);
@@ -234,8 +331,199 @@ static void test_compiler() {
             }
             worst = std::max(worst, 1 - std::norm(ov));
         }
-        std::printf("  %dx%d chip, %d logical qubits: worst infidelity %.2e over 12 random circuits (%d SWAPs inserted)\n", rows, cols, nl, worst, swaps);
+        std::printf("  %dx%d chip, %d logical qubits: worst infidelity %.2e over 12 random circuits (%d SWAPs inserted; %ld from the chip's centre alone, %ld with the identity layout)\n",
+                    rows, cols, nl, worst, swaps, swaps_centre, swaps_identity);
         CHECK(worst < 1e-10, "compiled circuit infidelity %.3e", worst);
+        CHECK(worse == 0 && moved == 0 && miscounted == 0,
+              "%dx%d chip, of 12 circuits: the default layout needed more SWAPs than the centre placement or the identity in %d, gave up the centre placement without saving a SWAP in "
+              "%d; the search's count differs from the router's in %d",
+              rows, cols, worse, moved, miscounted);
+    }
+    auto lowered = [](const Circuit& C) { std::vector<std::pair<int, int>> meas; bool dynamic = false; return compile_detail::lower(C, meas, dynamic); };
+    auto from_centre = [&](const Circuit& C, const ChipGraph& G) {
+        const auto low = lowered(C);
+        return compile_detail::routed_swaps(low, G, compile_detail::greedy_layout(C.n, low, G, compile_detail::chip_centre(G)));
+    };
+    auto graph_of = [](int n, const std::set<std::pair<int, int>>& pairs) {   // a coupling graph without a chip around it
+        ChipGraph G; G.n = n; G.adj.assign(std::size_t(n), {});
+        for (auto [a, b] : pairs) { G.adj[std::size_t(a)].push_back(b); G.adj[std::size_t(b)].push_back(a); G.t_cz_ns[{a, b}] = 40; }
+        G.finalize();
+        return G;
+    };
+    {   // a chain on a line. From the centre alone the placement lays the chain out towards one end and strands its tail
+        // on the other side: 3 SWAPs for GHZ-5 on five qubits. The identity is tried before the other placements, so the
+        // chain lies in order although the placement from another qubit may need no SWAP either.
+        int most = 0; long centre5 = -1; bool stranded = true, in_order = true;
+        for (int n = 3; n <= 9; ++n) {
+            std::set<std::pair<int, int>> pairs;
+            for (int q = 0; q + 1 < n; ++q) pairs.insert({q, q + 1});
+            const auto G = graph_of(n, pairs);
+            const auto P = compile(ghz(n), G);
+            most = std::max(most, P.n_swaps);
+            for (int q = 0; q < n; ++q) in_order = in_order && P.layout_initial[std::size_t(q)] == q;
+            const long kc = from_centre(ghz(n), G);
+            if (n == 5) centre5 = kc;
+            if (n >= 4) stranded = stranded && kc > 0;
+        }
+        std::printf("  GHZ-n on a line of n qubits, n = 3..9: at most %d SWAPs (from the centre alone: %ld at n = 5, some from n = 4 on: %s)\n", most, centre5,
+                    stranded ? "yes" : "no");
+        CHECK(most == 0 && in_order && centre5 == 3 && stranded,
+              "GHZ-n on a line of n qubits needs up to %d SWAPs, in the order of the line: %d; from the centre alone %ld at n = 5, some from n = 4 on: %d", most, int(in_order), centre5,
+              int(stranded));
+    }
+    {   // the search finds what neither the centre placement nor the identity gives
+        const auto D = small_chip(3, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const Circuit C = ghz(5);
+        const auto low = lowered(C);
+        std::vector<int> identity(C.n); std::iota(identity.begin(), identity.end(), 0);
+        const long kc = from_centre(C, G), ki = compile_detail::routed_swaps(low, G, identity);
+        const long full = compile_detail::routed_swaps(low, G, compile_detail::auto_layout(C.n, low, G));
+        std::printf("  GHZ-5 on a 3x3 chip: %ld SWAPs (centre alone %ld, identity %ld)\n", full, kc, ki);
+        CHECK(compile(C, G).n_swaps == full && full == 0 && kc == 1 && ki == 2, "GHZ-5 on a 3x3 chip: %ld SWAPs, centre alone %ld, identity %ld", full, kc, ki);
+        // a circuit that the centre placement routes without a SWAP keeps that placement, although the identity needs none either
+        const auto low3 = lowered(ghz(3));
+        const std::vector<int> identity3{0, 1, 2}, centre3 = compile_detail::greedy_layout(3, low3, G, compile_detail::chip_centre(G));
+        const long kc3 = compile_detail::routed_swaps(low3, G, centre3), ki3 = compile_detail::routed_swaps(low3, G, identity3);
+        CHECK(kc3 == 0 && ki3 == 0 && centre3 != identity3 && compile(ghz(3), G).layout_initial == centre3,
+              "GHZ-3 on a 3x3 chip does not keep the centre placement (%ld SWAPs, identity %ld)", kc3, ki3);
+    }
+    {   // a search cut down to every k-th seed, which is what a very large chip or a very long circuit gets. QFT-6 on a
+        // 2x3 chip: the placements from its six qubits need 12, 17, 12, 10, 13 and 10 SWAPs (qubit 1 is the centre) and
+        // the identity 13, so every second seed (0, 2, 4) gives 12, every third (0, 3) gives 10, and seed 0 alone 12
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const Circuit C = qft(6);
+        const auto low = lowered(C);
+        std::vector<int> identity(C.n); std::iota(identity.begin(), identity.end(), 0);
+        const long kc = from_centre(C, G), ki = compile_detail::routed_swaps(low, G, identity);
+        // the search's measure of a candidate from every qubit: six times 6^2 x 6 for the placement and 256 for each of the
+        // 39 two-qubit gates (15 controlled phases at two, three SWAPs at three) and of the centre placement's 17 SWAPs
+        const double all = compile_detail::layout_candidate_work(C.n, low, G, kc) * G.n;
+        auto cut = [&](double limit) { return compile_detail::routed_swaps(low, G, compile_detail::auto_layout(C.n, low, G, limit)); };
+        const long full = cut(all), second = cut(all / 1.5), third = cut(all / 2.5), one = cut(0);
+        std::printf("  QFT-6 on a 2x3 chip: %ld SWAPs (centre alone %ld, identity %ld); every second seed %ld, every third %ld, one seed %ld\n", full, kc, ki, second, third, one);
+        CHECK(compile(C, G).n_swaps == full && full == 10 && kc == 17 && ki == 13 && all == 87312 && second == 12 && third == 10 && one == 12,
+              "QFT-6 on a 2x3 chip: %ld SWAPs, centre alone %ld, identity %ld, every second seed %ld, every third %ld, one seed %ld; %.0f steps, 87312 expected", full, kc, ki, second,
+              third, one, all);
+        // the placements from qubits 3 and 5 both need 10: the first of them is taken
+        CHECK(compile(C, G).layout_initial == compile_detail::greedy_layout(C.n, low, G, 3), "QFT-6 on a 2x3 chip: not the first of the placements with the fewest SWAPs");
+        // a layout that is asked for is not searched: the centre placement, the default before the search, as a manual one and the identity as "trivial"
+        CompileOptions manual, trivial; manual.layout = "manual"; trivial.layout = "trivial";
+        manual.manual_layout = compile_detail::greedy_layout(C.n, low, G, compile_detail::chip_centre(G));
+        const auto Pm = compile(C, G, manual), Pt = compile(C, G, trivial);
+        CHECK(Pm.n_swaps == kc && Pm.layout_initial == manual.manual_layout && Pt.n_swaps == ki && Pt.layout_initial == identity,
+              "QFT-6 on a 2x3 chip: %d SWAPs with the centre placement as a manual layout (%ld), %d with the trivial one (%ld)", Pm.n_swaps, kc, Pt.n_swaps, ki);
+    }
+    {   // a chip in two pieces, a line of three and a line of four: a circuit that fits one piece compiles. The centre
+        // placement alone and the identity both put it across the gap, where compile() throws, as it still does for a
+        // circuit that fits neither piece.
+        const auto G = graph_of(7, {{0, 1}, {1, 2}, {3, 4}, {4, 5}, {5, 6}});
+        int k4 = -1; bool on_the_four = false; long kc = -2, ki = -2;
+        try {
+            const auto P = compile(ghz(4), G);
+            k4 = P.n_swaps; on_the_four = std::all_of(P.layout_initial.begin(), P.layout_initial.end(), [](int q) { return q >= 3; });
+            kc = from_centre(ghz(4), G); ki = compile_detail::routed_swaps(lowered(ghz(4)), G, {0, 1, 2, 3});
+        } catch (const std::runtime_error&) {}
+        bool threw = false;
+        try { (void)compile(ghz(5), G); } catch (const std::runtime_error&) { threw = true; }
+        CHECK(k4 == 0 && on_the_four && kc == -1 && ki == -1 && threw,
+              "chip in two pieces: GHZ-4 with %d SWAPs (-1: refused), on the line of four: %d; centre alone %ld, identity %ld (-1: not routable); GHZ-5 refused: %d", k4,
+              int(on_the_four), kc, ki, int(threw));
+        // a placement on a piece too small for the circuit does not displace one that routes: three qubits that all interact,
+        // on a line of four with a pair beside it
+        const auto H = graph_of(6, {{0, 1}, {1, 2}, {2, 3}, {4, 5}});
+        Circuit T; T.n = 3; T.cx(0, 1); T.cx(1, 2); T.cx(0, 2); T.measure_all();
+        int k3 = -1;
+        try { k3 = compile(T, H).n_swaps; } catch (const std::runtime_error&) {}
+        CHECK(k3 == 1, "three qubits on a line of four beside a pair: %d SWAPs, 1 expected (-1: refused)", k3);
+    }
+    {   // The work limit thins out the seeds, and on a chip in pieces the ones that are left can all lie where the circuit does
+        // not fit. Then the others are tried up to the first that routes. A star of four qubits (0 to 3) and a line of six,
+        // GHZ-5: the centre is qubit 0, and neither its placement nor the identity can be routed.
+        const auto G = graph_of(10, {{0, 1}, {0, 2}, {0, 3}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}});
+        const auto low = lowered(ghz(5));
+        const double all = compile_detail::layout_candidate_work(5, low, G, -1) * G.n;
+        auto from = [&](int seed) { return compile_detail::greedy_layout(5, low, G, seed); };
+        auto swaps = [&](const std::vector<int>& l2p) { return compile_detail::routed_swaps(low, G, l2p); };
+        const auto best = compile_detail::auto_layout(5, low, G), first = compile_detail::auto_layout(5, low, G, 1.0),
+                   fifth = compile_detail::auto_layout(5, low, G, all / 4.5);
+        CHECK(compile_detail::chip_centre(G) == 0 && swaps(from(0)) == -1 && swaps(from(3)) == -1 && swaps({0, 1, 2, 3, 4}) == -1 && swaps(from(4)) == 3,
+              "star of four and line of six, GHZ-5: centre %d, SWAPs from it %ld, from qubit 3 %ld, from qubit 4 %ld", compile_detail::chip_centre(G), swaps(from(0)),
+              swaps(from(3)), swaps(from(4)));
+        CHECK(swaps(best) == 0 && best == from(7) && first == from(4) && fifth == from(5),
+              "star of four and line of six, GHZ-5: %ld SWAPs from all seeds, %ld with qubit 0 as the only seed, %ld with qubits 0 and 5 (-1: not routable)", swaps(best),
+              swaps(first), swaps(fifth));
+        // where no placement can be routed, the one from the centre is returned and compile() throws
+        bool threw = false;
+        try { (void)compile(ghz(7), G); } catch (const std::runtime_error&) { threw = true; }
+        const auto low7 = lowered(ghz(7));
+        CHECK(threw && compile_detail::auto_layout(7, low7, G, 1.0) == compile_detail::greedy_layout(7, low7, G, 0), "GHZ-7 on a star of four and a line of six: refused %d", int(threw));
+        // the same with the default limit: the 48 odd ones of 96 qubits are a line, 47 even ones another, qubit 94 is alone.
+        // A chain of 48 qubits, run 2,000 times, reaches the limit; every second qubit is a seed, and none of these routes.
+        std::set<std::pair<int, int>> pairs;
+        for (int q = 0; q + 2 < 96; ++q) if (q != 92) pairs.insert({q, q + 2});
+        const auto L = graph_of(96, pairs);
+        Circuit C; C.n = 48;
+        for (int k = 0; k < 2000; ++k) for (int q = 0; q + 1 < C.n; ++q) C.cx(q, q + 1);
+        const auto long_low = lowered(C);
+        const long k = compile_detail::routed_swaps(long_low, L, compile_detail::auto_layout(C.n, long_low, L));
+        const double work = compile_detail::layout_candidate_work(C.n, long_low, L, -1) * L.n;
+        CHECK(work > 2e9 && work < 4e9 && k >= 0, "a chain of 48 on the odd ones of 96 qubits: %ld SWAPs (-1: not routable), work of all seeds %.3g", k, work);
+    }
+    {   // Gates on one qubit change neither the placement nor the SWAP count. The search reads only what interactions() keeps
+        // of a circuit, and that is the same with a thousand of them on every qubit.
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const auto Q = qft(6);
+        Circuit padded; padded.n = 6; padded.nclbits = Q.nclbits;
+        for (int k = 0; k < 1000; ++k) for (int q = 0; q < 6; ++q) padded.u(q, gates::RX(0.1 + q));
+        for (const auto& g : Q.gates) { padded.gates.push_back(g); if (g.op != Op::MEASURE) padded.h(g.q[0]); }
+        const auto low = lowered(Q), padded_low = lowered(padded);
+        const auto I = compile_detail::interactions(6, low), J = compile_detail::interactions(6, padded_low);
+        long two = 0; double weight = 0;
+        for (const auto& g : low) two += g.q.size() == 2;
+        for (const double t : I.tot) weight += t;
+        CHECK(padded_low.size() > low.size() + 6000 && I.n2q == two && long(I.pairs.size()) == two && weight == 2.0 * double(two) && J.pairs == I.pairs && J.w == I.w && J.tot == I.tot,
+              "QFT-6 with %zu gates, padded with %zu: the search keeps %zu and %zu pairs, %ld two-qubit gates", low.size(), padded_low.size(), I.pairs.size(), J.pairs.size(), two);
+        const auto P = compile(Q, G), R = compile(padded, G);
+        CHECK(P.n_swaps == 10 && R.n_swaps == 10 && R.layout_initial == P.layout_initial, "QFT-6 on a 2x3 chip: %d SWAPs, padded %d", P.n_swaps, R.n_swaps);
+    }
+    {   // a dead coupler: a fixed coupling without capacitance connects nothing. A line of five with a sixth qubit beside the
+        // middle one, the last coupler of the line dead: in the order of the line GHZ-5 needs no SWAP but a CZ that never
+        // ends. On a 2x3 chip the rest of the capacitance network leaves the pair a stray coupling, a CZ of 2 ms.
+        auto line = small_chip(1, 6), grid = small_chip(2, 3), cut = small_chip(1, 5);
+        for (auto& c : line.couplings) {
+            if (std::min(c.a, c.b) == 4) { c.a = 2; c.b = 5; }
+            if (std::min(c.a, c.b) == 3) c.C_fF = 0;
+        }
+        for (auto& c : grid.couplings) if (std::min(c.a, c.b) == 1 && std::max(c.a, c.b) == 2) c.C_fF = 0;
+        for (auto& c : cut.couplings) if (std::min(c.a, c.b) == 1) c.C_fF = 0;
+        for (const auto& [D, a, b] : {std::tuple{&line, 3, 4}, std::tuple{&grid, 1, 2}}) {
+            const auto R = analyze(*D);
+            const auto G = chip_graph(*D, R);
+            const auto P = compile(ghz(5), G);
+            int across = 0;
+            for (const auto& m : P.moments) for (const auto& g : m.ops) across += g.op == Op::CZ && std::min(g.q[0], g.q[1]) == a && std::max(g.q[0], g.q[1]) == b;
+            CHECK(!G.adjacent(a, b) && G.t_cz_ns.size() + 1 == D->couplings.size() && across == 0 && P.duration_ns < 1000 && R.mean_err_2q < 0.01,
+                  "dead coupler Q%d-Q%d of %zu: %zu connections, GHZ-5 with %d SWAPs in %.4g ns, %d CZ across it; mean e_2q %.2g", a, b, D->couplings.size(), G.t_cz_ns.size(),
+                  P.n_swaps, P.duration_ns, across, R.mean_err_2q);
+        }
+        const auto Rc = analyze(cut);
+        bool threw = false, warned = false;
+        try { (void)compile(ghz(5), chip_graph(cut, Rc)); } catch (const std::runtime_error&) { threw = true; }
+        for (const auto& w : Rc.warnings) warned = warned || w.find("pair Q1-Q2: coupling without capacitance") == 0;
+        CHECK(threw && warned, "a line of five with a dead coupler in the middle: GHZ-5 refused: %d, named in the warnings: %d", int(threw), int(warned));
+    }
+    {   // the default work limit leaves every qubit of the largest preset's lattice as a seed: a GHZ state across the 97
+        // qubits of a distance-7 patch
+        const auto S = rotated_surface_code(7);
+        std::set<std::pair<int, int>> pairs;
+        for (const auto& st : S.stabs) for (int k : st.support) { const int q = S.data[std::size_t(k)].qubit; pairs.insert({std::min(st.qubit, q), std::max(st.qubit, q)}); }
+        const auto G = graph_of(S.n_qubits(), pairs);
+        const long kc = from_centre(ghz(G.n), G); const int k = compile(ghz(G.n), G).n_swaps;
+        std::printf("  GHZ-%d on a distance-7 patch: %d SWAPs (centre alone %ld)\n", G.n, k, kc);
+        CHECK(G.n == 97 && k == 11 && kc == 19, "GHZ-%d on a distance-7 patch: %d SWAPs, centre alone %ld", G.n, k, kc);
     }
 }
 
@@ -261,6 +549,235 @@ measure q -> c;
     Circuit R; R.n = 3; R.h(0); R.cx(0, 1); R.cp(1, 2, PI / 2); R.u(2, gates::U3(PI / 2, 0, PI)); R.u(0, gates::RZ(-PI / 4 + 2 * PI));
     const auto r = simulate_logical(R);
     CHECK(std::abs(std::norm(s.inner(r)) - 1) < 1e-12, "qasm semantics");
+
+    const std::string head = "OPENQASM 2.0; include \"qelib1.inc\"; qreg q[3]; qreg r[2]; creg c[3]; ";
+    {   // every gate of the reader: a gate of one qubit is the u3 that qelib1.inc defines it as, up to a global phase
+        const double h = PI / 2, t = PI / 4;
+        const struct { const char* text; double theta, phi, lambda; } one[] = {
+            {"x", PI, 0, PI}, {"y", PI, h, h}, {"z", 0, 0, PI}, {"h", h, 0, PI}, {"s", 0, 0, h}, {"sdg", 0, 0, -h}, {"t", 0, 0, t}, {"tdg", 0, 0, -t}, {"sx", h, -h, h}, {"sxdg", h, h, -h},
+            {"rx(0.3)", 0.3, -h, h}, {"ry(0.3)", 0.3, 0, 0}, {"rz(0.3)", 0, 0, 0.3}, {"p(0.3)", 0, 0, 0.3}, {"u1(0.3)", 0, 0, 0.3}, {"u2(0.3,0.5)", h, 0.3, 0.5},
+            {"u3(0.3,0.5,0.7)", 0.3, 0.5, 0.7}, {"u(0.3,0.5,0.7)", 0.3, 0.5, 0.7}, {"U(0.3,0.5,0.7)", 0.3, 0.5, 0.7}};
+        const struct { const char* text; Op op; std::vector<int> q; double theta; } more[] = {
+            {"cx q[2],q[1]", Op::CX, {2, 1}, 0}, {"CX q[2],q[1]", Op::CX, {2, 1}, 0}, {"cz q[2],q[1]", Op::CZ, {2, 1}, 0}, {"swap q[2],q[1]", Op::SWAP, {2, 1}, 0},
+            {"cp(0.3) q[2],q[1]", Op::CP, {2, 1}, 0.3}, {"cu1(0.3) q[2],q[1]", Op::CP, {2, 1}, 0.3}, {"ccx q[2],q[1],q[0]", Op::CCX, {2, 1, 0}, 0}};
+        int gates = 0, wrong = 0;
+        const auto read = [&](const std::string& text, auto&& same) {
+            const auto G = parse_qasm(head + text + ";");
+            ++gates;
+            if (G.gates.size() != 1 || !same(G.gates[0])) { ++wrong; std::printf("  %s is not read as written\n", text.c_str()); }
+        };
+        for (const auto& k : one)
+            read(std::string(k.text) + " q[1]", [&](const Gate& g) { return g.op == Op::U && g.q == std::vector<int>{1} && phase_distance(g.u, gates::U3(k.theta, k.phi, k.lambda)) < 1e-12; });
+        for (const auto& k : more) read(k.text, [&](const Gate& g) { return g.op == k.op && g.q == k.q && g.theta == k.theta; });
+        CHECK(gates == 26 && wrong == 0 && parse_qasm(head + "id q[0]; i q;").gates.empty(), "%d of %d gates are not read as written", wrong, gates);
+    }
+    {   // a whole register: one gate per qubit, a single qubit goes with each of them
+        const auto B = parse_qasm(head + "h r; cx q[1],r;\r\n cx r,q[0];;\n x q [ 2 ]; // comment; x q[0];\n ccx r,q[0],q[1]; measure r[1] -> c[2]; barrier q,r[0]; barrier; reset r;"
+                                         " creg d_1 [ 2 ]; measure r -> d_1;");
+        std::vector<std::vector<int>> qs;   // the qubits of each gate, then the classical bit of a measurement
+        for (const auto& g : B.gates) {
+            if (g.op == Op::BARRIER) continue;
+            qs.push_back(g.q);
+            if (g.op == Op::MEASURE) qs.back().push_back(g.cbit);
+        }
+        const std::vector<std::vector<int>> want = {{3}, {4}, {1, 3}, {1, 4}, {3, 0}, {4, 0}, {2}, {3, 0, 1}, {4, 0, 1}, {4, 2}, {3}, {4}, {3, 3}, {4, 4}};
+        CHECK(qs == want && B.n == 5 && B.nclbits == 5, "whole registers and white space: %zu gates, %zu expected", qs.size(), want.size());
+    }
+    // the text of the refusal; "" when the call returns
+    const auto refusal = [](const std::function<void()>& call) -> std::string {
+        try { call(); } catch (const std::runtime_error& e) { return e.what(); } catch (const std::exception& e) { return std::string("another exception: ") + e.what(); }
+        return "";
+    };
+    {   // a statement that cannot be read in full is refused, with its text
+        const struct { const char *text, *why; } bad[] = {
+            {"cx q[0];", "cx takes 2 qubits, got 1 in 'cx q[0]'"}, {"h;", "h takes 1 qubit, got 0 in 'h'"}, {"ccx q[0],q[1];", "ccx takes 3 qubits, got 2"},
+            {"id;", "id takes 1 qubit, got 0"}, {"h q[0],q[1];", "h takes 1 qubit, got 2"}, {"cx q[0],q[1],q[2];", "cx takes 2 qubits, got 3"},
+            {"h q[0],;", "h takes 1 qubit, got 2 in 'h q[0],'"}, {"cx q[0],;", "empty operand in 'cx q[0],'"}, {"cx q,r;", "registers of different sizes in 'cx q,r'"}, {"ccx q,q[0],r;", "registers of different sizes"}, {"qreg s[1]; cx s,q;", "registers of different sizes in 'cx s,q'"},
+            {"cx q[1],q[1];", "one qubit twice in 'cx q[1],q[1]'"}, {"cz q,q;", "one qubit twice"}, {"cx q[2],q;", "one qubit twice"}, {"ccx q[0],q[1],q[0];", "one qubit twice"}, {"ccx q[2],q[0],q[0];", "one qubit twice"},
+            {"x q[3];", "index out of range: q[3] in 'x q[3]'"}, {"x r[-1];", "'r[-1]' is not name[number]"}, {"x q[];", "'q[]' is not name[number]"},
+            {"x q[1x];", "'q[1x]' is not"}, {"x q[1;", "'q[1' is not"}, {"x q[0] q[1];", "'q[0] q[1]' is not"}, {"x q[99999999999];", "index out of range: q[99999999999]"}, {"x q[4294967297];", "index out of range: q[4294967297]"},
+            {"x p[0];", "unknown register 'p' in 'x p[0]'"}, {"x c[0];", "'c' is a classical register, in 'x c[0]'"}, {"rx q[0];", "rx takes 1 parameter, got 0"}, {"rx(1,2) q[0];", "rx takes 1 parameter, got 2"},
+            {"h(1) q[0];", "h takes 0 parameters, got 1"}, {"u3(1,2) q[0];", "u3 takes 3 parameters, got 2"}, {"rz(1/0) q[0];", "parameter '1/0' is not a finite number"},
+            {"rz(1e999) q[0];", "parameter '1e999' is not a finite number"}, {"rz(0/0) q[0];", "parameter '0/0' is not a finite number"}, {"rz(nan) q[0];", "cannot read the parameter 'nan'"}, {"rz(NAN) q[0];", "cannot read the parameter 'NAN'"}, {"rz(-Inf) q[0];", "cannot read the parameter '-Inf'"}, {"rz(0X10) q[0];", "cannot read the parameter '0X10'"}, {"rz(0x10) q[0];", "cannot read the parameter '0x10'"}, {"rz((1) q[0];", "missing ) in 'rz((1) q[0]'"}, {"rz(1+) q[0];", "cannot read the parameter '1+' in 'rz(1+) q[0]'"},
+            {"rz(1,) q[0];", "rz takes 1 parameter, got 2"}, {"u2(1,) q[0];", "cannot read the parameter '' in 'u2(1,) q[0]'"},
+            {"rz((1 2)) q[0];", "cannot read the parameter '(1 2)' in"}, {"rz(sin(1)) q[0];", "cannot read the parameter 'sin(1)' in"},
+            {"foo q[0];", "unsupported gate 'foo' in 'foo q[0]'"}, {"[0];", "unsupported gate ''"}, {"qregs[2];", "unsupported gate 'qregs'"},
+            {"measureq -> c;", "unsupported gate 'measureq'"}, {"resetq;", "unsupported gate 'resetq'"}, {"barrierq;", "unsupported gate 'barrierq'"},
+            {"if(c==1) x q[0];", "'if' is not supported yet, in 'if(c==1) x q[0]'"}, {"gate g a { x a; }", "'gate' is not supported yet, in 'gate g a { x a'"},
+            {"opaque g a;", "'opaque' is not supported yet"}, {"include \"a.inc\";", "expected include \"qelib1.inc\" (no other file is read) in 'include \"a.inc\"'"},
+            {"include \"qelib1.inc\"\nh q[0];", "in 'include \"qelib1.inc\" h q[0]' (a ';' missing?)"},
+            {"OPENQASM 3.0;", "expected OPENQASM 2.0 in 'OPENQASM 3.0'"}, {"measure q[0];", "expected measure qubit -> bit"},
+            {"measure q -> c[0];", "registers of different sizes"}, {"measure q[0] -> r[1];", "'r' is a quantum register, in 'measure q[0] -> r[1]'"}, {"measure q[0] -> c[3];", "index out of range: c[3]"},
+            {"reset p;", "unknown register 'p'"}, {"reset;", "empty operand in 'reset'"}, {"barrier q,p;", "unknown register 'p'"}, {"qreg s;", "expected name[size] in 'qreg s'"}, {"qreg s[0];", "a register has at least one bit, in 'qreg s[0]'"},
+            {"creg s[-2];", "expected name[size]"}, {"qreg [2];", "expected name[size]"}, {"qreg s t[2];", "expected name[size]"}, {"qreg q[1];", "second register with the name 'q'"},
+            {"creg q[1];", "second register with the name 'q'"}, {"creg c[1];", "second register with the name 'c'"}, {"qreg s[999996];", "more than 1000000 qubits in all, in 'qreg s[999996]'"}, {"creg s[9999999999];", "more than 1000000 classical bits in all"}, {"h q[0]", "missing ';' after the last statement, 'h q[0]'"},
+            {"x q[0]; h  q[1]\n", "missing ';' after the last statement, 'h q[1]'"}, {"h q[0]\ncx q[0],q[1];", "h takes 1 qubit, got 2 in 'h q[0] cx q[0],q[1]' (a ';' missing?)"},
+            // a quoted piece is on one line and has no control character: a missing ';' at the end of a line, a tab, an escape sequence
+            {"x q[0]\r\nh q[1];", "'q[0] h q[1]' is not name[number] in 'x q[0] h q[1]' (a ';' missing?)"}, {"x q[\n3];", "index out of range: q[ 3] in 'x q[ 3]'"}, {"h q[0]\rh q[1];", "in 'h q[0] h q[1]' (a ';' missing?)"},
+            {"x \033[2J;", "unknown register '?' in 'x ?[2J'"}, {"rz(1\t1) q[0];", "cannot read the parameter '1 1'"}, {"rz(\033[2J) q[0];", "cannot read the parameter '?[2J'"},
+            {"rz(1/\n0) q[0];", "parameter '1/ 0' is not a finite number"}};
+        int wrong = 0, n = 0;
+        for (const auto& b : bad) {
+            const auto got = refusal([&] { (void)parse_qasm(head + b.text); });
+            ++n;
+            const bool plain = std::none_of(got.begin(), got.end(), [](unsigned char c) { return std::iscntrl(c) != 0; });
+            if (got.rfind("qasm: ", 0) != 0 || got.find(b.why) == std::string::npos || !plain) { ++wrong; std::printf("  %s -> '%s', expected '%s'\n", b.text, got.c_str(), b.why); }
+        }
+        CHECK(wrong == 0 && refusal([] { (void)parse_qasm(""); }) == "qasm: the program declares no qubits", "%d of %d statements are not refused as expected", wrong, n);
+        // at the limits, and a long statement: 80 characters are quoted in full, a longer one is cut to 80
+        const auto quoted = [&](std::size_t length) { return refusal([&] { (void)parse_qasm(head + "x " + std::string(length - 2, 'a') + ";"); }); };
+        const auto with_length = [&](std::size_t length) { return refusal([&] { (void)parse_qasm(head + "rz(" + std::string(length, '0') + ") q[0];"); }); };
+        const auto got = with_length(1001);
+        CHECK(parse_qasm(head + "qreg s[999995]; x s[999994];").n == 1000000 && parse_qasm(head + "creg d[999997];").nclbits == 1000000 && with_length(1000).empty() &&
+                  got == "qasm: parameter longer than 1000 characters in 'rz(" + std::string(74, '0') + "...'" &&
+                  quoted(80) == "qasm: unknown register '" + std::string(78, 'a') + "' in 'x " + std::string(78, 'a') + "'" &&
+                  quoted(81) == "qasm: unknown register '" + std::string(79, 'a') + "' in 'x " + std::string(75, 'a') + "...'",
+              "a million qubits or bits, or a parameter of 1000 characters, are not read; 1001 characters: '%s'", got.c_str());
+    }
+    {   // the largest number of gates holds for the last statement too, and a statement beyond it is refused whole
+        const struct { const char* text; std::size_t gates; } files[] = {{"x q;", 3}, {"cx q[0],r[1];", 1}, {"cz r[0],q;", 3}, {"measure q -> c;", 3}, {"measure q[0] -> c[0];", 1}, {"reset r;", 2},
+            {"barrier q,r;", 1}, {"id q;", 0}, {"x q; h r; x q[0];", 6}, {"x q; id q; barrier q; reset q;", 7}};
+        int wrong = 0;
+        for (const auto& f : files) {
+            const std::string text = f.text, last = text.substr(text.rfind("; ") == std::string::npos ? 0 : text.rfind("; ") + 2);
+            std::size_t gates = 0;
+            const auto fits = refusal([&] { gates = parse_qasm(head + text, f.gates).gates.size(); });
+            const auto over = f.gates == 0 ? "" : refusal([&] { (void)parse_qasm(head + text, f.gates - 1); });
+            const auto want = f.gates == 0 ? "" : "qasm: more than " + std::to_string(f.gates - 1) + " gates in all, in '" + last.substr(0, last.size() - 1) + "'";
+            if (!fits.empty() || gates != f.gates || over != want) { ++wrong; std::printf("  %s: %zu gates of %zu, '%s'; one fewer allowed: '%s', expected '%s'\n", f.text, gates, f.gates, fits.c_str(), over.c_str(), want.c_str()); }
+        }
+        const auto twice = refusal([&] { (void)parse_qasm(head + "cx q[2],q;", 0); });   // refused before the register is expanded
+        CHECK(wrong == 0 && twice == "qasm: one qubit twice in 'cx q[2],q'", "%d files at the largest number of gates are not read, or not refused beyond it; '%s'", wrong, twice.c_str());
+    }
+    {   // large angles: the matrix of u3 is diag(1, exp(i phi)) RY(theta) diag(1, exp(i lambda)), and phi + lambda is not formed
+        const struct { const char* text; double t, p, l; } large[] = {{"u3(1.5,1e16,1)", 1.5, 1e16, 1}, {"u(0.1,1e308,1e308)", 0.1, 1e308, 1e308}, {"U(0.1,-1e308,-1e308)", 0.1, -1e308, -1e308}, {"u2(1e308,1e308)", PI / 2, 1e308, 1e308}};
+        double off = 0;
+        for (const auto& g : large) {
+            const auto got = parse_qasm(head + g.text + " q[0];").gates.at(0).u, want = gates::P(g.p) * gates::RY(g.t) * gates::P(g.l);
+            for (const double d : {std::abs(got.a - want.a), std::abs(got.b - want.b), std::abs(got.c - want.c), std::abs(got.d - want.d)}) off = d <= off ? off : d;   // keeps a nan
+        }
+        CHECK(off < 1e-12, "gates with large angles: a matrix entry is off by %.1e", off);
+    }
+    {   // the time grows with the text and the gates: whole registers in statements without a gate for each qubit, and a barrier over many qubits
+        const auto seconds = [](const std::function<void()>& call) { const auto t0 = std::clock(); call(); return double(std::clock() - t0) / CLOCKS_PER_SEC; };   // of the processor
+        std::string text = "qreg q[1000000];";
+        for (int k = 0; k < 6000; ++k) text += "barrier q;id q;";
+        std::size_t gates = 0;
+        const double reader = seconds([&] { gates = parse_qasm(text).gates.size(); });
+        Circuit wide; wide.n = 300000; wide.gates.push_back({Op::BARRIER, std::vector<int>(300000), {}, 0, -1, "barrier"});
+        std::iota(wide.gates[0].q.rbegin(), wide.gates[0].q.rend(), 0);
+        const double check = seconds([&] { check_circuit(wide); });
+        // ... and a circuit that simulate_logical() refuses is not simulated up to the place that it refuses
+        std::string late = "qreg q[24]; creg c[1];";
+        for (int k = 0; k < 8; ++k) late += "h q;";
+        std::string why;
+        const double refused = seconds([&] { why = refusal([&] { (void)simulate_logical(parse_qasm(late + "measure q[0] -> c[0]; x q[0];")); }); });
+        CHECK(gates == 6000 && reader < 3 && check < 3 && refused < 3 && !why.empty(), "12000 statements on a million qubits: %zu gates, %.2f s; a barrier over 300000 qubits: %.2f s; a refused circuit of 24 qubits: %.2f s",
+              gates, reader, check, refused);
+    }
+    {   // the parameter of a cp: the sign of a power, a sign in the exponent, and the order of equal operators
+        const struct { const char* text; double value; } exprs[] = {{"-2^2", -4}, {"(-2)^2", 4}, {"-2^0.5", -std::sqrt(2.0)}, {"2^-1", 0.5}, {"2^3^2", 512}, {"3*-2", -6}, {"3*-pi", -3 * PI}, {"+-2", -2}, {"+-pi", -PI},
+            {"1-2-3", -4}, {"8/4/2", 1}, {"-pi/2^2", -PI / 4}, {"- ( pi + 1 ) * .5", -(PI + 1) * 0.5}, {"1e-3", 1e-3}};
+        int wrong = 0;
+        for (const auto& e : exprs) {
+            const auto E = parse_qasm(head + "cp(" + e.text + ") q[0],q[1];");
+            if (E.gates.size() != 1 || E.gates[0].theta != e.value) { ++wrong; std::printf("  %s is read as %.17g, expected %.17g\n", e.text, E.gates.empty() ? 0.0 : E.gates[0].theta, e.value); }
+        }
+        CHECK(wrong == 0, "%d parameters are read wrongly", wrong);
+    }
+    {   // a comment ends with its line, however the line ends; a byte-order mark before the header is skipped
+        int gates[3] = {0, 0, 0}, k = 0;
+        for (const char* eol : {"\n", "\r\n", "\r"}) {
+            std::string text = "\xEF\xBB\xBFOPENQASM 2.0;";
+            for (const char* line : {"qreg q[2]; // two qubits; x q[0];", "creg c[2];", "// Bell pair", "h q[0];", "cx q[0], // control", "   q[1];", "measure q -> c;//"}) text += line + std::string(eol);
+            gates[k++] = int(parse_qasm(text).gates.size());
+        }
+        CHECK(gates[0] == 4 && gates[1] == 4 && gates[2] == 4, "line ends LF, CR LF, CR: %d, %d, %d gates, expected 4", gates[0], gates[1], gates[2]);
+    }
+    {   // the same for a circuit built by hand, in compile(), simulate_logical() and tableau_records()
+        const auto D = small_chip(1, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const auto X = gates::X();
+        const struct { Gate g; const char* why; } bad[] = {
+            {{Op::CX, {0}, {}, 0, -1, "cx"}, "circuit: gate 'cx' takes 2 qubits, got 1"}, {{Op::CCX, {0, 1}, {}, 0, -1, "ccx"}, "circuit: gate 'ccx' takes 3 qubits, got 2"},
+            {{Op::U, {}, X, 0, -1, "x"}, "circuit: gate 'x' takes 1 qubit, got 0"}, {{Op::U, {0, 1}, X, 0, -1, "x"}, "circuit: gate 'x' takes 1 qubit, got 2"},
+            {{Op::CZ, {1, 1}, {}, 0, -1, "cz"}, "circuit: gate 'cz' acts on qubit 1 twice"}, {{Op::CCX, {2, 1, 1}, {}, 0, -1, "ccx"}, "circuit: gate 'ccx' acts on qubit 1 twice"},
+            {{Op::BARRIER, {0, 3}, {}, 0, -1, "barrier"}, "circuit: gate 'barrier' acts on qubit 3, the circuit has 3 (numbered from 0)"},
+            {{Op::BARRIER, {2, 0, 1, 2}, {}, 0, -1, "barrier"}, "circuit: gate 'barrier' acts on qubit 2 twice"},
+            // the operations of compiled programs, and numbers beyond the list
+            {{Op::RZ, {0}, gates::RZ(0.3), 0.3, -1, "rz"}, "circuit: gate 'rz' is not a logical operation (Op 8)"}, {{Op::SX, {0}, gates::SX(), 0, -1, "sx"}, "circuit: gate 'sx' is not a logical operation (Op 9)"},
+            {{Op::X, {0}, X, 0, -1, "x"}, "circuit: gate 'x' is not a logical operation (Op 10)"}, {{Op(12), {0}, {}, 0, -1, "new"}, "circuit: gate 'new' is not a logical operation (Op 12)"},
+            {{Op(-1), {0}, {}, 0, -1, "old"}, "circuit: gate 'old' is not a logical operation (Op -1)"},
+            {{Op::CP, {0, 1}, {}, std::nan(""), -1, "cp"}, "circuit: gate 'cp' has an angle or a matrix that is not finite"},
+            {{Op::U, {0}, M2{1, 0, 0, cplx(INFINITY, 0)}, 0, -1, "d"}, "circuit: gate 'd' has an angle or a matrix that is not finite"},
+            {{Op::U, {0}, M2{0, 0, 0, 0}, 0, -1, "zero"}, "circuit: gate 'zero' has a matrix that is not unitary"}, {{Op::U, {0}, M2{1, 1, 1, -1}, 0, -1, "h"}, "circuit: gate 'h' has a matrix that is not unitary"},
+            {{Op::U, {0}, M2{1.01, 0, 0, 1}, 0, -1, "a"}, "circuit: gate 'a' has a matrix that is not unitary"}, {{Op::U, {0}, M2{1, 0, 0, 1.01}, 0, -1, "d"}, "circuit: gate 'd' has a matrix that is not unitary"}, {{Op::U, {0}, M2{1, 1, 0, 0}, 0, -1, "row"}, "circuit: gate 'row' has a matrix that is not unitary"},
+            {{Op::U, {0}, M2{cplx(INFINITY, 0), 0, 0, 1}, 0, -1, "a"}, "circuit: gate 'a' has an angle or a matrix that is not finite"},
+            {{Op::U, {0}, M2{1, cplx(0, INFINITY), 0, 1}, 0, -1, "b"}, "circuit: gate 'b' has an angle or a matrix that is not finite"},
+            {{Op::U, {0}, M2{1, 0, cplx(0, INFINITY), 1}, 0, -1, "c"}, "circuit: gate 'c' has an angle or a matrix that is not finite"}, {{Op::SWAP, {0, 3}, {}, 0, -1, "swap"}, "circuit: gate 'swap' acts on qubit 3, the circuit has 3 (numbered from 0)"},
+            {{Op::RESET, {-1}, {}, 0, -1, "reset"}, "circuit: gate 'reset' acts on qubit -1, the circuit has 3 (numbered from 0)"}, {{Op::MEASURE, {0}, {}, 0, 2, "measure"}, "circuit: gate 'measure' writes classical bit 2, the circuit has 2 (numbered from 0)"},
+            {{Op::MEASURE, {0}, {}, 0, -1, "measure"}, "circuit: gate 'measure' writes classical bit -1, the circuit has 2 (numbered from 0)"}};
+        int wrong = 0;
+        for (const auto& b : bad) {
+            Circuit H; H.n = 3; H.nclbits = 2; H.h(0); H.gates.push_back(b.g);
+            const auto a = refusal([&] { (void)compile(H, G); }), l = refusal([&] { (void)simulate_logical(H); }), t = refusal([&] { (void)tableau_records(H, 1); });
+            if (a != b.why || l != b.why || t != b.why) { ++wrong; std::printf("  compile '%s', simulate_logical '%s', tableau_records '%s', expected '%s'\n", a.c_str(), l.c_str(), t.c_str(), b.why); }
+        }
+        for (const auto& [n, bits] : {std::pair{-1, 0}, std::pair{3, -1}}) {
+            Circuit H; H.n = n; H.nclbits = bits;
+            wrong += refusal([&] { (void)compile(H, G); }) != "circuit: a negative number of qubits or classical bits";
+        }
+        Circuit rounded; rounded.n = 1; rounded.u(0, M2{0.707, 0.707, 0.707, -0.707}, "h");   // typed with three digits: accepted
+        wrong += !refusal([&] { check_circuit(rounded); }).empty();
+        CHECK(wrong == 0, "%d hand-made circuits are not refused as expected", wrong);
+        // simulate_logical() gives the state before the final measurements: it refuses a circuit that has no such state
+        const auto simulated = [&](const std::string& more) { return refusal([&] { (void)simulate_logical(parse_qasm(head + "h q[0]; cx q[0],q[1]; barrier q; measure q[0] -> c[0]; " + more)); }); };
+        const std::string again = "simulate_logical: the circuit uses a qubit again after its measurement";
+        const auto reset = simulated("reset q[2]; reset q[1];");
+        CHECK(simulated("x q[0];") == again && simulated("cx q[1],q[0];") == again && simulated("measure q[0] -> c[1];") == again && reset == "simulate_logical: the circuit resets a qubit after a gate on it",
+              "measured qubits that are used again: '%s'; a reset: '%s'", simulated("x q[0];").c_str(), reset.c_str());
+        auto pair = parse_qasm(head + "reset q; reset q[0]; h q[0]; cx q[0],q[1]; measure q[0] -> c[0];");   // a reset of a fresh qubit does nothing
+        for (int k = 0; k < 2; ++k) pair.gates.push_back({Op::BARRIER, {0, 1}, {}, 0, -1, "barrier"});   // by hand: the reader keeps no qubits with a barrier
+        pair.measure(1, 1);
+        const auto bell = simulate_logical(pair);
+        CHECK(std::abs(std::norm(bell.amps()[0]) - 0.5) < 1e-12 && std::abs(std::norm(bell.amps()[3]) - 0.5) < 1e-12, "a Bell pair after resets, with barriers between its measurements: %.3f, %.3f", std::norm(bell.amps()[0]), std::norm(bell.amps()[3]));
+        // run() counts the outcomes of at most 64 classical bits: the highest one is right, one more is refused
+        const auto nm = noise_model(D, analyze(D));
+        const auto outcome = [&](int bits, const std::string& more = "") {   // with more after the measurement of the last bit
+            RunOptions o; o.noisy = false; o.trajectories = 1;
+            const auto R1 = run(compile(parse_qasm("qreg q[1]; creg c[" + std::to_string(bits) + "]; x q[0]; measure q[0] -> c[" + std::to_string(bits - 1) + "];" + more), G), nm, o);
+            return R1.counts.size() == 1 ? R1.counts.begin()->first : std::string("?");
+        };
+        const auto over = refusal([&] { (void)outcome(65); });
+        const std::string last = outcome(64), both = outcome(64, "measure q[0] -> c[0];");   // the second circuit measures in mid-circuit
+        CHECK(last == "1" + std::string(63, '0') && both == "1" + std::string(62, '0') + "1" && over.find("at most 64 classical bits, the circuit has 65") != std::string::npos,
+              "64 bits: %s and %s; 65 bits: '%s'", last.c_str(), both.c_str(), over.c_str());
+        // more qubits than a statevector takes, and an edge that is not in the circuit
+        Compiled P29; P29.n_phys = 3; P29.layout_final = {0, 1, 2}; P29.active.assign(29, 0);
+        const auto wide = refusal([] { (void)simulate_logical(ghz(29)); });
+        const auto ghz29 = refusal([&] { (void)run_ghz_fidelity(P29, nm, {0}); });
+        const auto fourth = refusal([&] { (void)run_ghz_fidelity(compile(ghz(3), G), nm, {0, 3}); });
+        const auto edge = refusal([] { (void)random_xeb(4, {{0, 1}, {3, 4}}, 1, 1); }), loop = refusal([] { (void)random_xeb(4, {{2, 2}}, 1, 1); });
+        CHECK(wide == "simulate_logical: a circuit on 29 qubits, the statevector takes 28" && ghz29 == "too many active qubits for the statevector backend (29)" &&
+                  fourth == "run_ghz_fidelity: logical qubit 3, the program has 3",
+              "29 qubits: '%s', '%s'; the fourth of three: '%s'", wide.c_str(), ghz29.c_str(), fourth.c_str());
+        CHECK(edge == "edge_layers: edge 3-4 does not join two of 4 qubits" && loop == "edge_layers: edge 2-2 does not join two of 4 qubits", "edges: '%s', '%s'", edge.c_str(), loop.c_str());
+    }
+    {   // the example circuits, and a directory in place of a file
+        const std::string examples = std::string(QPUFORGE_SOURCE_DIR) + "/examples";
+        const auto G5 = load_qasm(examples + "/ghz5.qasm"), Q4 = load_qasm(examples + "/qft4.qasm");
+        const double overlap = std::norm(simulate_logical(G5).inner(simulate_logical(ghz(5))));
+        const auto got = refusal([&] { (void)load_qasm(examples); });
+        CHECK(std::abs(overlap - 1) < 1e-12 && G5.gates.size() == 10 && Q4.n == 4 && Q4.gates.size() == 18 && got.rfind("cannot ", 0) == 0 && got.find(examples) != std::string::npos,
+              "ghz5.qasm: %zu gates, overlap with ghz(5) %.3f; qft4.qasm: %d qubits, %zu gates; a directory: '%s'", G5.gates.size(), overlap, Q4.n, Q4.gates.size(), got.c_str());
+    }
+    {   // the benchmark circuits beyond the width of an int and of the secret
+        const auto Q = qft(40);
+        double smallest = 1; int phases = 0, cx = 0;
+        for (const auto& g : Q.gates) if (g.op == Op::CP) { smallest = std::min(smallest, g.theta); ++phases; }
+        for (int n : {70, 3}) for (const auto& g : bernstein_vazirani(n, ~0ULL).gates) cx += g.op == Op::CX;
+        CHECK(phases == 780 && smallest == PI / std::pow(2.0, 39) && cx == 64 + 3, "QFT-40: %d phases, the smallest %.3e; BV-70 and BV-3: %d CX", phases, smallest, cx);
+    }
 }
 
 // Hand-built schedule: one gate followed by idle moments.
@@ -432,6 +949,47 @@ static void test_xeb() {
         }
         std::printf("  %2d cycles (avg of %d circuits): state fidelity %.4f   normalised XEB %.4f\n", cycles, inst, F, X);
     }
+    // (c) the most likely outcome run() names. Of equally likely ones it is the first as a bit string, whatever the hash map
+    // of the ideal distribution lists first; one that is more likely by more than one part in 1e9 is named.
+    {
+        RunOptions o; o.trajectories = 20; o.shots_per_traj = 50;
+        Circuit H3; H3.n = 3; for (int q = 0; q < 3; ++q) H3.h(q);
+        Circuit bells; bells.n = 4; for (int q : {0, 2}) { bells.h(q); bells.cx(q, q + 1); }
+        Circuit above; above.n = 1; above.u(0, gates::RY(PI / 2 + 1e-6));   // P(1) - P(0) = 1e-6
+        Circuit within; within.n = 1; within.u(0, gates::RY(PI / 2 + 1e-10));
+        Circuit one; one.n = 2; one.u(1, gates::X());
+        for (Circuit* C : {&H3, &bells, &above, &within, &one}) C->measure_all();
+        const std::vector<std::pair<Circuit, std::string>> cases = {{ghz(2), "00"}, {ghz(3), "000"}, {ghz(4), "0000"}, {ghz(5), "00000"}, {H3, "000"}, {bells, "0000"},
+                                                                   {above, "1"}, {within, "0"}, {one, "10"}};
+        std::string wrong;
+        for (const auto& [C, expected] : cases) {
+            const auto r = run(compile(C, G), nm, o);
+            const auto it = r.counts.find(expected);
+            const double seen = it == r.counts.end() ? 0.0 : double(it->second) / double(r.shots);
+            if (r.ideal_top != expected || r.p_ideal_top != seen || r.shots != 1000) wrong += " " + r.ideal_top + " for " + expected;
+        }
+        CHECK(wrong.empty(), "named as the most likely outcome:%s", wrong.c_str());
+    }
+#ifdef _OPENMP
+    // (d) the counts do not depend on the number of threads, also with more than 64. run() used to keep them in 64 maps, and
+    // two threads that shared one lost shots, crashed or hung in about one run of six on four cores. Left out where the
+    // caller asks for one thread (OMP_NUM_THREADS=1), as the coverage job does because its counters slow many threads down.
+    if (const int threads = omp_get_max_threads(); threads > 1) {
+        const auto P = compile(ghz(5), G);
+        RunOptions o; o.trajectories = 200; o.shots_per_traj = 8000;
+        omp_set_num_threads(1);
+        const auto one = run(P, nm, o);
+        omp_set_num_threads(160);
+        int differ = 0; long fewest = one.shots;
+        for (int k = 0; k < 20; ++k) {
+            const auto many = run(P, nm, o);
+            differ += many.counts != one.counts || many.shots != one.shots || many.xeb != one.xeb || many.fidelity != one.fidelity;
+            fewest = std::min(fewest, many.shots);
+        }
+        omp_set_num_threads(threads);
+        CHECK(one.shots == 1600000 && differ == 0, "160 threads: %d of 20 runs differ from the run with one thread, %ld to %ld shots", differ, fewest, one.shots);
+    }
+#endif
 }
 
 static void test_dynamic_circuits() {
@@ -494,6 +1052,217 @@ static ChipDesign surface_chip(int d) {
     auto D = generate(s);
     D.t_readout_ns = 500; D.active_reset = true; D.reset_err = 0.003; D.t_reset_ns = 200;
     return D;
+}
+
+// A noise model that does not fit the chip is refused with the name of the vector or the map: the per-qubit vectors are
+// indexed by physical qubit, and the qubits of the pair maps index the table of simulated qubits, both without a further
+// check. What a run does not ask for (the channel is off) is not looked at.
+static void test_noise_model_chip() {
+    std::puts("[noise] a noise model that does not fit the chip is refused by name at every entry point; a channel that is off needs no data");
+    using Vector = std::vector<double> NoiseModel::*;
+    const auto D = small_chip(2, 3); const auto R = analyze(D); const auto G = chip_graph(D, R);
+    const auto nm = noise_model(D, R);                                                                    // 6 qubits
+    const auto Ds = small_chip(2, 2); const auto Rs = analyze(Ds); const auto nm_small = noise_model(Ds, Rs);   // 4
+    const auto Db = small_chip(3, 3); const auto Rb = analyze(Db); const auto nm_big = noise_model(Db, Rb);     // 9
+    const auto P = compile(ghz(4), G);
+    const auto Pdyn = compile(parse_qasm("OPENQASM 2.0; qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; reset q[0];"
+                                         " cx q[0],q[1]; measure q[1] -> c[1];"), G);
+    const auto Pquiet = compile(parse_qasm("OPENQASM 2.0; qreg q[2]; h q[0]; cx q[0],q[1];"), G);          // measures nothing
+    const auto sim = sim_index(P);
+    const auto Dq = surface_chip(3); const auto Rq = analyze(Dq); auto nmq = noise_model(Dq, Rq);          // 17 qubits
+    nmq.leakage = true;
+    NoiseModel nmq_long = nmq;                                                                             // 18 entries
+    for (auto* v : {&nmq_long.T1_ns, &nmq_long.Tphi_ns, &nmq_long.p_thermal, &nmq_long.P1_init, &nmq_long.ro01, &nmq_long.ro10}) v->push_back(v->back());
+    CHECK(nm.T1_ns.size() == 6 && nm_small.T1_ns.size() == 4 && nm_big.T1_ns.size() == 9 && nmq.T1_ns.size() == 17 && nmq_long.ro10.size() == 18 &&
+          Pdyn.dynamic && !P.dynamic && !P.measures.empty() && !Pquiet.dynamic && Pquiet.measures.empty(),
+          "fixtures: 6, 4, 9, 17 and 18 entries; a static, a dynamic and an unmeasured program");
+
+    struct Entry { const char* name; std::function<void(const NoiseModel&)> call; int n; };
+    bool noisy = true;   // the first four entries can run without noise
+    const std::vector<Entry> entries = {
+        {"execute", [&](const NoiseModel& m) { StateVector s(int(P.active.size())); std::mt19937_64 rng(1); execute(s, P, sim, m, noisy, rng); }, 6},
+        {"run", [&](const NoiseModel& m) { RunOptions o; o.noisy = noisy; o.trajectories = 2; o.shots_per_traj = 1; (void)run(P, m, o); }, 6},
+        {"run", [&](const NoiseModel& m) { RunOptions o; o.noisy = noisy; o.trajectories = 2; (void)run(Pdyn, m, o); }, 6},
+        {"run_records", [&](const NoiseModel& m) { (void)run_records(Pdyn, m, 2, 1, noisy); }, 6},
+        {"run_ghz_fidelity", [&](const NoiseModel& m) { RunOptions o; o.trajectories = 2; (void)run_ghz_fidelity(P, m, {0, 1, 2, 3}, o); }, 6},
+        {"run_density_fidelity", [&](const NoiseModel& m) { (void)run_density_fidelity(P, m); }, 6},
+        {"build_frame_program", [&](const NoiseModel& m) { (void)prepare_memory(Dq, Rq, m, 2, 'Z', false); }, 17},
+    };
+    const int all = int(entries.size());
+    const auto own = [&](const Entry& e) -> const NoiseModel& { return e.n == 6 ? nm : nmq; };
+    // the text of the refusal; "" when the call returns
+    const auto refusal = [](const std::function<void(const NoiseModel&)>& call, const NoiseModel& m) -> std::string {
+        try { call(m); } catch (const std::invalid_argument& e) { return e.what(); }
+        return "";
+    };
+    const auto text = [](const char* who, const std::string& what) { return std::string(who) + ": the noise model does not match the chip (" + what + ")"; };
+    const auto has_entries = [&](const char* who, const char* vector, int have, int n) {
+        return text(who, std::string(vector) + " has " + std::to_string(have) + " entries for " + std::to_string(n) + " qubits");
+    };
+    const auto release = [](NoiseModel& m, Vector v) { std::vector<double>().swap(m.*v); };   // no storage left: a read of it crashes
+    // compares one answer with the expected one and prints it when they differ
+    const auto differs = [](const char* what, const std::string& got, const std::string& want) {
+        if (got != want) std::printf("  %s: '%s', expected '%s'\n", what, got.c_str(), want.c_str());
+        return got != want ? 1 : 0;
+    };
+
+    // 1. the chip's own model is accepted; the model of a smaller and of a larger chip is refused
+    int accepted = 0, few = 0, many = 0;
+    for (const auto& e : entries) {
+        accepted += refusal(e.call, own(e)).empty();
+        few += refusal(e.call, nm_small) == has_entries(e.name, "T1_ns", 4, e.n);
+        many += refusal(e.call, e.n == 6 ? nm_big : nmq_long) == has_entries(e.name, "T1_ns", e.n == 6 ? 9 : 18, e.n);
+    }
+    std::printf("  %d entry points: own model accepted %d, model of a smaller chip refused %d, too many entries refused %d\n", all, accepted, few, many);
+    std::printf("  e.g. %s\n", refusal(entries[0].call, nm_small).c_str());
+    CHECK(accepted == all, "the chip's own model is refused somewhere (%d of %d accepted)", accepted, all);
+    CHECK(few == all && many == all, "4 entries refused by %d of %d, too many entries by %d of %d", few, all, many, all);
+
+    // 2. one vector at a time, the others the chip's own: one entry short is refused by name where the entry point asks for
+    //    the vector (asked[k] for entries[k]); where it does not ask, the vector may be missing
+    struct Asked { const char* name; Vector v; const char* asked; };
+    const Asked table[] = {{"T1_ns", &NoiseModel::T1_ns, "1111111"},     {"p_thermal", &NoiseModel::p_thermal, "1111111"},
+                           {"Tphi_ns", &NoiseModel::Tphi_ns, "1111111"}, {"P1_init", &NoiseModel::P1_init, "0111110"},
+                           {"ro01", &NoiseModel::ro01, "0111001"},       {"ro10", &NoiseModel::ro10, "0111001"}};
+    int cases = 0, wrong = 0;
+    for (const auto& c : table)
+        for (std::size_t k = 0; k < entries.size(); ++k, ++cases) {
+            const auto& e = entries[k];
+            NoiseModel m = own(e);
+            const bool asked = c.asked[k] == '1';
+            if (asked) (m.*c.v).pop_back(); else release(m, c.v);
+            wrong += differs(c.name, refusal(e.call, m), asked ? has_entries(e.name, c.name, e.n - 1, e.n) : "");
+        }
+    CHECK(cases == 42 && wrong == 0, "one vector at a time: %d of %d cases wrong", wrong, cases);
+
+    // 3. pair maps with a qubit that the chip does not have, the vectors the chip's own. The emulator walks both maps in
+    //    every run, so a run without noise and a model with these channels off are refused as well.
+    wrong = cases = 0;
+    for (const bool with_noise : {true, false})
+        for (const bool on : {true, false})
+            for (const auto& e : entries) {
+                if (e.n != 6) continue;
+                noisy = with_noise;
+                NoiseModel zz = nm, ex = nm;
+                zz.zz_GHz[{2, 11}] = 1e-6;
+                ex.exchange[{-1, 3}] = {1e-3, 5.0, 5.1};
+                zz.zz = zz.exchange_on = ex.zz = ex.exchange_on = on;
+                wrong += differs(e.name, refusal(e.call, zz), text(e.name, "zz_GHz names qubit 11 of 6"));
+                wrong += differs(e.name, refusal(e.call, ex), text(e.name, "exchange names qubit -1 of 6"));
+                cases += 2;
+            }
+    noisy = true;
+    CHECK(cases == 48 && wrong == 0, "pair maps out of range, with and without noise, channels on and off: %d of %d cases wrong", wrong, cases);
+    {
+        // the frame builder asks for a pair map only while its channel is on, and for leak_cz only with the leakage model;
+        // qubits 0 and 2 (a check and one of its data qubits) share a CZ
+        const auto& frame = entries.back();
+        const auto on_off = [&](NoiseModel m, bool NoiseModel::*channel, const std::string& want) {
+            m.*channel = true;
+            const int bad = differs("channel on", refusal(frame.call, m), text(frame.name, want));
+            m.*channel = false;
+            return bad + differs("channel off", refusal(frame.call, m), "");
+        };
+        NoiseModel zz = nmq, ex = nmq, low = nmq, high = nmq, leaks = nmq, other = nmq, valid = nmq;
+        zz.zz_GHz[{-1, 3}] = 1e-6;
+        ex.exchange[{5, 17}] = {1e-3, 5.0, 5.1};
+        low.leak_cz[{-1, 2}] = {2, 1e-3};
+        high.leak_cz[{0, 17}] = {0, 1e-3};
+        leaks.leak_cz[{0, 2}] = {99, 1e-3};
+        other.leak_cz[{0, 2}] = {5, 1e-3};
+        valid.leak_cz[{0, 2}] = {2, 1e-3};
+        CHECK(on_off(zz, &NoiseModel::zz, "zz_GHz names qubit -1 of 17") == 0, "frame program, zz_GHz");
+        CHECK(on_off(ex, &NoiseModel::exchange_on, "exchange names qubit 17 of 17") == 0, "frame program, exchange");
+        CHECK(on_off(low, &NoiseModel::leakage, "leak_cz names qubit -1 of 17") == 0 &&
+              on_off(high, &NoiseModel::leakage, "leak_cz names qubit 17 of 17") == 0, "frame program, the pair of leak_cz");
+        CHECK(on_off(leaks, &NoiseModel::leakage, "leak_cz names qubit 99 for the pair 0-2") == 0 &&
+              on_off(other, &NoiseModel::leakage, "leak_cz names qubit 5 for the pair 0-2") == 0 && refusal(frame.call, valid).empty(),
+              "frame program, the qubit that leaks is one of the pair");
+    }
+
+    // 4. what is not asked for may be missing
+    {
+        // a run without noise needs no vectors, and the frame builder then does not look at the pair maps either
+        noisy = false;
+        int quiet = 0;
+        for (std::size_t k = 0; k < 4; ++k) quiet += refusal(entries[k].call, NoiseModel{}).empty();
+        noisy = true;
+        const auto memory = prepare_memory(Dq, Rq, nmq, 2, 'Z', false);
+        NoiseModel maps;
+        maps.leakage = true;
+        maps.zz_GHz[{-1, 3}] = 1e-6; maps.exchange[{5, 17}] = {1e-3, 5.0, 5.1}; maps.leak_cz[{0, 2}] = {99, 1e-3};
+        quiet += refusal([&](const NoiseModel& m) { (void)build_frame_program(memory.prog, m, false); }, maps).empty();
+        CHECK(quiet == 5, "a run without noise asks for what it does not use (%d of 5 accepted)", quiet);
+
+        // one channel off and its vectors missing, the others on. The frame builder also takes T1_ns for the seepage rate.
+        struct Off { const char* channel; std::vector<Vector> v; };
+        const Off offs[] = {{"T1", {&NoiseModel::T1_ns, &NoiseModel::p_thermal}}, {"Tphi", {&NoiseModel::Tphi_ns}},
+                            {"thermal", {&NoiseModel::p_thermal, &NoiseModel::P1_init}}, {"readout", {&NoiseModel::ro01, &NoiseModel::ro10}}};
+        wrong = 0;
+        for (std::size_t c = 0; c < 4; ++c)
+            for (const auto& e : entries) {
+                NoiseModel m = own(e);
+                m.disable(offs[c].channel);
+                for (const Vector v : offs[c].v) release(m, v);
+                wrong += differs(offs[c].channel, refusal(e.call, m), c == 0 && e.n == 17 ? has_entries(e.name, "T1_ns", 0, 17) : "");
+            }
+        CHECK(wrong == 0, "one channel off, its vectors missing: %d of %d cases wrong", wrong, 4 * all);
+        const auto& frame = entries.back();
+        NoiseModel m = nmq;
+        m.T1 = m.leakage = false;
+        release(m, &NoiseModel::T1_ns);
+        wrong = differs("T1 and leakage off", refusal(frame.call, m), "");
+        m.T1 = true;
+        wrong += differs("T1 on, leakage off", refusal(frame.call, m), has_entries(frame.name, "T1_ns", 0, 17));
+        m.T1 = false;
+        release(m, &NoiseModel::p_thermal);
+        wrong += differs("T1 and leakage off, thermal on", refusal(frame.call, m), has_entries(frame.name, "p_thermal", 0, 17));
+        CHECK(wrong == 0, "frame program with leakage off, T1 off and on");
+        int none = 0;
+        for (const auto& e : entries) {
+            NoiseModel off = own(e);
+            off.disable("all");
+            for (const auto& c : table) release(off, c.v);
+            none += refusal(e.call, off).empty();
+        }
+        CHECK(none == all, "every channel off, no vectors (%d of %d accepted)", none, all);
+
+        // a static run asks for the assignment errors only when it samples measured bits
+        NoiseModel noro = nm;
+        release(noro, &NoiseModel::ro01); release(noro, &NoiseModel::ro10);
+        const auto sampled = [&](const Compiled& prog, int shots) {
+            return refusal([&](const NoiseModel& model) { RunOptions o; o.trajectories = 2; o.shots_per_traj = shots; (void)run(prog, model, o); }, noro);
+        };
+        CHECK(sampled(P, 0).empty() && sampled(Pquiet, 1).empty() && sampled(P, 1) == has_entries("run", "ro01", 0, 6),
+              "assignment errors of a static run: no shots '%s', nothing measured '%s', sampled '%s'", sampled(P, 0).c_str(), sampled(Pquiet, 1).c_str(),
+              sampled(P, 1).c_str());
+
+        // execute() makes the check itself when it writes a classical record: a caller that has not checked (run() and
+        // run_records() have) is refused in the name of execute. Without noise, or with the readout channel off, it asks
+        // for no assignment errors. The model without the vectors is run with noise only after the models that are one
+        // entry short have been refused: without the check that run would read through a null pointer, and a missing
+        // check would end the test program in place of failing a check.
+        const auto recorded = [&](const NoiseModel& model, bool with_noise) {
+            return refusal([&](const NoiseModel& mm) {
+                StateVector s(int(Pdyn.active.size()));
+                std::mt19937_64 rng(1);
+                std::vector<std::uint8_t> record(std::size_t(std::max(Pdyn.nclbits, 1)), 0);
+                execute(s, Pdyn, sim_index(Pdyn), mm, with_noise, rng, &record);
+            }, model);
+        };
+        NoiseModel short01 = nm, short10 = nm, ro_off = noro;
+        short01.ro01.pop_back();
+        short10.ro10.pop_back();
+        ro_off.disable("readout");
+        const std::string r_own = recorded(nm, true), r_01 = recorded(short01, true), r_10 = recorded(short10, true);
+        const bool checked = r_own.empty() && r_01 == has_entries("execute", "ro01", 5, 6) && r_10 == has_entries("execute", "ro10", 5, 6);
+        CHECK(checked, "execute with a record: own model '%s', ro01 one short '%s', ro10 one short '%s'", r_own.c_str(), r_01.c_str(), r_10.c_str());
+        const std::string r_quiet = recorded(noro, false), r_off = recorded(ro_off, true),
+                          r_missing = checked ? recorded(noro, true) : std::string("not run");
+        CHECK(r_quiet.empty() && r_off.empty() && r_missing == has_entries("execute", "ro01", 0, 6),
+              "execute with a record and no assignment errors: no noise '%s', readout off '%s', noise and readout on '%s'", r_quiet.c_str(),
+              r_off.c_str(), r_missing.c_str());
+    }
 }
 
 static void test_qec_circuits() {
@@ -2340,9 +3109,6 @@ static void test_layout_checks() {
 }
 
 // ---------------------------------------------------------------- layout_presets: the committed chips are mask-clean and on target
-#ifndef QPUFORGE_SOURCE_DIR
-#define QPUFORGE_SOURCE_DIR "."
-#endif
 static void test_layout_presets() {
     std::puts("[layout_presets] AF-17, BF-49, GF-97 from the committed cell files: placement clean, mask DRC, connectivity report, extraction on target, re-nullable");
     using namespace layout;
@@ -2835,6 +3601,468 @@ static void test_dqlr_herald() {
           same_01 == 5000 && x0.failed == x1.failed,
           "per-shot records: dump %ld / %ld failures, transfer %ld / %ld, the same syndrome on %ld of %ld shots; flag alone %ld of 5000", record_failures(xdb),
           db.logical_errors, record_failures(xtb), tb.logical_errors, same_dt, shots, same_01);
+}
+
+// ---------------------------------------------------------------- leakage faults in the detector error model
+// CZ leakage of p_cz on every designed pair, on the measure qubit or on the data qubit of the pair; leakage-removing
+// reset, transport 0.05. pauli_noise = false leaves leakage as the only noise of the chip.
+static NoiseModel leaky_noise(const ChipDesign& D, const ChipReport& R, bool data_leaks, double p_cz, bool pauli_noise = true) {
+    auto nm = noise_model(D, R);
+    if (!pauli_noise) nm.only("leakage");
+    nm.leakage = true; nm.leak_1q = 0; nm.leak_transport = 0.05; nm.reset_removes_leakage = true;
+    for (const auto& p : R.pairs) if (p.designed) {
+        const int a = D.index_of(p.a), b = D.index_of(p.b);
+        const bool a_data = D.qubits[std::size_t(a)].role == "data";
+        nm.leak_cz[{std::min(a, b), std::max(a, b)}] = {a_data == data_leaks ? a : b, p_cz};
+    }
+    return nm;
+}
+// failures of record a minus failures of record b on the same shots, and the error of that difference (the root of
+// the number of shots on which exactly one of the two fails)
+static std::pair<long, double> paired_difference(const ShotRecord& a, const ShotRecord& b) {
+    long only_a = 0, only_b = 0;
+    for (std::size_t s = 0; s < std::min(a.failed.size(), b.failed.size()); ++s) { only_a += a.failed[s] && !b.failed[s]; only_b += b.failed[s] && !a.failed[s]; }
+    return {only_a - only_b, std::sqrt(double(only_a + only_b))};
+}
+// Leakage consequences with probabilities p, put on the edges of a detector error model (faults on one edge combine as
+// independent faults; a consequence without an edge is left out)
+static std::vector<double> on_edges(const MemorySetup& M, const std::vector<frame_detail::FaultDesc>& req, const std::vector<double>& p) {
+    std::map<std::tuple<int, int, int>, std::size_t> at;
+    for (std::size_t i = 0; i < M.dem.edges.size(); ++i) at[std::make_tuple(M.dem.edges[i].a, M.dem.edges[i].b, int(M.dem.edges[i].obs))] = i;
+    std::vector<double> out(M.dem.edges.size(), 0.0);
+    const auto sig = fault_signatures(M.frame, M.exp, req);
+    for (std::size_t i = 0; i < sig.size(); ++i) {
+        const auto& f = sig[i];
+        if (f.dets.empty() || f.dets.size() > 2) continue;
+        const auto it = at.find(std::make_tuple(f.dets[0], f.dets.size() == 2 ? f.dets[1] : -1, int(f.obs)));
+        if (it != at.end()) { double& x = out[it->second]; x = x * (1 - p[i]) + p[i] * (1 - x); }
+    }
+    return out;
+}
+// The leakage prior by counting instead of formulas: from every CZ that can leak, `walks` excitations one at a time with
+// the sampler's rules and random numbers. Every consequence is recorded with the probability of its excitation, over all
+// walks and over those in which no measure-qubit readout heralds the leakage (fidelity f, no false heralds).
+struct Counted { std::vector<frame_detail::FaultDesc> req; std::vector<double> all, silent; };
+static Counted count_excitations(const MemorySetup& M, double fidelity, int walks, std::uint64_t seed) {
+    const FrameProgram& F = M.frame;
+    Counted C;
+    std::map<std::tuple<int, int, int>, std::size_t> id;         // (moment, qubit, Pauli) or (-1, bit, 0)
+    std::vector<std::size_t> rec;
+    auto record = [&](int m, int q, int P) {
+        const auto [it, fresh] = id.try_emplace(std::make_tuple(m, q, P), C.req.size());
+        if (fresh) {
+            C.req.push_back(m < 0 ? frame_detail::FaultDesc{0, 1, q, 0, {0, 0}, {0, 0}, 0.0, "leakage"} : frame_detail::FaultDesc{m, 0, -1, 1, {P, 0}, {q, 0}, 0.0, "leakage"});
+            C.all.push_back(0); C.silent.push_back(0);
+        }
+        rec.push_back(it->second);
+    };
+    Xoshiro256 rng(seed);
+    auto returned = [&](int m, int q) { if (rng.uniform() < 0.5) record(m, q, 1); if (rng.uniform() < 0.5) record(m, q, 3); };
+    const int nm = int(F.moments.size());
+    for (int m0 = 0; m0 < nm; ++m0)
+        for (std::size_t k0 = 0; k0 < F.moments[std::size_t(m0)].ops.size(); ++k0) {
+            const auto& o0 = F.moments[std::size_t(m0)].ops[k0];
+            if (o0.op != Op::CZ || !(o0.pleak > 0)) continue;
+            for (int w = 0; w < walks; ++w) {
+                rec.clear();
+                int q = o0.mover, seeped = -1;                   // the leaked qubit; one that returned and waits for its next operation
+                bool heralded = false;
+                returned(m0, o0.mover == o0.a ? o0.b : o0.a);
+                for (int m = m0; m < nm && (q >= 0 || seeped >= 0); ++m) {
+                    const auto& fm = F.moments[std::size_t(m)];
+                    for (std::size_t k = m == m0 ? k0 + 1 : 0; k < fm.ops.size(); ++k) {
+                        const auto& o = fm.ops[k];
+                        const bool cz = o.op == Op::CZ;
+                        if (seeped >= 0 && (o.a == seeped || (cz && o.b == seeped))) { returned(m - 1, seeped); seeped = -1; }
+                        if (q < 0 || !(o.a == q || (cz && o.b == q))) continue;
+                        if (cz) {
+                            const int partner = o.a == q ? o.b : o.a;
+                            const bool z = rng.uniform() < 0.5;
+                            if (rng.uniform() < F.transport) { returned(m, q); q = partner; } else if (z) record(m, partner, 3);
+                        } else if (o.op == Op::MEASURE) {
+                            if (!M.is_data[std::size_t(q)] && rng.uniform() < fidelity) heralded = true;
+                            if (o.ref == 0 || (o.ref < 0 && rng.uniform() < 0.5)) record(-1, o.cbit, 0);
+                        } else if (o.op == Op::RESET && F.reset_removes_leakage) q = -1;
+                    }
+                    for (std::size_t i = 0; i < fm.dqlr.size(); ++i)
+                        if (q == fm.dqlr[i] && rng.uniform() < F.dqlr_eff) { returned(m, q); q = F.dqlr_transfer ? fm.dqlr_to[i] : -1; break; }
+                    if (q >= 0 && rng.uniform() < 1 - std::exp(-fm.duration_ns * F.seep_rate[std::size_t(q)])) { seeped = q; q = -1; }
+                }
+                for (std::size_t i : rec) { C.all[i] += o0.pleak / walks; if (!heralded) C.silent[i] += o0.pleak / walks; }
+            }
+        }
+    return C;
+}
+static double sum_of(const std::vector<double>& v) { double s = 0; for (double x : v) s += x; return s; }
+static void test_leak_prior() {
+    std::puts("[leak prior] leakage faults in the detector error model: one excitation step by step against the sampler, the prior's edges, decoding on the same syndromes");
+    // 1. the step list of one excitation, on two hand-made cases with known answers
+    {
+        using frame_detail::LeakStep; using frame_detail::SignedWeight;
+        auto coin = [](SignedWeight& part, int c, double p) { if (c >= 0) part.flip(c, 1 - 2 * p); };   // consequence c flips detector c
+        auto read = [](SignedWeight&, const LeakStep&) {};
+        // the excitation ends with probability 1/2, flips detector 0 with probability 1/2 if it is still there, and
+        // the same again: the detector is random if the first flip can happen (1/2), so it fires with probability
+        // 1/4. Two independent faults of 1/4 and 1/8 would fire it with 5/16.
+        std::vector<LeakStep> steps = {{LeakStep::End, 0, -1, 0.5, {-1, -1, -1, -1}}, {LeakStep::Coin, 0, -1, 0.5, {0, -1, -1, -1}},
+                                       {LeakStep::End, 0, -1, 0.5, {-1, -1, -1, -1}}, {LeakStep::Coin, 0, -1, 0.5, {0, -1, -1, -1}}};
+        std::vector<SignedWeight> on(2), seeped(2);
+        SignedWeight all;
+        on[0].w = 1;
+        frame_detail::replay_leak_steps(steps, 0.0, on, seeped, all, coin, read);
+        all += on[0];
+        const double nested = 0.5 * (all.w - all.at(0));
+        // a CZ with transport 1/4: the Z on the partner (detector 3) comes with the staying branch only, the
+        // randomised return (detectors 0 and 1) with the moving one
+        steps = {{LeakStep::Exchange, 0, 1, 0.0, {0, 1, 2, 3}}};
+        on.assign(2, {}); on[0].w = 1;
+        SignedWeight ex;
+        frame_detail::replay_leak_steps(steps, 0.25, on, seeped, ex, coin, read);
+        const double moved = on[1].w;
+        ex += on[0]; ex += on[1];
+        std::vector<double> hit(4, 0.0), one(2, 0.0), none(2, 0.0);
+        double done = 0;
+        one[0] = 1;
+        auto count = [&](double& part, int c, double p) { if (c >= 0) hit[std::size_t(c)] += p * part; };
+        frame_detail::replay_leak_steps(steps, 0.25, one, none, done, count, [&](double&, const LeakStep&) {});
+        std::printf("  step list: an excitation that may have ended fires a detector with %.4f (independent faults: 0.3125); a CZ with transport 0.25 moves %.2f, Z on the partner %.3f, return %.3f\n",
+                    nested, moved, hit[3], hit[0]);
+        CHECK(std::abs(all.w - 1) < 1e-15 && std::abs(nested - 0.25) < 1e-15, "nested branches: weight %.17g, fires with %.17g", all.w, nested);
+        CHECK(std::abs(moved - 0.25) < 1e-15 && std::abs(0.5 * (ex.w - ex.at(3)) - 0.375) < 1e-15 && std::abs(0.5 * (ex.w - ex.at(0)) - 0.125) < 1e-15 &&
+              std::abs(0.5 * (ex.w - ex.at(1)) - 0.125) < 1e-15 && ex.at(2) == ex.w,
+              "exchange: moved %.3f, detector 3 fires with %.4f, detectors 0 / 1 with %.4f / %.4f", moved, 0.5 * (ex.w - ex.at(3)), 0.5 * (ex.w - ex.at(0)), 0.5 * (ex.w - ex.at(1)));
+        CHECK(std::abs(hit[3] - 0.375) < 1e-15 && std::abs(hit[0] - 0.125) < 1e-15 && std::abs(hit[1] - 0.125) < 1e-15 && hit[2] == 0,
+              "exchange, probabilities of the consequences: %.4f %.4f %.4f %.4f", hit[0], hit[1], hit[2], hit[3]);
+        // leakage at a single-qubit gate that the next operation, a leakage-removing reset, ends: an excitation
+        // without a consequence is still an excitation
+        FrameProgram F; F.n = 1; F.nclbits = 1; F.leakage = true; F.reset_removes_leakage = true; F.leak_1q = 0.01; F.seep_rate = {0.0}; F.moments.resize(2);
+        FrameProgram::FOp gate{}, reset{};
+        gate.op = Op::SX; reset.op = Op::RESET; gate.a = reset.a = 0;
+        F.moments[0].ops = {gate}; F.moments[1].ops = {reset};
+        const auto LD = leakage_defects(F, MemoryExperiment{});
+        CHECK(LD.injections == 1 && LD.events == 0.01 && LD.defects == 0 && frame_detail::leak_faults(F).events == 0.01,
+              "an excitation without a consequence: %ld places, %.4f excitations, %.4f detection events", LD.injections, LD.events, LD.defects);
+        // a readout whose noiseless value is 1 is not flipped by leakage, but it takes back what a Pauli fault did to the
+        // bit: with an X error of 0.1 at the reset and leakage of 0.01 at the gate the detector fires 0.001 less often
+        FrameProgram A; A.n = 1; A.nclbits = 1; A.leakage = true; A.leak_1q = 0.01; A.seep_rate = {0.0}; A.moments.resize(3);
+        FrameProgram::FOp start{}, flip{}, meas{};
+        start.op = Op::RESET; flip.op = Op::X; meas.op = Op::MEASURE; start.a = flip.a = meas.a = 0;
+        start.p = 0.1; meas.cbit = 0; meas.ref = 1;
+        A.moments[0].ops = {start}; A.moments[1].ops = {flip}; A.moments[2].ops = {meas};
+        MemoryExperiment E1; E1.detectors = {{0}};
+        const auto LA = leakage_defects(A, E1);
+        CHECK(LA.events == 0.01 && std::abs(LA.defects + 0.001) < 1e-15, "a leaked readout of noiseless value 1: %.4f excitations, %.6f detection events", LA.events, LA.defects);
+    }
+    // 2. leakage as the only noise on d = 3: every detection event comes from an excitation. The excitation model
+    //    against the sampler in every leakage configuration; the edge model (every consequence an independent
+    //    fault) predicts more; the consequences' probabilities by two routes (one forward pass, excitation by excitation)
+    {
+        const auto D = surface_chip(3); const auto R = analyze(D);
+        const long shots = 400000;
+        const double p_cz = 5e-4;
+        struct Case { const char* name; bool data; bool lrr; bool dqlr; bool transfer; double leak_1q; double transport; char basis; double seep; };
+        const Case cases[] = {                                   // seep: seepage rate of every qubit per ns (0: the chip's own)
+            {"measure qubits leak, leakage-removing reset", false, true, false, false, 0.0, 0.05, 'Z', 0},
+            {"the same in the X basis", false, true, false, false, 0.0, 0.05, 'X', 0},
+            {"measure qubits leak, plain reset", false, false, false, false, 0.0, 0.05, 'Z', 0},
+            {"data qubits leak, leakage-removing reset", true, true, false, false, 0.0, 0.05, 'Z', 0},
+            {"data qubits leak, reset and DQLR", true, true, true, false, 0.0, 0.05, 'Z', 0},
+            {"data qubits leak, DQLR that transfers", true, true, true, true, 0.0, 0.05, 'Z', 0},
+            {"measure qubits leak, transport 0.5", false, true, false, false, 0.0, 0.5, 'Z', 0},
+            {"single-qubit gates leak too, no transport", false, true, false, false, 2e-5, 0.0, 'Z', 0},
+            {"data qubits leak, seepage within a time slice", true, true, false, false, 0.0, 0.05, 'Z', 1.0},
+        };
+        double worst_ev = 0, worst_def = 0, least_edge = 1e9, worst_sum = 0, worst_gap = 0, worst_unmatched = 0, worst_edges = 0;
+        for (const auto& c : cases) {
+            auto nm = leaky_noise(D, R, c.data, p_cz, false);
+            nm.leak_1q = c.leak_1q; nm.leak_transport = c.transport; nm.reset_removes_leakage = c.lrr;
+            if (c.dqlr) { nm.dqlr = true; nm.dqlr_eff = 0.98; nm.dqlr_err = 0; nm.dqlr_transfer = c.transfer; }
+            auto M = prepare_memory(D, R, nm, 6, c.basis), Mp = prepare_memory(D, R, nm, 6, c.basis);
+            if (c.seep > 0) for (auto* S : {&M, &Mp}) std::fill(S->frame.seep_rate.begin(), S->frame.seep_rate.end(), c.seep);
+            apply_leakage_prior(Mp);
+            const auto LD = leakage_defects(M.frame, M.exp);
+            const double edge = expected_defects(Mp.dem) - expected_defects(M.dem);
+            const auto r = run_memory_frame(M, shots, 808);
+            // the consequences one by one: leak_faults against the sum over the excitations
+            const auto LF = frame_detail::leak_faults(M.frame); const auto LE = frame_detail::leak_events(M.frame);
+            auto key = [](const frame_detail::FaultDesc& d) { return std::make_tuple(d.kind, d.kind == 0 ? d.moment : d.cbit, d.q[0], d.P[0]); };
+            std::map<std::tuple<int, int, int, int>, double> ev;
+            for (const auto& d : LE.req) ev[key(d)] = d.p;
+            double sf = 0, se = 0, gap = 0, unmatched = 0, top = 0;
+            for (const auto& d : LE.req) se += d.p;
+            for (const auto& d : LF.req) {
+                sf += d.p; top = std::max(top, d.p);
+                auto it = ev.find(key(d));
+                if (it == ev.end()) unmatched += d.p; else { gap = std::max(gap, std::abs(d.p - it->second)); it->second = -1; }
+            }
+            for (const auto& [k, v] : ev) if (v >= 0) unmatched += v;
+            // the prior itself, edge by edge, against the excitations one by one
+            std::vector<double> pe;
+            for (const auto& d : LE.req) pe.push_back(d.p);
+            const auto ref = on_edges(Mp, LE.req, pe);
+            for (std::size_t i = 0; i < ref.size(); ++i) worst_edges = std::max(worst_edges, std::abs(Mp.leak_prior.edge[i] - ref[i]) / *std::max_element(ref.begin(), ref.end()));
+            std::printf("  %-46s %.4f excitations per shot (sampled %.4f); detection events per shot %.5f sampled, %.5f excitation model (%+.2f%%), %.5f edge model (%+.0f%%)\n",
+                        c.name, LD.events, r.leak_events_per_shot, r.mean_defects, LD.defects, 100 * (LD.defects / r.mean_defects - 1), edge, 100 * (edge / r.mean_defects - 1));
+            worst_ev = std::max(worst_ev, std::abs(LD.events / r.leak_events_per_shot - 1));
+            worst_def = std::max(worst_def, std::abs(LD.defects / r.mean_defects - 1));
+            least_edge = std::min(least_edge, edge / r.mean_defects);
+            worst_sum = std::max(worst_sum, std::abs(se / sf - 1)); worst_gap = std::max(worst_gap, gap / top); worst_unmatched = std::max(worst_unmatched, unmatched / sf);
+            CHECK(std::abs(LD.events - LF.events) < 1e-12 && Mp.leak_prior.events == LF.events && Mp.leak_prior.dropped_mass <= 1e-3 * Mp.leak_prior.mass,
+                  "%s: %.6f / %.6f / %.6f excitations per shot, %.2e of %.3f without an edge", c.name, LD.events, LF.events, Mp.leak_prior.events,
+                  Mp.leak_prior.dropped_mass, Mp.leak_prior.mass);
+        }
+        std::printf("  over the %zu configurations, %ld shots each: excitations per shot within %.1f%%, detection events within %.1f%% of the excitation model; the edge model predicts at least %.2f times the sampled events\n",
+                    sizeof cases / sizeof cases[0], shots, 100 * worst_ev, 100 * worst_def, least_edge);
+        std::printf("  consequence probabilities, one forward pass against the excitations one by one: sums within %.1e, largest difference %.1e of the largest probability, unmatched %.1e; on the edges %.1e\n",
+                    worst_sum, worst_gap, worst_unmatched, worst_edges);
+        CHECK(worst_ev < 0.02 && worst_def < 0.025, "excitation model against the sampler: excitations within %.3f, detection events within %.3f", worst_ev, worst_def);
+        CHECK(least_edge > 1.3, "the edge model predicts %.2f times the sampled detection events", least_edge);
+        CHECK(worst_edges < 2e-3, "the prior on the edges against the excitations one by one: largest difference %.2e of the largest edge", worst_edges);
+        CHECK(worst_sum < 1e-3 && worst_gap < 1e-3 && worst_unmatched < 1e-6, "consequence probabilities: sums %.2e, largest difference %.2e, unmatched %.2e", worst_sum, worst_gap, worst_unmatched);
+    }
+    // 3. with the chip's Pauli noise (d = 3): the detection events that leakage adds are those of the excitation model.
+    //    A leaked readout also overwrites what Pauli faults did to its bit, more of it the longer the memory: 14 rounds
+    //    (a model that forgets it is 4 % too high here, and 8 % at 30 rounds)
+    {
+        const auto D = surface_chip(3); const auto R = analyze(D);
+        const auto M = prepare_memory(D, R, leaky_noise(D, R, false, 2e-3), 14), Mq = prepare_memory(D, R, leaky_noise(D, R, false, 0.0), 14);
+        const long shots = 400000;
+        const auto r = run_memory_frame(M, shots, 809), q = run_memory_frame(Mq, shots, 810);
+        const auto LD = leakage_defects(M.frame, M.exp);
+        const double added = r.mean_defects - q.mean_defects, quiet = expected_defects(Mq.dem);
+        std::printf("  with Pauli noise, 14 rounds, CZ leakage 2e-3: %.4f detection events per shot sampled, %.4f without leakage (model %.4f); leakage adds %.4f, excitation model %.4f (%+.1f%%)\n",
+                    r.mean_defects, q.mean_defects, quiet, added, LD.defects, 100 * (LD.defects / added - 1));
+        CHECK(q.leak_events_per_shot == 0 && std::abs(quiet / q.mean_defects - 1) < 0.005 && std::abs(LD.defects / added - 1) < 0.035,
+              "detection events added by leakage: %.4f sampled, %.4f from the model; without leakage %.4f and %.4f", added, LD.defects, q.mean_defects, quiet);
+    }
+    //    what apply_leakage_prior does to the model; the herald-aware prior
+    {
+        const auto D = surface_chip(3); const auto R = analyze(D);
+        const auto nm = leaky_noise(D, R, false, 2e-3);
+        auto M = prepare_memory(D, R, nm, 6), Mp = prepare_memory(D, R, nm, 6);
+        // blind prior: every edge takes its leakage probability as an independent fault; the graph keeps its indices
+        const auto before = M.dem.edges;
+        const auto uf0 = M.decoder->union_find().edge;
+        apply_leakage_prior(Mp);
+        const auto& P = Mp.leak_prior;
+        bool combined = P.edge.size() == Mp.dem.edges.size() && P.held == P.edge && !P.herald_aware && Mp.dem.edges.size() == before.size() + std::size_t(P.new_edges);
+        double mass = 0;
+        for (std::size_t i = 0; combined && i < Mp.dem.edges.size(); ++i) {
+            const double p0 = i < before.size() ? before[i].p : 0.0, h = P.held[i];
+            combined = std::abs(Mp.dem.edges[i].p - (p0 * (1 - h) + h * (1 - p0))) < 1e-15 && h >= 0 && h < 0.5;
+            mass += h;
+        }
+        const auto& uf1 = Mp.decoder->union_find().edge;
+        bool same_graph = uf1.size() >= uf0.size();
+        for (std::size_t k = 0; same_graph && k < uf0.size(); ++k) same_graph = uf0[k].u == uf1[k].u && uf0[k].v == uf1[k].v && uf1[k].w <= uf0[k].w;
+        std::printf("  blind prior: %.3f leakage consequences per shot on %zu edges (%d new), %.4f without an edge; the edge probabilities rise by %.4f in total\n",
+                    P.mass, P.edge.size(), P.new_edges, P.dropped_mass, mass);
+        CHECK(combined && P.mass > 0.3 && mass > 0.9 * P.mass && mass <= P.mass, "blind prior: edges combined %d, mass %.4f, added %.4f", int(combined), P.mass, mass);
+        CHECK(same_graph, "the prior moved or lengthened an edge of the decoder graph");
+        // a setup takes one prior; a setup without a decoder or without a leakage model takes none
+        bool twice = false, bare = false;
+        try { apply_leakage_prior(Mp); } catch (const std::exception&) { twice = true; }
+        try { auto Mb = prepare_memory(D, R, nm, 6, 'Z', false); apply_leakage_prior(Mb); } catch (const std::exception&) { bare = true; }
+        auto quiet_nm = nm; quiet_nm.leakage = false;
+        auto Mq = prepare_memory(D, R, quiet_nm, 6);
+        const auto dq = Mq.dem.edges;
+        apply_leakage_prior(Mq);
+        bool untouched = Mq.leak_prior.empty() && Mq.dem.edges.size() == dq.size();
+        for (std::size_t i = 0; untouched && i < dq.size(); ++i) untouched = Mq.dem.edges[i].p == dq[i].p;
+        CHECK(twice && bare && untouched, "apply_leakage_prior: second call refused %d, no decoder refused %d, no leakage model left alone %d", int(twice), int(bare), int(untouched));
+        // herald-aware: a herald that never fires is the blind prior; otherwise the model holds, combined with its Pauli
+        // faults, the leakage that silent readouts leave (`held`), never more than the blind prior. With the
+        // leakage-removing reset an excitation meets one readout: rho is Z_c (1 - f) / (1 - r)
+        HeraldSpec never; never.on = true; never.fidelity = 0; never.false_rate = 0;
+        HeraldSpec hs; hs.on = true; hs.derived = true;
+        auto M0 = prepare_memory(D, R, nm, 6), Ma = prepare_memory(D, R, nm, 6);
+        apply_leakage_prior(M0, &never); apply_leakage_prior(Ma, &hs);
+        const auto& A = Ma.leak_prior;
+        const double silence = (1 - hs.fidelity) / (1 - hs.false_rate);
+        bool as_blind = M0.leak_prior.herald_aware && M0.leak_prior.held == P.held;
+        bool bounded = A.herald_aware && A.edge == P.edge && A.held.size() == P.edge.size() && Ma.dem.edges.size() == P.edge.size(), rho_ok = !A.rho.empty();
+        for (std::size_t i = 0; bounded && i < A.held.size(); ++i) {
+            const double p0 = i < before.size() ? before[i].p : 0.0, h = A.held[i];
+            bounded = h >= 0 && h <= A.edge[i] && std::abs(Ma.dem.edges[i].p - (p0 * (1 - h) + h * (1 - p0))) < 1e-15;
+        }
+        double z_sum = 0;
+        for (std::size_t c = 0; rho_ok && c < A.rho.size(); ++c) { rho_ok = std::abs(A.rho[c] - Ma.herald_model.prior[c] * silence) < 1e-12; z_sum += Ma.herald_model.prior[c]; }
+        std::printf("  herald-aware prior (fidelity %.2f, false rate %.0e): the weights hold %.4f of the %.4f leaked readouts per shot; the edge probabilities rise by %.4f (blind %.4f)\n",
+                    hs.fidelity, hs.false_rate, sum_of(A.rho), z_sum, sum_of(A.held), mass);
+        CHECK(as_blind, "a herald that never fires does not give the blind prior");
+        CHECK(bounded && rho_ok && z_sum > 0.2, "herald-aware prior: on the model's edges %d, posterior %d", int(bounded), int(rho_ok));
+        // both priors against a count of single excitations, for every way leakage ends: the totals on the edges
+        {
+            struct Way { const char* name; bool data, lrr, dqlr; };
+            double worst_all = 0, worst_silent = 0;
+            for (const auto& w : {Way{"measure qubits leak, leakage-removing reset", false, true, false}, Way{"measure qubits leak, plain reset", false, false, false},
+                                  Way{"data qubits leak, leakage-removing reset", true, true, false}, Way{"data qubits leak, plain reset", true, false, false},
+                                  Way{"data qubits leak, DQLR that transfers", true, true, true}}) {
+                auto wn = leaky_noise(D, R, w.data, 2e-3);
+                wn.reset_removes_leakage = w.lrr;
+                if (w.dqlr) { wn.dqlr = true; wn.dqlr_eff = 0.98; wn.dqlr_err = 0; wn.dqlr_transfer = true; }
+                HeraldSpec wh; wh.on = true; wh.false_rate = 0;
+                auto W = prepare_memory(D, R, wn, 4);
+                const auto C = count_excitations(W, wh.fidelity, 600, 31);
+                const auto full = build_leakage_prior(W.frame, W.exp, W.dem, W.is_data), quiet = build_leakage_prior(W.frame, W.exp, W.dem, W.is_data, nullptr, &wh);
+                const double ca = sum_of(on_edges(W, C.req, C.all)), cs = sum_of(on_edges(W, C.req, C.silent));
+                std::printf("  %-44s on the edges: blind %.4f (counted %.4f), herald-aware %.4f (counted %.4f)\n", w.name, sum_of(full.held), ca, sum_of(quiet.held), cs);
+                worst_all = std::max(worst_all, std::abs(sum_of(full.held) / ca - 1)); worst_silent = std::max(worst_silent, std::abs(sum_of(quiet.held) / cs - 1));
+            }
+            CHECK(worst_all < 0.02 && worst_silent < 0.05, "priors against a direct count: blind within %.3f, herald-aware within %.3f", worst_all, worst_silent);
+        }
+        // a herald that fires as often on a leaked qubit as on any other says nothing: it must take exactly what the
+        // weights hold for its readout and put it back, on a blind and on a herald-aware prior
+        {
+            HeraldSpec coin; coin.on = true; coin.derived = true; coin.fidelity = coin.false_rate = 0.3;
+            auto Cb = prepare_memory(D, R, nm, 6), Ca = prepare_memory(D, R, nm, 6);
+            prepare_herald_model(Cb); apply_leakage_prior(Cb); apply_leakage_prior(Ca, &coin);
+            long differ = 0, fired = 0;
+            for (DecodeMethod meth : {DecodeMethod::Auto, DecodeMethod::UnionFind}) {
+                ShotRecord none, on_blind, on_aware;
+                FrameRunOptions o; o.method = meth; o.herald = coin;
+                FrameRunOptions off = o; off.herald.use_in_decoder = false;
+                FrameRunOptions b = o, c = o; off.record = &none; b.record = &on_blind; c.record = &on_aware;
+                fired += run_memory_frame(Cb, 20000, 812, off).heralds_per_shot > 1;
+                run_memory_frame(Cb, 20000, 812, b); run_memory_frame(Ca, 20000, 812, c);
+                for (std::size_t s2 = 0; s2 < none.failed.size(); ++s2) differ += (none.failed[s2] != on_blind.failed[s2]) + (none.failed[s2] != on_aware.failed[s2]);
+            }
+            std::printf("  heralds that say nothing (fidelity = false rate = 0.3): %ld of 80000 decodings differ from the prior without heralds\n", differ);
+            CHECK(fired == 2 && differ == 0, "heralds without information changed %ld decodings", differ);
+        }
+        // edges that only leakage has (here all of them: leakage is the only noise): the graph starts empty, the prior
+        // brings the edges, and the herald model and the herald-aware scaling must reach them. Heralds then lower the
+        // failures on the same syndromes
+        {
+            const auto alone = leaky_noise(D, R, false, 5e-3, false);
+            auto Lb = prepare_memory(D, R, alone, 6), La = prepare_memory(D, R, alone, 6);
+            const std::size_t pauli_edges = Lb.dem.edges.size();
+            prepare_herald_model(Lb);                            // on the empty graph: no entry
+            std::size_t entries_before = 0, entries = 0;
+            for (const auto& v : Lb.herald_model.cond) entries_before += v.size();
+            apply_leakage_prior(Lb); apply_leakage_prior(La, &hs);
+            for (const auto& v : Lb.herald_model.cond) entries += v.size();
+            double all = 0, silent = 0;
+            for (double v : Lb.leak_prior.held) all += v;
+            for (double v : La.leak_prior.held) silent += v;
+            ShotRecord xn, xh;
+            FrameRunOptions on, oh; on.herald = hs; on.herald.use_in_decoder = false; oh.herald = hs; on.record = &xn; oh.record = &xh;
+            const long fn = run_memory_frame(Lb, 40000, 811, on).logical_errors, fh = run_memory_frame(La, 40000, 811, oh).logical_errors;
+            const auto df = paired_difference(xh, xn);
+            // the fixed factors of a herald reach them too: the footprints hold the faults of leakage
+            ShotRecord xf;
+            FrameRunOptions of; of.herald = hs; of.herald.derived = false; of.record = &xf;
+            const long ff = run_memory_frame(Lb, 40000, 811, of).logical_errors;
+            const auto dx = paired_difference(xf, xn);
+            std::size_t feet_before = 0, feet = 0;
+            for (const auto& v : prepare_memory(D, R, alone, 6).herald_edges) feet_before += v.size();
+            for (const auto& v : Lb.herald_edges) feet += v.size();
+            std::printf("  leakage as the only noise: %zu Pauli edges, %d new; herald model entries %zu before the prior, %zu after; probability on the edges %.4f blind, %.4f herald-aware; failures of 40000: %ld without heralds, %ld with (%+ld +- %.1f)\n",
+                        pauli_edges, Lb.leak_prior.new_edges, entries_before, entries, all, silent, fn, fh, df.first, df.second);
+            std::printf("  ... with the fixed factors of a herald: footprint entries %zu before the prior, %zu after; %ld failures (%+ld +- %.1f)\n", feet_before, feet, ff, dx.first, dx.second);
+            CHECK(feet_before == 0 && feet > 0 && double(dx.first) < -4 * dx.second, "footprints on new edges: %zu entries, failures %ld against %ld", feet, ff, fn);
+            CHECK(pauli_edges == 0 && entries_before == 0 && Lb.leak_prior.new_edges > 0 && entries > 0 && silent < 0.5 * all && double(df.first) < -4 * df.second,
+                  "new edges: %d, herald model entries %zu, probability %.4f of %.4f, failures %ld against %ld", Lb.leak_prior.new_edges, entries, silent, all, fh, fn);
+        }
+        // it is for a decoder that uses those heralds: any other use is refused
+        bool no_heralds = false, other_fidelity = false, other_rate = false, unused = false;
+        FrameRunOptions h; h.herald = hs;
+        FrameRunOptions h2 = h; h2.herald.fidelity = 0.9;
+        FrameRunOptions h4 = h; h4.herald.false_rate = 1e-2;
+        FrameRunOptions h3 = h; h3.herald.use_in_decoder = false;
+        try { run_memory_frame(Ma, 100, 1); } catch (const std::exception&) { no_heralds = true; }
+        try { run_memory_frame(Ma, 100, 1, h2); } catch (const std::exception&) { other_fidelity = true; }
+        try { run_memory_frame(Ma, 100, 1, h3); } catch (const std::exception&) { unused = true; }
+        try { run_memory_frame(Ma, 100, 1, h4); } catch (const std::exception&) { other_rate = true; }
+        const auto ok = run_memory_frame(Ma, 100, 1, h);
+        // the state-vector emulator has no leakage, so it takes neither prior; the stream profile draws no heralds
+        int statevector = 0; bool profile = false;
+        for (const MemorySetup* S : {&Ma, &Mp}) try { run_memory_statevector(*S, nm, 1, 1); } catch (const std::exception&) { ++statevector; }
+        try {
+            const StreamingUnionFind S(int(Ma.exp.detectors.size()), Ma.dem.edges, Ma.exp.detector_round, Ma.exp.rounds + 2, 1);
+            run_stream_profile(Ma, S, 10, 1, false, {UFCostModel::serial_bram()});
+        } catch (const std::exception&) { profile = true; }
+        CHECK(no_heralds && other_fidelity && other_rate && unused && statevector == 2 && profile && ok.shots == 100,
+              "herald-aware prior, refused uses: no heralds %d, another fidelity %d, another false rate %d, heralds unused %d, stream profile %d; state vector, both priors %d", int(no_heralds),
+              int(other_fidelity), int(other_rate), int(unused), int(profile), statevector);
+        // a streaming decoder built before the prior has the old weights: heralds, whose factors are relative to the
+        // new ones, are refused with it
+        auto Ms = prepare_memory(D, R, nm, 6);
+        const StreamingUnionFind stale(int(Ms.exp.detectors.size()), Ms.dem.edges, Ms.exp.detector_round, 4, 2);
+        prepare_herald_model(Ms);
+        FrameRunOptions so; so.herald = hs; so.stream = &stale;
+        const auto fits = run_memory_frame(Ms, 100, 1, so);
+        apply_leakage_prior(Ms);
+        bool refused = false;
+        try { run_memory_frame(Ms, 100, 1, so); } catch (const std::exception&) { refused = true; }
+        CHECK(fits.shots == 100 && refused, "a streaming decoder from before the prior: accepted before it %d, refused after it %d", int(fits.shots == 100), int(refused));
+        // ... and so is one with the right weights and another logical bit on an edge
+        auto other = Ms.dem.edges;
+        const StreamingUnionFind same(int(Ms.exp.detectors.size()), other, Ms.exp.detector_round, 4, 2);
+        other.front().obs = !other.front().obs;
+        const StreamingUnionFind flipped(int(Ms.exp.detectors.size()), other, Ms.exp.detector_round, 4, 2);
+        so.stream = &same;
+        const auto fits2 = run_memory_frame(Ms, 100, 1, so);
+        so.stream = &flipped;
+        bool refused2 = false;
+        try { run_memory_frame(Ms, 100, 1, so); } catch (const std::exception&) { refused2 = true; }
+        CHECK(fits2.shots == 100 && refused2, "a streaming decoder with another logical bit: accepted as built %d, refused with the bit changed %d", int(fits2.shots == 100), int(refused2));
+    }
+    // 4. decoding on the same syndromes, d = 5, 10 rounds, CZ leakage 2e-3. Data-qubit leakage with the
+    //    leakage-removing reset alone lasts for rounds and no herald sees it until it reaches a measure qubit: the
+    //    prior lowers the failures, also on top of derived herald weights. Measure-qubit leakage is removed within
+    //    its round: the prior changes little and must not cost.
+    {
+        const auto D = surface_chip(5); const auto R = analyze(D);
+        const long shots = 20000;
+        for (int data = 1; data >= 0; --data) {
+            const auto nm = leaky_noise(D, R, data != 0, 2e-3);
+            auto M = prepare_memory(D, R, nm, 10), Mp = prepare_memory(D, R, nm, 10), Ma = prepare_memory(D, R, nm, 10);
+            prepare_herald_model(M); prepare_herald_model(Mp);
+            apply_leakage_prior(Mp);
+            FrameRunOptions h; h.herald.on = true; h.herald.derived = true;
+            apply_leakage_prior(Ma, &h.herald);
+            long fails[2][5]; double z[2][3]; long same = 0, excitations = 0, counted = 0; bool same_leaks = true;
+            for (int u = 0; u < 2; ++u) {
+                FrameRunOptions o; o.method = u ? DecodeMethod::UnionFind : DecodeMethod::Auto;
+                FrameRunOptions oh = h; oh.method = o.method;
+                ShotRecord x0, x1, y0, y1, y2;
+                FrameRunOptions a = o, b = o, c = oh, e = oh, g = oh; a.record = &x0; b.record = &x1; c.record = &y0; e.record = &y1; g.record = &y2;
+                const auto r0 = run_memory_frame(M, shots, 919, a);
+                fails[u][0] = r0.logical_errors; fails[u][1] = run_memory_frame(Mp, shots, 919, b).logical_errors;
+                fails[u][2] = run_memory_frame(M, shots, 919, c).logical_errors; fails[u][3] = run_memory_frame(Ma, shots, 919, e).logical_errors;
+                fails[u][4] = run_memory_frame(Mp, shots, 919, g).logical_errors;
+                const auto d0 = paired_difference(x1, x0), d1 = paired_difference(y1, y0), d2 = paired_difference(y2, y0);
+                z[u][0] = d0.first / std::max(d0.second, 1.0); z[u][1] = d1.first / std::max(d1.second, 1.0); z[u][2] = d2.first / std::max(d2.second, 1.0);
+                same += record_same(x0, x1) + record_same(y0, y1) + record_same(y0, y2);
+                counted += std::lround(r0.leak_events_per_shot * double(shots));
+                for (std::uint8_t v : x0.leaked) excitations += v;
+                same_leaks = same_leaks && x0.leaked == x1.leaked && y0.leaked == y1.leaked;
+                std::printf("  %s qubits leak, %s: %ld failures of %ld without the prior, %ld with it (%+ld +- %.1f); derived herald weights %ld, on the prior %ld (%+ld +- %.1f), on the herald-aware prior %ld (%+ld +- %.1f)\n",
+                            data ? "data" : "measure", u ? "union-find" : "exact matching", fails[u][0], shots, fails[u][1], d0.first, d0.second, fails[u][2], fails[u][4], d2.first, d2.second,
+                            fails[u][3], d1.first, d1.second);
+            }
+            CHECK(same == 6 * shots, "the compared runs saw the same syndromes on %ld of %ld shots", same, 6 * shots);
+            CHECK(same_leaks && excitations == counted && excitations > shots, "per-shot records: %ld leakage excitations, %ld counted by the run; the same in the compared runs: %d",
+                  excitations, counted, int(same_leaks));
+            if (data) {
+                CHECK(z[0][0] < -4 && z[1][0] < -4, "data-qubit leakage: the prior changes the failures by %.1f (exact) and %.1f (union-find) paired errors", z[0][0], z[1][0]);
+                CHECK(z[0][2] < -3 && z[1][2] < -3 && z[0][1] < -2 && z[1][1] < -2,
+                      "data-qubit leakage with heralds: the prior changes the failures by %.1f and %.1f paired errors, the herald-aware one by %.1f and %.1f", z[0][2], z[1][2], z[0][1], z[1][1]);
+            } else {
+                CHECK(std::max({z[0][0], z[1][0], z[0][1], z[1][1], z[0][2], z[1][2]}) < 3, "measure-qubit leakage: the prior costs %.1f / %.1f paired errors, with heralds %.1f / %.1f (herald-aware %.1f / %.1f)",
+                      z[0][0], z[1][0], z[0][2], z[1][2], z[0][1], z[1][1]);
+            }
+            if (!data) {
+                // the streaming decoder takes the model with the prior like any other: one window is the batch decoder
+                const int nd = int(Mp.exp.detectors.size());
+                const StreamingUnionFind whole(nd, Mp.dem.edges, Mp.exp.detector_round, Mp.exp.rounds + 2, 1);
+                FrameRunOptions so; so.stream = &whole;
+                const long sf = run_memory_frame(Mp, shots, 919, so).logical_errors;
+                CHECK(sf == fails[1][1], "streaming union-find on the model with the prior: one window %ld, batch %ld", sf, fails[1][1]);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- operation counts of the streaming decoder
@@ -5589,6 +6817,50 @@ static void test_cz_spectator_followups() {
     lap("B");
     // defaults: a spectator built by make_spectator is parked (flux_q_move = 0), so every system of test_cz_spectators is unchanged
     CHECK(F.spec(8, 0).flux_q_move == 0 && F.spec(4, 1).flux_q_move == 0 && SpectatorQubit{}.flux_q_move == 0, "spectators are parked by default");
+    // Golden digest of the parked default (#93 follow-up). flux_q_move defaults to 0, so a spectator built by
+    // make_spectator must give the results the model gave before #85 added the field. For spectators 8 (mover side) and 4
+    // (target side), each with the dense, Chebyshev and automatic propagator, on the calibrated pulse with a quarter of its
+    // flat top at a 0.4 ns ramp step, every double of the result (the computational block M, the dressed energies, the
+    // per-spectator-state pair-block metrics, the register metrics and the ZZ phases) is written as a decimal with 12
+    // significant digits and the text is folded into an FNV-1a digest. Twelve digits, not the raw bits: the propagation
+    // calls sin, exp and pow, and libm results may differ in the last bits between compilers and sanitizer builds, while a
+    // real change of the parked model moves these values by far more than 1e-12 relative. The golden values were computed
+    // on main after #93 (g++ 14.2); QA compared the parked results of #93 with the main before it bit for bit and found
+    // them identical.
+    {
+        struct ParkedDigest {
+            std::uint64_t h{1469598103934665603ULL};
+            void text(const std::string& t) { for (char c : t) { h ^= (unsigned char)c; h *= 1099511628211ULL; } }
+            void real(double x) { char b[40]; std::snprintf(b, sizeof b, " %.12e", x); text(b); }
+            void add(const SpectatorCZResult& r) {
+                text(" M"); for (const cplx& m : r.M) { real(m.real()); real(m.imag()); }
+                for (const auto* v : {&r.E, &r.fid_sigma, &r.leak_sigma, &r.cphase_sigma, &r.fid_sigma_common, &r.err_2q_sigma,
+                                      &r.zz_phase, &r.zz_idle_GHz, &r.zz_phase_excess}) {
+                    text(" v"); for (double x : *v) real(x);
+                }
+                text(" s");
+                for (double x : {r.min_weight, r.fid_pair, r.fid_full, r.fpro_full, r.leak_full, r.err_2q_equiv, r.duration_ns}) real(x);
+            }
+        };
+        // spectator id, anchor, golden digest (dense, Chebyshev, automatic)
+        const std::tuple<int, int, std::array<std::uint64_t, 3>> golden[] = {
+            {8, 0, {0x1f15e256dc29df0aULL, 0x4a1376a214fa72c1ULL, 0x4a1376a214fa72c1ULL}},
+            {4, 1, {0xe40985c009d1b596ULL, 0x3bceb5b4249f283aULL, 0x3bceb5b4249f283aULL}},
+        };
+        CZPulse Pq = P; Pq.t_flat = 0.25 * P.t_flat;
+        for (const auto& [id, anchor, want] : golden) {
+            for (int prop = 0; prop < 3; ++prop) {
+                auto S = term_system(F.spec(id, anchor));
+                S.propagator = prop == 0 ? SpectatorPropagator::dense : prop == 1 ? SpectatorPropagator::chebyshev : SpectatorPropagator::automatic;
+                const auto r = simulate_cz_spectators(S, carry_pulse(S, Pq), 0.4);
+                ParkedDigest one; one.add(r);
+                std::printf("  parked default: spectator %d propagator %d digest %016llx\n", id, prop, (unsigned long long)one.h);
+                CHECK(S.spec[0].flux_q_move == 0 && one.h == want[std::size_t(prop)],
+                      "spectator %d parked by default (flux_q_move %.3g), propagator %d: digest %016llx, golden %016llx",
+                      id, S.spec[0].flux_q_move, prop, (unsigned long long)one.h, (unsigned long long)want[std::size_t(prop)]);
+            }
+        }
+    }
 }
 
 // (C) the opt-in budget term at Ls = 4, against the level-convergence study (results/cz_spectator_level_convergence.txt):
@@ -5737,6 +7009,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"decoherence", test_decoherence},
     {"exchange", test_exchange},
     {"trajectories_vs_exact", test_trajectories_vs_exact},
+    {"noise_model_chip", test_noise_model_chip},
     {"ghz_metric", test_ghz_metric},
     {"xeb", test_xeb},
     {"dynamic_circuits", test_dynamic_circuits},
@@ -5770,6 +7043,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"streaming_uf", test_streaming_uf},
     {"herald_weights", test_herald_weights},
     {"dqlr_herald", test_dqlr_herald},
+    {"leak_prior", test_leak_prior},
     {"stream_ops", test_stream_ops},
     {"parallel_windows", test_parallel_windows},
     {"surgery", test_surgery},

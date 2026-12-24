@@ -579,6 +579,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that a wrong value would fail.
 
 ### Changed
+- **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
+  PATH, the GPU job now fails with an error instead of emitting a notice and exiting 0. The only skip left is the missing
+  CUDA device. Every `actions/checkout` step in `gpu.yml` and `ci.yml` now sets `persist-credentials: false`.
 - `qpuforge qec` says how its impact section is decoded: the burst profile by exact matching, without heralds and
   without a leakage prior, whatever `--decoder` names, and the veto by batch union-find if a streaming decoder is named.
   Only the text is new.

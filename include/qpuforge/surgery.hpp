@@ -711,7 +711,8 @@ inline SurgeryExperiment build_surgery(const SurgerySchedule& Sd) {
             for (const auto& f : faces) {
                 // detector: compare with the previous measurement of this face, accounting for data qubits that left
                 // (read out in the face's basis) or joined (prepared in it) since; a face never measured before is
-                // deterministic only if all its data were prepared in its basis
+                // deterministic only if all its data were prepared in its basis just before this round: data that have
+                // been through rounds since (a route's that stay for the next route) may have met faces of the other type
                 std::vector<int> det;
                 int ref = -1;
                 bool ok = true;
@@ -736,7 +737,7 @@ inline SurgeryExperiment build_surgery(const SurgerySchedule& Sd) {
                     ref = 0;
                     for (int q : f.support) {
                         const auto& s = ds[std::size_t(q)];
-                        if (!s.live || s.basis != f.type) ok = false;
+                        if (!s.live || s.basis != f.type || s.init_t < 2 * g) ok = false;
                     }
                 }
                 const int b = newbit(ok ? ref : -1);

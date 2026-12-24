@@ -4604,6 +4604,45 @@ static void test_surgery_bends() {
         }
         CHECK(missed == 0 && total > 4, "dropping a route qubit from X_A X_B through a bent route went unnoticed (%d of %d)", missed, total);
     }
+    // (4b) schedules of one's own: separate, one or more merged phases, split
+    {
+        auto build = [](const std::vector<SurgeryPatch>& ps, const std::vector<SurgeryRegion>& listed, const std::vector<std::vector<SurgeryRegion>>& merged, char basis, int rounds) {
+            SurgerySchedule S;
+            S.lat = make_surgery_lattice(3, ps, listed);
+            std::vector<SurgeryRegion> sep; for (int p = 0; p < int(ps.size()); ++p) sep.push_back(S.lat.patch_region(p));
+            S.init_basis = S.final_basis = std::vector<char>(ps.size(), basis); S.init_flip = std::vector<char>(ps.size(), 0);
+            S.phases.push_back({"separate", sep, 1});
+            for (const auto& m : merged) S.phases.push_back({"merged", m.empty() ? sep : m, rounds});
+            S.phases.push_back({"split", sep, 1});
+            return build_surgery(S);
+        };
+        // two buses in consecutive phases, the second over the first's cells (3 deep, then 5): its three new faces of the
+        // other type lie on route data that were prepared in their basis but have been through the first bus's rounds, so
+        // their first value is random. They get no detector in that round and one in the next, and no detector fires
+        // without noise; with the patches apart for a phase in between, the data are prepared again and the first round has one
+        int fired = 0, first = 0, second = 0, first_apart = 0;
+        for (char ty : {'Z', 'X'}) {
+            const auto b3 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 3), b5 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 5);
+            const SurgeryRegion r3 = b3.sched.phases[1].regions[0], r5 = b5.sched.phases[1].regions[0];
+            const auto& ps = b3.sched.lat.patches;
+            for (char basis : {'Z', 'X'})
+                for (bool between : {false, true}) {
+                    const auto E = between ? build(ps, {r3, r5}, {{r3}, {}, {r5}}, basis, 2) : build(ps, {r3, r5}, {{r3}, {r5}}, basis, 2);
+                    const auto c = check_surgery_noiseless(E, 8, 8800);
+                    fired += c.fired + c.wrong_reference + c.random_reference;
+                    const int g = between ? 5 : 3;   // the first round of the second bus
+                    for (int k = 1; k <= 3; ++k) {
+                        const std::string at = ty == 'Z' ? "X@(" + std::to_string(4 * k) + ",12) r" : "Z@(12," + std::to_string(4 * k - 2) + ") r";
+                        const auto has = [&](int r) { return int(std::count(E.detector_label.begin(), E.detector_label.end(), at + std::to_string(r))); };
+                        (between ? first_apart : first) += has(g);
+                        second += has(g + 1);
+                    }
+                }
+        }
+        CHECK(fired == 0 && first == 0 && first_apart == 12 && second == 24,
+              "routes in consecutive phases: %d firings or wrong references without noise; detectors of the new faces in the first round %d (0), after a separate phase %d (12), in the second round %d (24)",
+              fired, first, first_apart, second);
+    }
     // (5) arguments
     {
         int refused = 0;

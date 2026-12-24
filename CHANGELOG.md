@@ -428,7 +428,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   section 6 three lattices more (a bus below two side-by-side patches, the same patches with the straight strip as well,
   an S). New JSON sections `uf_cost`, `bends_noiseless_check`, `bends_hook_model` and `bends`, compared by
   `check_reproducibility.py` on their shot-independent fields.
-- Tests: group `surgery_bends` (35 checks, labels `qec` and `slow`), with straight strips 3 and 5 frozen by a digest
+- Tests: group `surgery_bends` (36 checks, labels `qec` and `slow`), with straight strips 3 and 5 frozen by a digest
   of 112 circuits computed on `main` before routes with bends; in `surgery_joint` (91 checks, 20 more) the new decoder
   in the shot-by-shot recount, its gain over joint union-find, the cost profile against the decoders on the same shots
   and against a shot-by-shot recount of its cycle and stream accounting and of its predictions, and the fault distance
@@ -616,6 +616,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   used to fail while running (exit 2).
 - `surgery_detail::check_gap` had no upper bound: a strip length near `INT_MAX` overflowed the lattice coordinates.
   Strips longer than 999 are refused.
+- `build_surgery` gave a face measured for the first time a detector whenever its data had once been prepared in its
+  basis. If a route keeps cells of the route in the phase before (two buses in a row; straight strips have no such
+  face), the earlier faces have randomised those data, and the detector fired at random without noise. The data must
+  now have been prepared just before that round. The circuits, detectors and references of the builders do not change.
 - Tests: the "strip of length 1 gives the adjacent-patch circuit" check compared two identical calls; it now compares a
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test

@@ -193,9 +193,10 @@ previous measurement. Since then, data qubits may have left its support or joine
 - a qubit that joined must have been prepared in the face's basis; it contributes nothing;
 - otherwise the face's value is random and there is no detector.
 
-A face measured for the first time gives a detector on its own if all its data were prepared in its basis (the first
-round of a transversally prepared patch, and the faces of the other type inside a routing strip), and none otherwise
-(the seam faces of a merge: their first outcome is random).
+A face measured for the first time gives a detector on its own if all its data were prepared in its basis just before
+that round (the first round of a transversally prepared patch, and the faces of the other type inside a routing strip),
+and none otherwise. The seam faces of a merge have a random first outcome, and so has a face of the other type over
+cells that a route keeps from the phase before: the earlier route's faces of the merge's type have randomised them.
 A face that ends at a split closes there if its whole support is read out in its basis at that split: its last
 measurement and those outcomes form a detector. These are the faces of the other type inside a routing strip; without
 them a readout error on a strip qubit could flip a logical that crosses the strip without firing any detector (tested).
@@ -405,13 +406,16 @@ placement of control lines, no cell layout and no mask for these chips.
   from the boundary gives 3, and a pentagon not connected to it 5 (2 with a parallel edge of the other parity). On
   the Beta-1 chip every observable of the d = 3 ZZ measurement and CNOT, in both bases, has distance 3, and each path
   returned in the route cases is that many mechanisms that flip no decoded detector and the observable.
-- Routes with bends (`surgery_bends`, 35 checks).
+- Routes with bends (`surgery_bends`, 36 checks).
   - The faces of 432 rectangles (origins 0 to 3 and 0 to 2, sizes 1 to 6) equal those of the rule of PR #21, written
     out in the test. The straight XX region written as a union of A, strip and B has the faces of the rectangle.
   - Refused, each with its reason: a pinch; a convex corner between two Z boundaries with a Z face (notched, it is
     accepted, with the weight-3 Z face at the notch); a concave corner between a Z and an X boundary; a type change
     along a straight edge; a ring with a hole; a ZZ route on the sides of two stacked patches; an XX route below a
     patch. A cell of a patch cannot be notched.
+  - Schedules of one's own: two buses in consecutive phases, the second over the first's cells (ZZ and XX, both input
+    bases), fire no detector without noise, and their three new faces of the other type get their first detector in
+    the second round; with the patches apart in between they get it in the first.
   - For the S (ZZ and XX) and the U (ZZ and XX) at d = 3 and 5, including a bus 9 deep: X and Z faces commute, the
     merged region encodes one logical qubit (GF(2) rank), every data qubit is in a face of each type, the product of
     the new faces of the merge's type equals the two seam logicals as an operator, and the number of notches is the

@@ -3487,6 +3487,8 @@ static BareSurgeryChip bare_surgery_chip(const SurgeryLattice& L) {
     c.nm.T1_ns.assign(N, 60e3); c.nm.Tphi_ns.assign(N, 80e3); c.nm.p_thermal.assign(N, 0.01); c.nm.P1_init.assign(N, 0.002);
     c.nm.ro01.assign(N, 0.008); c.nm.ro10.assign(N, 0.012);
     c.nm.err_1q_ctrl = 1e-4; c.nm.err_2q_ctrl = 2e-3; c.nm.reset_err = 0.002;
+    c.nm.leakage = true; c.nm.leak_1q = 1e-4; c.nm.leak_transport = 0.02; c.nm.reset_removes_leakage = true;
+    for (const auto& [a, b] : pairs) c.nm.leak_cz[{a, b}] = {b, 3e-4};
     return c;
 }
 
@@ -3564,6 +3566,19 @@ static void test_surgery_stream() {
                        refused(N([](SurgerySetup& X) { X.view.detector_round[2] = 4; }), "round out of range");
         CHECK(no == 5, "arrival times: %d of 5 inconsistent inputs refused", no);
     }
+    // the rounds that carry an observable and its final round, worked out by hand: one detector per round 0 .. 3; observable
+    // 0 on the edges 2-3 and 1-2, observable 1 on the edge 0-1. Windows of 2 rounds that commit 1: window i holds rounds i
+    // and i + 1 and commits the edges whose earlier end is round i, the last window (rounds 2 and 3) both its rounds
+    {
+        SurgerySetup M;
+        M.exp.total_rounds = 3; M.exp.observables.resize(2); M.obs = {0, 1};
+        M.view.detector_round = {0, 1, 2, 3};
+        M.jdem.n_det = 4; M.jdem.edges = {{0, -1, 0, 0.01}, {3, -1, 0, 0.01}, {2, 3, 1, 0.01}, {1, 2, 1, 0.01}, {0, 1, 2, 0.01}};
+        const auto I = surgery_stream_info(M, surgery_stream_decoder(M, 2, 1));
+        CHECK(I.n_windows == 3 && I.ready_round == (std::vector<int>{1, 2, 3}) && I.first_edge_round == (std::vector<int>{1, 0}) && I.last_edge_round == (std::vector<int>{3, 1}) &&
+              I.commits[0] == (std::vector<char>{0, 1, 1}) && I.commits[1] == (std::vector<char>{1, 0, 0}) && I.final_round == (std::vector<int>{3, 1}) && I.final_ns.empty() && I.ready_ns.empty(),
+              "final rounds of a hand-made graph: %d %d (carried from round %d %d to %d %d)", I.final_round[0], I.final_round[1], I.first_edge_round[0], I.first_edge_round[1], I.last_edge_round[0], I.last_edge_round[1]);
+    }
     // 3. real operations (d = 3), both decoded types, several window layouts
     struct Case { std::string name; SurgerySetup M; double t_ro{0}; };
     std::vector<Case> cases;
@@ -3604,7 +3619,7 @@ static void test_surgery_stream() {
                 // the window that commits each edge, from the rounds alone. Sliding: the window that owns the earlier end.
                 // Parallel: the first-layer window that owns an end, or else the seam that owns both
                 std::map<Pair, int> mask_of;
-                std::vector<int> last(M.obs.size(), -1), fin(M.obs.size(), -1); std::vector<double> fin_ns = A.observable_ns;
+                std::vector<int> first(M.obs.size(), R + 1), last(M.obs.size(), -1), fin(M.obs.size(), -1); std::vector<double> fin_ns = A.observable_ns;
                 const auto ready = [&](int i) {   // the last round window i needs, with the windows it waits for
                     int r = s.window_end(i) - 1;
                     for (int j : {s.depends_on(i).first, s.depends_on(i).second}) if (j >= 0) r = std::max(r, s.window_end(j) - 1);
@@ -3619,12 +3634,12 @@ static void test_surgery_stream() {
                     bad_commit += g < 0 || s.committing_window(g) != w || s.global().edge[std::size_t(g)].obs != e.obs;
                     mask_of[{std::min(e.a, e.b), std::max(e.a, e.b)}] = e.obs;
                     for (std::size_t k = 0; k < M.obs.size(); ++k) if ((e.obs >> k) & 1) {
-                        last[k] = std::max(last[k], std::max(ra, rb)); fin[k] = std::max(fin[k], ready(w));
+                        first[k] = std::min(first[k], std::min(ra, rb)); last[k] = std::max(last[k], std::max(ra, rb)); fin[k] = std::max(fin[k], ready(w));
                         for (int d = 0; d < N; ++d) if (rd[std::size_t(d)] <= ready(w)) fin_ns[k] = std::max(fin_ns[k], A.detector_ns[std::size_t(d)]);
                     }
                 }
                 const auto I = surgery_stream_info(M, s, &A), J = surgery_stream_info(M, s);
-                bad_info += I.last_edge_round != last || I.final_round != fin || I.final_ns != fin_ns || J.final_round != fin || !J.final_ns.empty() || I.n_windows != nw || I.rounds != R;
+                bad_info += I.first_edge_round != first || I.last_edge_round != last || I.final_round != fin || I.final_ns != fin_ns || J.final_round != fin || !J.final_ns.empty() || I.n_windows != nw || I.rounds != R;
                 // random syndromes: the committed edges clear them, the prediction is the XOR of their masks, one window over
                 // the whole shot is batch union-find, and nothing after an observable's final round changes its prediction
                 Xoshiro256 rng(101 + std::uint64_t(&c - &cases[0]) * 16 + std::uint64_t(&s - &S[0]));
@@ -3687,6 +3702,16 @@ static void test_surgery_stream() {
               I.last_edge_round[1] == R && I.last_edge_round[2] == R && I.final_round[1] == R && I.final_ns[0] < A.round_ns[std::size_t(R)] && A.observable_ns[0] <= A.round_ns[std::size_t(merge)] &&
               A.observable_ns[0] > A.round_ns[std::size_t(merge) - 1] && I.final_ns[0] == A.round_ns[std::size_t(merge) + 3],
               "m_ZZ: merge at round %d, last edge at %d, final at %d (aligned commit region %d)", merge, I.last_edge_round[0], I.final_round[0], aligned.final_round[0]);
+        // an outcome whose own bits arrive after its last window waits for them, in the static time and in the run
+        auto late = A; late.observable_ns[0] = 1e6;
+        UFCostModel zero; zero.empty = zero.cleared = zero.fixed = 0;
+        for (long& v : zero.per) v = 0;
+        SurgeryStreamOptions lo; lo.arrival = &late; lo.models = {zero};
+        const auto w = surgery_stream_decoder(M, 3, 1);
+        const auto lr = run_surgery_stream(M, {&w}, 5, 1, lo);
+        const auto li = surgery_stream_info(M, w, &late);
+        CHECK(li.final_ns[0] == 1e6 && li.final_ns[1] == I.final_ns[1] && lr[0].decision_cycles[lr[0].at(0, 0, 0)] == (StreamProfile::Hist{{std::lround(1e3 * zero.clock_mhz), 5}}),
+              "an outcome does not wait for its own bits: final at %g ns", li.final_ns[0]);
         bool order = true;
         for (std::size_t r = 1; r < A.round_ns.size(); ++r) order = order && A.round_ns[r] >= A.round_ns[r - 1];
         CHECK(order && A.round_ns.back() == *std::max_element(A.bit_ns.begin(), A.bit_ns.end()) && std::abs(A.round_ns.back() - M.prog.duration_ns) < 1e-6, "round completion times of ZZ");
@@ -3725,37 +3750,42 @@ static void test_surgery_stream() {
         UFCostModel slow = none; slow.name = "slow"; slow.empty = slow.cleared = slow.fixed = 100000;
         SurgeryStreamOptions o; o.arrival = &A; o.models = {none, slow, UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
         const std::vector<const StreamingUnionFind*> L{&w31, &w63, &par};
-        const auto t1 = run_surgery_stream(M, L, ts, 23, o), plain = run_surgery_stream(M, L, ts, 23);
-        SurgeryStreamOptions o3 = o; o3.units = 3;
-        const auto t3 = run_surgery_stream(M, L, ts, 23, o3);
+        SurgeryStreamOptions o3 = o; o3.units = {3, 1};
+        const auto t1 = run_surgery_stream(M, L, ts, 23, o), plain = run_surgery_stream(M, L, ts, 23), t3 = run_surgery_stream(M, L, ts, 23, o3);
         const double clk = none.clock_mhz * 1e-3;
         bool ok = true, slow_ok = true, later = true, units_ok = true;
         const auto count = [](const StreamProfile::Hist& h) { long n = 0; for (const auto& kv : h) n += kv.second; return n; };
         for (std::size_t l = 0; l < L.size(); ++l) {
             const auto I = surgery_stream_info(M, *L[l], &A);
             ok = ok && t1[l].errors == plain[l].errors && t1[l].windows == ts * L[l]->n_windows() && t1[l].windows_empty > 0 && t1[l].windows_empty < t1[l].windows;
+            ok = ok && t1[l].units == o.units && t3[l].units == o3.units && plain[l].units.empty() && t3[l].decision_cycles.size() == 2 * t1[l].decision_cycles.size();
             for (std::size_t m = 0; m < o.models.size(); ++m) ok = ok && count(t1[l].window_cycles[m]) == t1[l].windows;
+            for (std::size_t m = 2; m < 4; ++m) {   // a window without defects costs the model's price for one (1 cycle), any other window more than the fixed cost
+                const auto& h = t1[l].window_cycles[m];
+                ok = ok && h.begin()->first == o.models[m].empty && h.begin()->second == t1[l].windows_empty && std::next(h.begin())->first > o.models[m].fixed;
+            }
             for (std::size_t k = 0; k < M.obs.size(); ++k) {
-                const auto& h0 = t1[l].decision_cycles[t1[l].at(0, k)];
+                const auto& h0 = t1[l].decision_cycles[t1[l].at(0, 0, k)];
                 ok = ok && h0.size() == 1 && h0.begin()->first == std::lround(I.final_ns[k] * clk) && h0.begin()->second == ts;
                 if (!L[l]->parallel()) {
                     int wf = 0; for (int i = 0; i < I.n_windows; ++i) if (I.commits[k][std::size_t(i)]) wf = i;
-                    const auto& hs = t1[l].decision_cycles[t1[l].at(1, k)];
+                    const auto& hs = t1[l].decision_cycles[t1[l].at(1, 0, k)];
                     slow_ok = slow_ok && hs.size() == 1 && hs.begin()->first == std::lround(I.arrive_ns[0] * clk + 1e5 * (wf + 1));
                 }
                 for (std::size_t m = 2; m < 4; ++m) {
-                    const auto &h1 = t1[l].decision_cycles[t1[l].at(m, k)], &h3 = t3[l].decision_cycles[t3[l].at(m, k)];
+                    const auto &h1 = t1[l].decision_cycles[t1[l].at(m, 0, k)], &h3 = t3[l].decision_cycles[t3[l].at(m, 0, k)];
                     later = later && count(h1) == ts && h1.begin()->first >= h0.begin()->first && StreamProfile::mean(h1) > double(h0.begin()->first);
-                    units_ok = units_ok && StreamProfile::mean(h3) <= StreamProfile::mean(h1) && StreamProfile::max(h3) <= StreamProfile::max(h1);
+                    units_ok = units_ok && StreamProfile::mean(h3) <= StreamProfile::mean(h1) && StreamProfile::max(h3) <= StreamProfile::max(h1) &&
+                               t3[l].decision_cycles[t3[l].at(m, 1, k)] == h1 && (!L[l]->parallel() ? h3 == h1 : m > 2 || StreamProfile::mean(h3) < StreamProfile::mean(h1));
                 }
             }
         }
-        const auto dec = [&](std::size_t l, std::size_t m, std::size_t k) { return StreamProfile::mean(t1[l].decision_cycles[t1[l].at(m, k)]) / clk; };
+        const auto dec = [&](std::size_t l, std::size_t m, std::size_t k) { return StreamProfile::mean(t1[l].decision_cycles[t1[l].at(m, 0, k)]) / clk; };
         std::printf("  m_ZZ (own bits measured at %.0f ns, merge over at %.0f ns, program %.0f ns) with 6/3: final at %.0f ns if decoding takes no time, on average %.0f ns with the serial and %.0f ns with the parallel-growth decoder\n",
                     A.observable_ns[0], A.round_ns[std::size_t(M.exp.phase_first_round[2]) - 1], M.prog.duration_ns, dec(1, 0, 0), dec(1, 2, 0), dec(1, 3, 0));
         CHECK(ok, "decision times of a decoder that takes no time, or the window counts, are not the static ones");
         CHECK(slow_ok, "decision times of a decoder slower than the rounds do not follow the queue");
-        CHECK(later && units_ok, "decision times: real decoders after the static time: %d; three units never later than one: %d", int(later), int(units_ok));
+        CHECK(later && units_ok, "decision times: real decoders after the static time: %d; three units never later than one, and earlier for the parallel layout only: %d", int(later), int(units_ok));
         // every tally is the same with one and with four threads
 #ifdef _OPENMP
         const int nt = omp_get_max_threads();
@@ -3773,11 +3803,12 @@ static void test_surgery_stream() {
         const auto other = surgery_stream_decoder(cases[3].M, 6, 3);
         const auto A3 = surgery_arrival(cases[3].M, cases[3].t_ro);
         SurgeryStreamOptions no_arrival; no_arrival.models = {none};
-        SurgeryStreamOptions no_unit = o; no_unit.units = 0;
+        SurgeryStreamOptions no_unit = o, no_units = o; no_unit.units = {1, 0}; no_units.units.clear();
         const int no = refused([&] { run_surgery_stream(M, {&other}, 10, 1); }, "another setup") + refused([&] { run_surgery_stream(M, {nullptr}, 10, 1); }, "null layout") +
                        refused([&] { run_surgery_stream(M, {&w31}, 10, 1, no_arrival); }, "need the arrival times") + refused([&] { run_surgery_stream(M, {&w31}, 10, 1, no_unit); }, "at least one unit") +
+                       refused([&] { run_surgery_stream(M, {&w31}, 10, 1, no_units); }, "at least one number of units") +
                        refused([&] { surgery_stream_info(M, w31, &A3); }, "another setup");
-        CHECK(no == 5, "windowed surgery decoding: %d of 5 bad inputs refused", no);
+        CHECK(no == 6, "windowed surgery decoding: %d of 6 bad inputs refused", no);
     }
 }
 

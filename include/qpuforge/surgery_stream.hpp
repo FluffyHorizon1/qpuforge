@@ -99,7 +99,7 @@ struct SurgeryStreamInfo {
     std::vector<double> arrive_ns, ready_ns;     // per window, with a SurgeryArrival: its last detector complete; the same with the
                                                  // windows it depends on, i.e. the end of its decode on a decoder that takes no time
     // per decoded observable, in the order of SurgerySetup::obs
-    std::vector<int> last_edge_round;            // the latest round with a detector on an edge that carries it
+    std::vector<int> first_edge_round, last_edge_round;   // the earliest and the latest round with a detector on an edge that carries it
     std::vector<std::vector<char>> commits;      // [k][window]: the window commits at least one edge that carries it
     std::vector<int> final_round;                // its prediction is final once this round has been measured and the windows decoded
     std::vector<double> final_ns;                // with a SurgeryArrival: when the decoded value is final on a decoder that takes
@@ -131,17 +131,17 @@ inline SurgeryStreamInfo surgery_stream_info(const SurgerySetup& M, const Stream
         }
     }
     const std::size_t no = M.obs.size();
-    I.last_edge_round.assign(no, -1);
+    I.first_edge_round.assign(no, -1); I.last_edge_round.assign(no, -1);
     I.commits.assign(no, std::vector<char>(std::size_t(nw), 0));
     const auto& ge = S.global().edge;
     for (std::size_t g = 0; g < ge.size(); ++g) {
         if (!ge[g].obs) continue;
-        int r = rd[std::size_t(ge[g].u)];
-        if (ge[g].v < N) r = std::max(r, rd[std::size_t(ge[g].v)]);
+        const int ru = rd[std::size_t(ge[g].u)], rv = ge[g].v < N ? rd[std::size_t(ge[g].v)] : ru;
         const int w = S.committing_window(int(g));
         for (std::size_t k = 0; k < no; ++k) {
             if (!((ge[g].obs >> k) & 1)) continue;
-            I.last_edge_round[k] = std::max(I.last_edge_round[k], r);
+            I.first_edge_round[k] = I.first_edge_round[k] < 0 ? std::min(ru, rv) : std::min(I.first_edge_round[k], std::min(ru, rv));
+            I.last_edge_round[k] = std::max(I.last_edge_round[k], std::max(ru, rv));
             if (w >= 0) I.commits[k][std::size_t(w)] = 1;
         }
     }
@@ -157,14 +157,14 @@ inline SurgeryStreamInfo surgery_stream_info(const SurgerySetup& M, const Stream
 }
 
 // Timing of run_surgery_stream (optional). With cost models, every window of every shot is decoded with the operation
-// counters on, its cycles are models[m].cycles(counts) (docs/design/streaming-union-find-fpga.md), and the windows of
-// the shot are placed on `units` identical decoder units that are idle at the start of the shot (ListSchedule): a
-// window is released when its last detector has been measured (SurgeryArrival) and the windows it depends on are
-// done. A model whose costs are all zero is the decoder that takes no time.
+// counters on, its cycles are models[m].cycles(counts) (docs/design/streaming-union-find-fpga.md), and for each entry K
+// of `units` the windows of the shot are placed on K identical decoder units that are idle at the start of the shot
+// (ListSchedule): a window is released when its last detector has been measured (SurgeryArrival) and the windows it
+// depends on are done. A model whose costs are all zero is the decoder that takes no time.
 struct SurgeryStreamOptions {
     std::vector<UFCostModel> models;
     const SurgeryArrival* arrival{nullptr};   // needed with models
-    int units{1};
+    std::vector<int> units{1};
 };
 
 struct SurgeryStreamResult {
@@ -183,24 +183,26 @@ struct SurgeryStreamResult {
     long differ{0};                        // shots whose prediction differs from batch in any observable
     long residual_shots{0};                // shots whose committed correction left a detector uncleared (0 for an accepted layout)
     long windows{0}, windows_empty{0};     // window decodes; those without a defect (counted only with cost models)
-    // with cost models. window_cycles[m]: cycles of each window decode. decision_cycles[at(m, k)]: per shot, cycles from the
-    // start of the program until the decoded value of observable k is final: its own bits measured and every window that
-    // commits an edge carrying it decoded (value -> shots)
+    // with cost models. window_cycles[m]: cycles of each window decode. decision_cycles[at(m, u, k)]: per shot, cycles from
+    // the start of the program until the decoded value of observable k is final on units[u] decoder units: its own bits
+    // measured and every window that commits an edge carrying it decoded (value -> shots)
+    std::vector<int> units;
     std::vector<StreamProfile::Hist> window_cycles, decision_cycles;
-    std::size_t at(std::size_t model, std::size_t k) const { return model * names.size() + k; }
+    std::size_t at(std::size_t model, std::size_t u, std::size_t k) const { return (model * units.size() + u) * names.size() + k; }
 };
 
 // Pauli-frame Monte Carlo of a surgery experiment, each shot decoded with batch union-find on the joint graph and with
 // every layout of `layouts` (built by surgery_stream_decoder for this setup). The shots are those of
-// run_surgery_decoders(M, shots, seed, ...): per-shot generator from frame_shot_seed(seed, shot), the same draws. Every
-// tally is an integer count, so the result does not depend on the thread count.
+// run_surgery_decoders(M, shots, seed, ...): per-shot generator from frame_shot_seed(seed, shot), the same draws, sampled
+// on the CPU. Every tally is an integer count, so the result does not depend on the thread count.
 inline std::vector<SurgeryStreamResult> run_surgery_stream(const SurgerySetup& M, const std::vector<const StreamingUnionFind*>& layouts, long shots,
                                                            std::uint64_t seed, const SurgeryStreamOptions& opt = {}) {
     const auto& F = M.frame;
-    const std::size_t no = M.obs.size(), NL = layouts.size(), NM = opt.models.size();
+    const std::size_t no = M.obs.size(), NL = layouts.size(), NM = opt.models.size(), NU = opt.units.size();
     const bool timing = NM > 0;
     if (timing && !opt.arrival) throw std::runtime_error("run_surgery_stream: cost models need the arrival times (surgery_arrival)");
-    if (timing && opt.units < 1) throw std::runtime_error("run_surgery_stream: a schedule needs at least one unit");
+    if (timing && NU == 0) throw std::runtime_error("run_surgery_stream: needs at least one number of units");
+    if (timing) for (int u : opt.units) if (u < 1) throw std::runtime_error("run_surgery_stream: a schedule needs at least one unit");
     std::vector<SurgeryStreamInfo> info;
     std::vector<std::vector<std::pair<int, int>>> deps(NL);
     for (std::size_t l = 0; l < NL; ++l) {
@@ -214,13 +216,13 @@ inline std::vector<SurgeryStreamResult> run_surgery_stream(const SurgerySetup& M
         std::vector<long> err, worse, better, any, any_worse, any_better, differ, residual, windows, empty, batch_err;
         long batch_any{0};
         std::vector<StreamProfile::Hist> wcyc, dcyc;
-        void init(std::size_t NL, std::size_t no, std::size_t NM) {
+        void init(std::size_t NL, std::size_t no, std::size_t NM, std::size_t NU) {
             err.assign(NL * no, 0); worse.assign(NL * no, 0); better.assign(NL * no, 0);
             for (auto* v : {&any, &any_worse, &any_better, &differ, &residual, &windows, &empty}) v->assign(NL, 0);
-            batch_err.assign(no, 0); wcyc.assign(NL * NM, {}); dcyc.assign(NL * NM * no, {});
+            batch_err.assign(no, 0); wcyc.assign(NL * NM, {}); dcyc.assign(NL * NM * NU * no, {});
         }
     };
-    Tally tot; tot.init(NL, no, NM);
+    Tally tot; tot.init(NL, no, NM, NU);
 #pragma omp parallel
     {
         Xoshiro256 rng(0);
@@ -231,7 +233,7 @@ inline std::vector<SurgeryStreamResult> run_surgery_stream(const SurgerySetup& M
         StreamOptions so; so.count = timing;
         ListSchedule LS;
         std::vector<double> arrive; std::vector<long> cost;
-        Tally T; T.init(NL, no, NM);
+        Tally T; T.init(NL, no, NM, NU);
 #pragma omp for schedule(dynamic, 64)
         for (long s = 0; s < shots; ++s) {
             rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
@@ -274,11 +276,13 @@ inline std::vector<SurgeryStreamResult> run_surgery_stream(const SurgerySetup& M
                         cost[i] = cm.cycles(sws[l].counts[i], sws[l].cleared[i]);
                         T.wcyc[l * NM + m][cost[i]] += 1;
                     }
-                    LS.run(arrive, cost, deps[l], opt.units);
-                    for (std::size_t k = 0; k < no; ++k) {
-                        double done = opt.arrival->observable_ns[k] * cm.clock_mhz * 1e-3;
-                        for (std::size_t i = 0; i < nw; ++i) if (info[l].commits[k][i]) done = std::max(done, LS.finish[i]);
-                        T.dcyc[(l * NM + m) * no + k][std::lround(done)] += 1;
+                    for (std::size_t u = 0; u < NU; ++u) {
+                        LS.run(arrive, cost, deps[l], opt.units[u]);
+                        for (std::size_t k = 0; k < no; ++k) {
+                            double done = opt.arrival->observable_ns[k] * cm.clock_mhz * 1e-3;
+                            for (std::size_t i = 0; i < nw; ++i) if (info[l].commits[k][i]) done = std::max(done, LS.finish[i]);
+                            T.dcyc[((l * NM + m) * NU + u) * no + k][std::lround(done)] += 1;
+                        }
                     }
                 }
             }
@@ -308,9 +312,10 @@ inline std::vector<SurgeryStreamResult> run_surgery_stream(const SurgerySetup& M
         r.batch_errors = tot.batch_err; r.batch_any = tot.batch_any;
         r.any_errors = tot.any[l]; r.any_worse = tot.any_worse[l]; r.any_better = tot.any_better[l];
         r.differ = tot.differ[l]; r.residual_shots = tot.residual[l]; r.windows = tot.windows[l]; r.windows_empty = tot.empty[l];
+        if (timing) r.units = opt.units;
         for (std::size_t m = 0; m < NM; ++m) {
             r.window_cycles.push_back(tot.wcyc[l * NM + m]);
-            for (std::size_t k = 0; k < no; ++k) r.decision_cycles.push_back(tot.dcyc[(l * NM + m) * no + k]);
+            for (std::size_t j = 0; j < NU * no; ++j) r.decision_cycles.push_back(tot.dcyc[(l * NM + m) * NU * no + j]);
         }
     }
     return out;

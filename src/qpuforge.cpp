@@ -87,14 +87,18 @@ static const UsageBlock kUsageCommands[] = {
     {"surgery",
      "  qpuforge surgery [--op zz|xx|cnot] [--d 3,5] [--input 00|01|++|+-|..] [--readout Z|X] [--chip beta1|alpha1_v11]\n"
      "                [--shots N] [--seed S] [--merge-rounds R] [--pre R] [--post R] [--samples N] [--cache file]\n"
-     "                [--gap G] [--decoder separate|joint|uf|joint-uf|correlated|all]\n"
+     "                [--gap G] [--shift S | --bus DEPTH] [--decoder separate|joint|uf|joint-uf|correlated|correlated-uf|all]\n"
      "                (--readout: cnot only; --pre 0 merges from the first round; --merge-rounds 0 = d rounds;\n"
-     "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches)\n"
+     "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches;\n"
+     "                 --shift (zz, xx): patch B moved sideways by S (even) so that the route bends twice, through a\n"
+     "                 band --gap deep (>= 3); --bus (zz, xx): the patches side by side (zz) or stacked (xx), --gap\n"
+     "                 apart, merged through a bus DEPTH deep (>= 3) along them)\n"
      "                lattice surgery: logical ZZ / XX measurement between two patches or the three-patch CNOT;\n"
      "                noiseless tableau check of detectors and observables, then logical error per operation\n"
      "                (Pauli-frame Monte Carlo); --shots 0 runs the check only\n"
      "                --decoder: separate = one exact matching per observable (default); joint = one matching for all\n"
      "                observables; uf, joint-uf = union-find; correlated = two passes using both detector types;\n"
+     "                correlated-uf = the same two passes, both union-find;\n"
      "                all = every decoder on the same shots, with decode times\n"},
     {"materials",
      "  qpuforge materials apply <chip.json> <sidecar.json> --out <new-chip.json> [--loss-tangent]\n"
@@ -1100,6 +1104,11 @@ static int cmd_surgery(const Args& a) {
     rr.post = int(a.integer("--post", 1));
     const int gap = int(a.integer("--gap", 1));
     if (gap % 2 == 0) throw UsageError("--gap expects an odd strip length from 1 to 15, got " + std::to_string(gap));   // 1..15: the option table
+    const int shift = int(a.integer("--shift", 0)), bus = int(a.integer("--bus", 0));
+    if (shift % 2) throw UsageError("--shift expects an even shift from 0 to 30, got " + std::to_string(shift));        // 0..30: the option table
+    if (bus == 1 || bus == 2) throw UsageError("--bus expects a depth from 3 to 15 (0: none), got " + std::to_string(bus));
+    if (shift && bus) throw UsageError("--shift and --bus exclude each other");
+    if (op == "cnot" && (shift || bus)) throw UsageError("--shift and --bus apply to --op zz and xx only");
     const std::string dsel = a.text("--decoder", "separate");   // checked
     std::vector<SurgeryDecoder> modes;
     if (dsel == "separate" || dsel == "all") modes.push_back(SurgeryDecoder::Separate);
@@ -1107,11 +1116,12 @@ static int cmd_surgery(const Args& a) {
     if (dsel == "uf" || dsel == "all") modes.push_back(SurgeryDecoder::SeparateUF);
     if (dsel == "joint-uf" || dsel == "all") modes.push_back(SurgeryDecoder::JointUF);
     if (dsel == "correlated" || dsel == "all") modes.push_back(SurgeryDecoder::Correlated);
-    const bool correlated = dsel == "correlated" || dsel == "all";
+    if (dsel == "correlated-uf" || dsel == "all") modes.push_back(SurgeryDecoder::CorrelatedUF);
+    const bool correlated = dsel == "correlated" || dsel == "correlated-uf" || dsel == "all";
     // the inputs and the readout basis: a combination the protocol cannot run is a usage error, before any file is read
     // (the library checks them when it builds the experiment; the smallest distance is enough, the rules do not depend on it)
     try {
-        (void)surgery_experiment(op, 3, input, ro.empty() ? char(0) : ro[0], rr, gap);
+        (void)surgery_experiment(op, 3, input, ro.empty() ? char(0) : ro[0], rr, gap, shift, bus);
     } catch (const std::exception& e) {
         std::string msg = e.what();
         if (msg.rfind("surgery: ", 0) == 0) msg = msg.substr(9);
@@ -1119,7 +1129,7 @@ static int cmd_surgery(const Args& a) {
     }
     int bad = 0;
     for (int d : ds) {
-        const auto E = surgery_experiment(op, d, input, ro.empty() ? char(0) : ro[0], rr, gap);
+        const auto E = surgery_experiment(op, d, input, ro.empty() ? char(0) : ro[0], rr, gap, shift, bus);
         const auto c = check_surgery_noiseless(E, samples, seed);
         int nz = 0; for (char t : E.detector_type) nz += t == 'Z';
         std::printf("\n%s: %d qubits, %d rounds (", E.sched.name.c_str(), E.circuit.n, E.total_rounds);
@@ -1217,7 +1227,8 @@ static const std::vector<Command>& commands() {
           choice("--chip", "beta1|alpha1_v11"), integer("--shots", 0, 1000000000L),
           seed("--seed", std::numeric_limits<std::uint64_t>::max()), integer("--merge-rounds", 0, 1000),
           integer("--pre", 0, 1000), integer("--post", 1, 1000), integer("--samples", 1, 1000), text("--cache"),
-          integer("--gap", 1, 15), choice("--decoder", "separate|joint|uf|joint-uf|correlated|all")}},
+          integer("--gap", 1, 15), integer("--shift", 0, 30), integer("--bus", 0, 15),
+          choice("--decoder", "separate|joint|uf|joint-uf|correlated|correlated-uf|all")}},
     };
     return table;
 }

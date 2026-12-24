@@ -147,7 +147,7 @@ the review does not use; what is still open is named in each item:
   than DQLR that dumps the leakage on a resolved difference (§2 of the same file).
   A leakage prior in the decoder's model (`--leak-prior`, `../../docs/design/leakage-prior.md`, off by default) also
   reaches shots without a herald. At d = 7 and ten times the leakage, with exact matching, it gives 1739 failures
-  against 1837 without heralds in 1,000,000 shots (−5.3 % ± 1.0 %), and 1025 against 1071 on top of the derived weights
+  against 1837 without heralds in 1,000,000 shots (−5.3 % ± 1.0 %), and 1026 against 1071 on top of the derived weights
   (`../../results/leak_prior_study.txt` §4). At the chip's own leakage no change is resolved at d = 3 and 5.
 - **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 1.00–1.13× the logical error of
   exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.08× of batch

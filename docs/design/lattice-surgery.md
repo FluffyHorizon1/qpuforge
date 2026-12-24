@@ -330,7 +330,7 @@ it in the list. `run_surgery_decoders` now times each over blocks of shots on it
   different observable masks (with the joining qubits prepared as soon as possible, one or two edges at d = 3 had, with
   a total probability below 1e-7). The disagreement on ties that the PR #21 note expected does not occur at these
   sizes. What joint decoding buys here is consistency by construction and time: one matching instead of two or three,
-  1.9–3.7× less decode time as timed here, and 1.6–2.4× with each decoder timed on its own
+  1.9–3.7× less decode time as timed here, and 1.4–2.3× with each decoder timed on its own
   (`results/correlated_uf_study.txt`, the same shots).
 - Joint and separate union-find also agree shot for shot. Union-find gets some observable wrong 1.01–1.12 times as
   often as matching.

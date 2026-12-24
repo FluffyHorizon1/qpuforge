@@ -59,7 +59,7 @@ what the first pass of a two-pass decoder tells the second. The rules also repai
 over 4 of the study's 22 points; none with the rules), and at an eighth of Beta-1's noise it failed 1.8 times as often
 as joint matching (d = 3 memory, Z basis). At the chips' own noise the rules lower the failures by 3 % at d = 3 and by
 up to 3 % at d = 5. On the same shots, with Beta-1 physics, two union-find passes fail 0.79 and 0.60 times as often as
-one at d = 3 and 5 (memory, ZZ, XX and CNOT together) and 0.38 times at d = 7 (memory only), at 1.7 to 2.4 times the
+one at d = 3 and 5 (memory, ZZ, XX and CNOT together) and 0.38 times at d = 7 (memory only), at 1.4 to 2.5 times the
 decode time. As software they are no faster than exact joint matching. Cycle figures are the two models of
 `docs/design/streaming-union-find-fpga.md`; nothing was synthesised, and the decoder works on whole experiments, not
 in streaming windows. Study: `examples/correlated_uf_study.cpp` -> `results/correlated_uf_study.{txt,json}`,
@@ -589,7 +589,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - `run_surgery_decoders` timed every decoder on a shot straight after the decoders before it in the list had decoded
   the same shot, so its time depended on its place in the list. Each decoder is now timed over blocks of shots on its
   own. The decode times in `results/surgery_study.txt` are from before. What a joint matching
-  decoder saves over one per observable was 1.9–3.7× there and is 1.6–2.4× with the new timing
+  decoder saves over one per observable was 1.9–3.7× there and is 1.4–2.3× with the new timing
   (`results/correlated_uf_study.txt`, section 1; for the XX measurement at d = 5 with Alpha-1 v1.1 physics 3.7× then,
   2.1× now). README, ROADMAP and the Gamma-1 spec have the new figure.
 - ROADMAP: the fabrication yield of the "2 × d5 + routing" lattices was quoted as 98–99 % for every lattice; it had

@@ -20,7 +20,7 @@ with a union-find second pass. This note answers three questions.
    some single Pauli faults that the one-pass decoder corrects were decoded wrongly. Three rules mend that, and are
    now the default for both. This is the larger part of the note.
 3. What do two passes cost against one? In the hardware model of `streaming-union-find-fpga.md` 1.8 to 2.4 (serial) or
-   2.1 to 2.9 (parallel growth) times the cycles. In software 1.7 to 2.6 times the decode time, and 1.1 to 6.0 times
+   2.1 to 2.9 (parallel growth) times the cycles. In software 1.4 to 2.6 times the decode time, and 1.1 to 6.7 times
    that of one exact joint matching pass: as software there is no gain in speed over matching.
 
 ## The two passes
@@ -74,9 +74,9 @@ with or without the rules below):
 "Broken" is decoded wrongly with the hints and rightly by the one-pass decoder of the same kind. In brackets, the
 summed probability of those mechanisms, per shot. (The one-pass decoders get at most 40 mechanisms of a point wrong
 themselves, with a summed probability of at most 5.0e-6.) At distance 5 and 7 no single fault is broken. At distance 5
-pairs of faults are, although two faults are within that code's reach: 19 of 7,996,007 pairs drawn in proportion to
-their probability for the memory, 4 of 7,998,561 for the CNOT on \|00⟩ and 21 of 7,999,332 for the Alpha-1 one
-(section 2b). None of the 1,999,501 pairs drawn for the d = 7 memory is.
+pairs of faults are, although two faults are within that code's reach: 19 of 7,995,834 pairs drawn in proportion to
+their probability for the memory, 4 of 7,998,494 for the CNOT on \|00⟩ and 21 of 7,999,255 for the Alpha-1 one
+(section 2b). None of the 1,999,476 pairs drawn for the d = 7 memory is.
 
 `results/surgery_study.txt` did not show this. At the chips' own noise these failures are a small part of all
 failures, and the decoder still beat joint matching. They are failures below the code distance, though, so their share
@@ -243,9 +243,9 @@ repeated on more shots in section 2d; its figures follow the table.
 | Variant | memory-Z, Beta-1, d = 5 | CNOT on \|00⟩, Beta-1, d = 3 | CNOT on \|00⟩, Beta-1, d = 5 | CNOT on \|00⟩, Alpha-1 v1.1, d = 5 |
 |---|---|---|---|---|
 | default | 115 | 2,041 | 400 | 2,841 |
-| four passes | 116 (z +0.6, time ×2.0) | 2,026 (z −2.2, time ×1.9) | 386 (z −2.6, time ×2.0) | 2,769 (z −5.2, time ×2.0) |
-| hints from every fully grown edge of pass 1 | 116 (z +0.2, time ×1.1) | 2,022 (z −1.4, time ×1.0) | 415 (z +1.7, time ×1.1) | 2,925 (z +3.2, time ×1.0) |
-| weights lowered 0.75 of the way | 114 (z −0.2, time ×0.9) | 2,052 (z +0.6, time ×0.9) | 406 (z +0.6, time ×0.9) | 2,872 (z +1.2, time ×1.0) |
+| four passes | 116 (z +0.6, time ×1.9) | 2,026 (z −2.2, time ×1.9) | 386 (z −2.6, time ×2.0) | 2,769 (z −5.2, time ×2.0) |
+| hints from every fully grown edge of pass 1 | 116 (z +0.2, time ×1.0) | 2,022 (z −1.4, time ×1.1) | 415 (z +1.7, time ×1.0) | 2,925 (z +3.2, time ×1.0) |
+| weights lowered 0.75 of the way | 114 (z −0.2, time ×0.9) | 2,052 (z +0.6, time ×1.0) | 406 (z +0.6, time ×0.9) | 2,872 (z +1.2, time ×1.0) |
 | weights lowered half of the way | 129 (z +1.6, time ×0.9) | 2,146 (z +4.7, time ×0.9) | 435 (z +2.7, time ×0.9) | 3,196 (z +9.5, time ×0.9) |
 
 At d = 5 on more shots (in brackets, the difference to the default):
@@ -264,14 +264,16 @@ passes stay the default. **Hints from every fully grown edge** raise the failure
 
 ## Cost
 
-**Software.** Two union-find passes take 1.7 to 2.6 times the decode time of one, and a matching second pass 1.4 to
-2.3 times that of a union-find one at d = 3 and 3.0 to 8.1 times at d = 5 and 7. **Against one exact joint matching
-pass two union-find passes are no faster**: they take 3.0 to 6.0 times its time at d = 3 and 1.1 to 2.8 times at d = 5
-and 7, least at the noisiest and largest graphs (the d = 5 CNOTs with Alpha-1 physics). The case for union-find is the
-hardware model below. For the CNOT on \|00⟩ at d = 5 with Beta-1 physics: 8.7 µs a shot for one union-find pass,
-21.0 µs for two, 135 µs with matching second and 16.2 µs for joint matching, on one thread. The rules also make the
-matching second pass faster, since fewer edges are re-weighted: with unfiltered hints it takes 1.3 to 1.6 times as
-long. These are wall times on one machine, each decoder timed over blocks of shots on its own.
+**Software.** Two union-find passes take 1.4 to 2.6 times the decode time of one, and a matching second pass 1.3 to 2.2
+times that of a union-find one at d = 3 and 2.7 to 8.2 times at d = 5 and 7. **Against one exact joint matching pass two
+union-find passes are no faster**: they take 2.9 to 6.7 times its time at d = 3 and 1.1 to 3.0 times at d = 5 and 7,
+least at the noisiest and largest graphs (the d = 5 CNOTs with Alpha-1 physics). The case for union-find is the hardware
+model below. For the CNOT on \|00⟩ at d = 5 with Beta-1 physics: 8.1 µs a shot for one union-find pass, 19.3 µs for two,
+115 µs with matching second and 14.4 µs for joint matching, on one thread. The rules also make the matching second pass
+faster, since fewer edges are re-weighted: with unfiltered hints it takes 1.2 to 1.6 times as long. These are wall times
+on one machine, each decoder timed over blocks of shots on its own. The two d = 3 memories, the first points of the run,
+were timed while other programs were running; without them two union-find passes take 1.7 to 2.6 times as long as one
+and 1.1 to 5.4 times as long as joint matching.
 
 **Cycle model.** `run_correlated_profile` counts the operations of both decoders shot by shot and prices them with the
 two models of `streaming-union-find-fpga.md` at 250 MHz (serial with block-RAM tables; parallel growth with a cell per

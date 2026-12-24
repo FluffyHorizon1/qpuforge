@@ -139,10 +139,10 @@ the review does not use; what is still open is named in each item:
   at d = 3 and 5 (`../../results/surgery_study.txt`), with the qubits that join at a merge prepared just in time. With
   Beta-1 physics (also Gamma-1's) at d = 5 the ZZ outcome is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets
   some output wrong in 0.62 % of runs. A joint decoder for all observables gives the same predictions as separate
-  decoders, with matching in 1.6–2.4× less decode time. A two-pass correlated decoder lowers the CNOT's 0.62 % to
+  decoders, with matching in 1.4–2.3× less decode time. A two-pass correlated decoder lowers the CNOT's 0.62 % to
   0.39 % with matching for the second pass, and to 0.40 % with union-find in both
   (`../../docs/design/correlated-union-find.md`, `../../results/correlated_uf_study.txt`). On this chip's distance-7
-  memory two union-find passes fail 0.38 times as often as one, at 2.4 times the decode time; the version that works in
+  memory two union-find passes fail 0.38 times as often as one, at 2.5 times the decode time; the version that works in
   real-time windows is not built.
   Operations through a straight routing strip take
   the same number of rounds; with strips of 7 the CNOT is wrong in 1.09 % of runs. Two adjacent d = 5 patches need 109 qubits and 432 lines, the three patches of a CNOT 169

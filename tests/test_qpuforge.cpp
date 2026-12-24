@@ -4527,7 +4527,10 @@ static void test_surgery_bends() {
             {"B with Z sides (ZZ)", stacked, {0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 3, 3, 'Z'}}}, "side of a patch"},
             {"height -1", far, {0, 0, 3, -1, 'Z', {}}, "odd sizes"},
             {"width -3", far, {0, 0, -3, 9, 'Z', {}}, "odd sizes"},
-            {"near INT_MAX", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {0, 3, 3, 1, 'Z'}, {std::numeric_limits<int>::max() - 1, 3, 3, 1, 'Z'}}}, "above 2048"},
+            {"route near INT_MAX", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {0, 3, 3, 1, 'Z'}, {std::numeric_limits<int>::max() - 1, 3, 3, 1, 'Z'}}}, "above 2048"},
+            {"region near INT_MAX", far, {std::numeric_limits<int>::max() - 1, 0, 3, 3, 'Z', {}}, "above 2048"},
+            {"patch near INT_MAX", {{"A", 0, 0}, {"B", 0, std::numeric_limits<int>::max() - 1}}, {0, 0, 3, 9, 'Z', {}}, "above 2048"},
+            {"height 2049", far, {0, 0, 3, 2049, 'Z', {}}, "above 2048"},
         };
         std::string accepted;
         for (const auto& t : table) {
@@ -4546,7 +4549,10 @@ static void test_surgery_bends() {
     // (2b) what the rules let through, against the algebra: two patches at d = 3, B at seven places, and one route rectangle
     // of every place, size and edge type around them, ZZ and XX. In every region accepted the X and Z faces commute, it
     // encodes one logical qubit, and the product of its new faces of the merge's type is Z_A Z_B (X_A X_B) up to the
-    // patches' own faces
+    // patches' own faces. The 132 accepted: where B is in line with A (four places) the straight strip, as each of the 16
+    // rectangles that add exactly its cells, with edges by orientation or of the merge's type (4 x 32); an XX bus two
+    // columns wide beside the stacked pairs ({3, 0, 2, 8} and {3, 0, 2, 10}); and a ZZ band one row deep for B at (2, 4)
+    // and (4, 4) ({0, 3, 5, 1} and {0, 3, 7, 1})
     {
         using surgery_detail::Gf2Row; using surgery_detail::Gf2Span;
         int n = 0, accepted = 0, wrong = 0;
@@ -4722,6 +4728,15 @@ static void test_surgery_bends() {
                     }
                 }
         }
+        // rectangles alone reach it too: a block of route cells beside the patches, then a straight strip over one of its columns
+        {
+            const std::vector<SurgeryPatch> ps = {{"C", 2, 0}, {"D", 2, 10}};
+            const SurgeryRegion c0{2, 0, 3, 3, 0, {}}, d0{2, 10, 3, 3, 0, {}}, block{0, 4, 3, 3, 'Z', {}}, strip{2, 0, 3, 13, 'Z', {}};
+            for (char basis : {'Z', 'X'}) {
+                const auto c = check_surgery_noiseless(build(ps, {block, strip}, {{c0, d0, block}, {strip}}, basis, 2), 8, 8900);
+                fired += c.fired + c.wrong_reference + c.random_reference;
+            }
+        }
         CHECK(fired == 0 && first == 0 && first_apart == 12 && second == 24,
               "routes in consecutive phases: %d firings or wrong references without noise; detectors of the new faces in the first round %d (0), after a separate phase %d (12), in the second round %d (24)",
               fired, first, first_apart, second);
@@ -4854,9 +4869,12 @@ static void test_surgery_bends() {
         for (const auto* E : {&S, &U, &X}) for (int b : {0, 1})
             clean += !surgery_failed(check_surgery_noiseless(b ? surgery_patch_orders(*E) : *E, 3, std::uint64_t(700 + b)));
         std::printf("  hook-aware orders: %d faces reoriented in the ZZ S at d=3, %d in the ZZ U, %d in the XX S; straight strip %d\n", cs[0], cu[0], cx[0], cst[0]);
-        CHECK(cs[0] > 0 && cu[0] == 0 && cx[0] > 0 && cs[1] + cu[1] + cx[1] == 0 && cs[2] == cs[0] && cu[2] == cu[0] && cx[2] == cx[0] && cst[0] == 0 && record && clean == 6,
-              "hook-aware orders: reoriented %d/%d/%d (other type %d, ends moved %d), straight %d, record kept %d, valid circuits %d of 6", cs[0], cu[0], cx[0], cs[1] + cu[1] + cx[1],
-              cs[0] + cu[0] + cx[0] - cs[2] - cu[2] - cx[2], cst[0], record, clean);
+        // the hook model takes the error type X or Z only: 0, the merge of a patch on its own, is refused
+        bool hook_refused = false;
+        try { (void)surgery_detail::hook_distance(S.sched.lat, S.sched.phases[1].regions[0], S.phase_faces[1], 0); } catch (const std::runtime_error&) { hook_refused = true; }
+        CHECK(cs[0] > 0 && cu[0] == 0 && cx[0] > 0 && cs[1] + cu[1] + cx[1] == 0 && cs[2] == cs[0] && cu[2] == cu[0] && cx[2] == cx[0] && cst[0] == 0 && record && clean == 6 && hook_refused,
+              "hook-aware orders: reoriented %d/%d/%d (other type %d, ends moved %d), straight %d, record kept %d, valid circuits %d of 6, hook model without an error type refused %d", cs[0], cu[0], cx[0],
+              cs[1] + cu[1] + cx[1], cs[0] + cu[0] + cx[0] - cs[2] - cu[2] - cx[2], cst[0], record, clean, hook_refused);
     }
     // the choice against every other: the hook-model distance (surgery_detail::hook_distance, errors of the merge's
     // type) of the orders build_surgery uses equals the largest over every subset of the free chains turned

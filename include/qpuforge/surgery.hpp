@@ -47,7 +47,7 @@ struct SurgeryRect {
 struct SurgeryRegion {
     int i0{0}, j0{0}, w{0}, h{0};   // main data rectangle; i0, j0 even, w and h odd
     char merge{0};                  // 0: a patch on its own; 'Z': ZZ merge (gap in X basis); 'X': XX merge (gap in Z basis)
-    std::vector<SurgeryRect> more;  // further rectangles (any origin and size): a merged region with bends
+    std::vector<SurgeryRect> more;  // further rectangles (odd origins and even sizes too): a merged region with bends
     bool in_main(int i, int j) const { return i >= i0 && i < i0 + w && j >= j0 && j < j0 + h; }
     bool contains(int i, int j) const {
         if (in_main(i, j)) return true;
@@ -168,21 +168,23 @@ inline std::vector<SurgeryFace> region_faces(const SurgeryRegion& R, const std::
 }
 
 namespace surgery_detail {
-// Rules for a merged region that region_faces cannot see from one face (they need the patches, or the whole shape). A
-// merge measures the products of its new faces of the merge's type, one product per piece of route; that product is the
-// parity of the patches the piece joins if the region keeps these rules:
+// Rules for a merged region that region_faces cannot see from one face (they need the patches, or the whole shape):
 //   one piece: separate pieces are codes of their own, with no seam face between them, and nothing is merged
 //   no holes: a hole is a boundary of its own, and the region would hold one logical qubit more
-//   a route meets a patch only across the patch's sides of the merge's type: its top or bottom for a ZZ merge (where
-//   the new seam faces are Z), its left or right for XX. Across the other sides the seam faces would be of the other
-//   type, and their product would no longer be the patches' logical
-// and, if it has route rectangles (one rectangle has its edges by orientation, as before routes with bends):
+//   a route meets a patch only at its top or bottom for a ZZ merge, where the new seam faces are Z, and only at its
+//   left or right for XX. At the other sides the seam faces would be of the other type, and their product would no
+//   longer be the patches' logical
+// and, if it has route rectangles:
 //   whole patches: a patch is in the region with all its data or with none
 //   a piece of route joins two patches at least: one that ends nowhere, or runs on past a patch, would measure that
 //   patch's logical alone. (A route over a third patch is two pieces, and measures the parity of each pair)
 //   boundary types: the route's outer edges are of the merge's type, a patch's are the patch's own, except that the
 //   rest of a side the route joins is of the merge's type too. Otherwise logical operators end elsewhere than at the
 //   patches' far sides, and the product of the new faces is not their parity
+// A merge measures the products of its new faces of the merge's type, one product per piece of route. In a region with
+// route rectangles that keeps these rules, each is the parity of the patches that the piece joins. A single rectangle
+// has its edges by orientation and is held to the first three rules only, as before routes with bends: a straight strip
+// measures the parity, and a patch grown into its gap measures nothing.
 inline void check_merged_region(const std::vector<SurgeryPatch>& patches, int d, const SurgeryRegion& R) {
     if (R.merge != 'Z' && R.merge != 'X') return;
     const std::array<std::pair<int, int>, 4> next{{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
@@ -259,8 +261,8 @@ inline void check_merged_region(const std::vector<SurgeryPatch>& patches, int d,
         }
     }
 }
-// The largest origin and size, in data qubits, of a route rectangle and of the main rectangle it extends. It keeps their
-// coordinates far from int overflow and the bounding box above small.
+// The largest origin and size of a rectangle, in data qubits. It keeps the coordinates far from int overflow and the
+// bounding box above small.
 inline constexpr int kMaxCoord = 2048;
 // The checks of one region: its numbers, then the rules above. make_surgery_lattice makes them for the regions it is
 // given, build_surgery for those of its phases.
@@ -268,11 +270,11 @@ inline void check_region(const std::vector<SurgeryPatch>& patches, int d, const 
     if (R.i0 % 2 || R.j0 % 2 || R.w < 1 || R.h < 1 || R.w % 2 == 0 || R.h % 2 == 0) throw std::runtime_error("surgery: regions need even origins and odd sizes");
     if (R.i0 < 0 || R.j0 < 0) throw std::runtime_error("surgery: regions need non-negative coordinates");
     auto far = [](int i0, int j0, int w, int h) { return i0 > kMaxCoord || j0 > kMaxCoord || w > kMaxCoord || h > kMaxCoord; };
+    if (far(R.i0, R.j0, R.w, R.h)) throw std::runtime_error("surgery: a region has an origin or a size above " + std::to_string(kMaxCoord));
     for (const auto& r : R.more) {
         if (r.w < 1 || r.h < 1 || r.i0 < 0 || r.j0 < 0) throw std::runtime_error("surgery: a route rectangle needs a size and non-negative coordinates");
         if (r.edge != 0 && r.edge != 'X' && r.edge != 'Z') throw std::runtime_error("surgery: a route rectangle's edge type must be 0, X or Z");
-        if (far(r.i0, r.j0, r.w, r.h) || far(R.i0, R.j0, R.w, R.h))
-            throw std::runtime_error("surgery: a region with a route has an origin or a size above " + std::to_string(kMaxCoord));
+        if (far(r.i0, r.j0, r.w, r.h)) throw std::runtime_error("surgery: a route rectangle has an origin or a size above " + std::to_string(kMaxCoord));
     }
     check_merged_region(patches, d, R);
 }
@@ -283,6 +285,7 @@ inline SurgeryLattice make_surgery_lattice(int d, const std::vector<SurgeryPatch
     SurgeryLattice L; L.d = d; L.patches = patches; L.all_regions = regions;
     for (int p = 0; p < int(patches.size()); ++p) {
         if (patches[std::size_t(p)].i0 % 2 || patches[std::size_t(p)].j0 % 2) throw std::runtime_error("surgery: patch origins must be even");
+        surgery_detail::check_region(patches, d, L.patch_region(p));   // before the merged regions, whose rules use the patches' coordinates
         L.all_regions.push_back(L.patch_region(p));
     }
     std::map<std::pair<int, int>, std::pair<bool, char>> s;   // (x, y) -> (data, type)

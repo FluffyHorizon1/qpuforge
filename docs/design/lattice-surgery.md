@@ -67,8 +67,8 @@ and `build_surgery` for the regions of the phases:
 
 - A merged region is one piece without holes. Separate pieces would merge nothing, and a hole would hold one logical
   qubit more.
-- A route meets a patch only across a side of the merge's type (top or bottom for ZZ, left or right for XX). Across the
-  other sides the seam faces would be of the other type.
+- A route meets a patch only at its top or bottom for ZZ and only at its left or right for XX, where the new seam faces
+  are of the merge's type. At the other sides they would be of the other type.
 - In a region with route rectangles every patch is whole, and every piece of route joins two patches. A piece that ends
   nowhere, or runs on past a patch, would measure that patch's logical alone. A route over a third patch is two pieces
   and measures the parity of each pair.
@@ -78,7 +78,9 @@ and `build_surgery` for the regions of the phases:
 A region with route rectangles that keeps them measures the parity of the patches that each piece of route joins, and
 nothing else. The test compares this with the GF(2) algebra of the faces for 47,250 regions of two patches and one
 route rectangle (d = 3, B at seven places, every rectangle around them, every edge type): the 132 accepted all measure
-the parity. A region of one rectangle has its edges by orientation and is checked for the first two rules only.
+the parity. A region of one rectangle has its edges by orientation and is checked for the first two rules only: a
+straight strip measures the parity, and a patch grown into its gap passes and measures nothing. No origin and no size
+may be above 2048 data qubits.
 
 Two builders make bent routes:
 
@@ -212,8 +214,8 @@ previous measurement. Since then, data qubits may have left its support or joine
 
 A face measured for the first time gives a detector on its own if all its data were prepared in its basis just before
 that round (the first round of a transversally prepared patch, and the faces of the other type inside a routing strip),
-and none otherwise. The seam faces of a merge have a random first outcome, and so has a face of the other type over
-cells that a route keeps from the phase before: the earlier route's faces of the merge's type have randomised them.
+and none otherwise. The seam faces of a merge have a random first outcome, and so has a face of the other type that is
+new over cells that a route keeps from the phase before: the earlier faces of the merge's type have randomised them.
 A face that ends at a split closes there if its whole support is read out in its basis at that split: its last
 measurement and those outcomes form a detector. These are the faces of the other type inside a routing strip; without
 them a readout error on a strip qubit could flip a logical that crosses the strip without firing any detector (tested).
@@ -437,14 +439,15 @@ placement of control lines, no cell layout and no mask for these chips.
     along a straight edge. For the whole region: two patches with nothing between them (or with a piece of route that
     touches neither); a ring with a hole; a ZZ route on the sides of two stacked patches; an XX route below a patch; a
     route past a patch, one that ends nowhere and one that ends inside a patch; boundaries of the wrong type; a size
-    below 1 or a coordinate near the largest int. A straight strip over a third patch is accepted. A cell of a patch
-    cannot be notched.
+    below 1 or above 2048 and origins near the largest int (of a region, a route rectangle and a patch). A straight
+    strip over a third patch is accepted. A cell of a patch cannot be notched.
   - In every accepted region of the sweep above (47,250 regions, 132 accepted) the faces commute, the region encodes
     one logical qubit, and the product of its new faces of the merge's type is Z_A Z_B (X_A X_B) up to the patches' own
     faces.
   - Schedules of one's own: two buses in consecutive phases, the second over the first's cells (ZZ and XX, both input
     bases), fire no detector without noise, and their three new faces of the other type get their first detector in
-    the second round; with the patches apart in between they get it in the first. `build_surgery` refuses a phase
+    the second round; with the patches apart in between they get it in the first. A straight strip over a column of a
+    block of route cells from the phase before fires none either. `build_surgery` refuses a phase
     whose region was not given to the lattice and has a face with no measure qubit, one that breaks the rules above,
     and two merges that share a data qubit.
   - For the S (ZZ and XX) and the U (ZZ and XX) at d = 3 and 5, including a bus 9 deep: X and Z faces commute, the

@@ -402,9 +402,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     the region by how many of its data are inside and refuses pinches, type changes along an edge, mixed concave corners
     and convex corners that would leave a data qubit unprotected. `make_surgery_lattice`, and `build_surgery` for the
     regions of the phases, also check the whole region (`surgery_detail::check_region`, `check_merged_region`): one
-    piece, no hole, patches met only across sides of the merge's type; with route rectangles also whole patches, two
-    patches at least on every piece of route, and boundaries of the right type. A region that passes measures the
-    parity of the patches and nothing else.
+    piece, no hole, patches met only at their top or bottom (ZZ) or left or right (XX); with route rectangles also
+    whole patches, two patches at least on every piece of route, and boundaries of the right type. A region with route
+    rectangles that passes measures the parity of the patches that each piece of route joins, and nothing else.
   - Builders: `surgery_parity(..., gap, shift)` (an S: patch B moved sideways, the route bending twice through a band
     `gap` deep) and `surgery_parity_bus` (a U: two side-by-side or stacked patches merged through a bus along them).
     Bands and buses are 3 to 99 deep, shifts up to 98 and patches on a bus up to 99 apart (`surgery_detail::kMaxBend`).
@@ -621,9 +621,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - `surgery_detail::check_gap` had no upper bound: a strip length near `INT_MAX` overflowed the lattice coordinates.
   Strips longer than 999 are refused.
 - `build_surgery` gave a face measured for the first time a detector whenever its data had once been prepared in its
-  basis. If a route keeps cells of the route in the phase before (two buses in a row; straight strips have no such
-  face), the earlier faces have randomised those data, and the detector fired at random without noise. The data must
-  now have been prepared just before that round. The circuits, detectors and references of the builders do not change.
+  basis. If a route keeps cells of the route in the phase before (two buses in a row, or a straight strip over a column
+  of a wider block of route cells), the earlier faces have randomised those data, and the detector fired at random
+  without noise. The data must now have been prepared just before that round. No builder makes such a schedule: their
+  circuits, detectors and references do not change.
 - Tests: the "strip of length 1 gives the adjacent-patch circuit" check compared two identical calls; it now compares a
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
@@ -765,12 +766,13 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   and `bus` (all default 0: calls written for the earlier signatures compile and give the same circuits).
   `region_faces` and `make_surgery_lattice` refuse regions that break the face rules, are in separate pieces or have a
   hole (no rectangle does). `make_surgery_lattice` also refuses a main rectangle with a negative width or height, which
-  used to pass as a region without data, and a straight strip of the wrong type for its patches (an XX merge of two
-  stacked ones). `build_surgery` checks the regions of the phases like `make_surgery_lattice`, and refuses a face with
-  no measure qubit on the lattice and two regions of a phase that share a data qubit.
-  `SurgerySchedule::hook_aware_routes` (default `true`) changes the CZ order of route faces in bent routes only, and
-  only where the hook model's distance rises. `SurgeryFault` and `surgery_fault_distance` are declared earlier in the
-  header (before `build_surgery`, which uses the search), with the same definitions.
+  used to pass as a region without data, a straight strip of the wrong type for its patches (an XX merge of two stacked
+  ones), and an origin or a size above 2048 data qubits (`surgery_detail::kMaxCoord`). `build_surgery` checks the
+  regions of the phases like `make_surgery_lattice`, and refuses a face with no measure qubit on the lattice and two
+  regions of a phase that share a data qubit. `SurgerySchedule::hook_aware_routes` (default `true`) changes the CZ
+  order of route faces in bent routes only, and only where the hook model's distance rises. `SurgeryFault` and
+  `surgery_fault_distance` are declared earlier in the header (before `build_surgery`, which uses the search), with the
+  same definitions.
 - `qec.hpp`: `MatchingDecoder` has a second constructor, `MatchingDecoder(n_det, edges)`, from any list of edges with
   members `a`, `b`, `obs` and `p`. `obs` may be a mask of up to 8 observables; `decode()` and `decode_scaled()` then
   return the XOR of the masks along the matching instead of 0 or 1. The constructor from a `DetectorErrorModel` is

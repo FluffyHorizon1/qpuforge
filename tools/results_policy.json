@@ -50,7 +50,9 @@
     "results/decoder_study2.json",
     "results/decoder_study2.txt",
     "results/parallel_window_study.json",
-    "results/parallel_window_study.txt"
+    "results/parallel_window_study.txt",
+    "results/correlated_uf_study.json",
+    "results/correlated_uf_study.txt"
   ],
   "gds": [
     {

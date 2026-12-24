@@ -177,8 +177,9 @@ the chip in the same data file.
   d = 3 and 5, with the qubits that join at a merge prepared just in time. With Beta-1 physics at d = 5 the ZZ outcome
   is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets some output wrong in 0.62 % of runs
   (`results/surgery_study.txt`). Also simulated: one joint decoder for all observables (same predictions as the
-  separate decoders on 1,600,000 shots, 1.9–3.7× less decode time); a two-pass correlated decoder (CNOT at d = 5:
-  0.62 % to 0.40 %, but 164 µs per shot against 14.5 µs, so not a real-time candidate); and operations through a
+  separate decoders on 1,600,000 shots, 1.6–2.4× less decode time); a two-pass correlated decoder (CNOT at d = 5:
+  0.62 % to 0.39 % with matching for the second pass, and 0.40 % with union-find in both at 2.4 times the decode time
+  of one union-find pass, `docs/design/correlated-union-find.md`); and operations through a
   straight routing strip (CNOT at d = 5 with strips of 7: 1.09 %, same 12 rounds, 289 qubits against 169), where the
   merge outcome and the logical that crosses the strip pay for its length. Chip account for "2×d5 + routing": two
   adjacent d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines, and 169 qubits with a strip of 7; a
@@ -186,7 +187,8 @@ the chip in the same data file.
   calibrations cover every lattice with no frequency collision. In the fabrication Monte Carlo 96–100 % of the chips
   are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 66–91 % at 2 % (as fabricated), the
   larger lattices lower. Still open: a layout and control-line routing for these chips (none exists), routes with
-  bends, real-time feed-forward of the corrections, and a correlated decoder fast enough for real time.
+  bends, real-time feed-forward of the corrections, and a correlated decoder in real time: the two union-find passes
+  decode whole experiments, and running both in the windows of the streaming decoder is not built.
 - Real-time decoding at < 1 µs per round: FPGA first, then an ASIC. The exact software decoder is the reference.
   Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)

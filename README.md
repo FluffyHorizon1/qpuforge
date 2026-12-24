@@ -60,7 +60,8 @@ Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decod
 | Layer | Module | What it does |
 |---|---|---|
 | Lattice surgery | `surgery.hpp` | Several surface-code patches on one lattice with merge and split schedules: logical ZZ and XX measurement between two patches and the three-patch logical CNOT, with detectors and observables across the merge and split boundaries, Pauli-frame corrections, a stabiliser-tableau check of the noiseless circuit, one exact matching decoder per observable and the memory experiments' noise model. The qubits that join at a merge are prepared just in time. With Beta-1 physics the ZZ outcome is wrong in 0.72 % of measurements at d = 3 and 0.15 % at d = 5; a CNOT on \|00⟩ gets some output wrong in 2.5 % and 0.62 % of runs (`results/surgery_study.txt`, [design note](docs/design/lattice-surgery.md)) |
-| Joint and correlated decoding | `surgery.hpp` | One decoder pass for all observables of an operation: exact matching or union-find on one graph whose edges carry an observable mask (`SurgeryDecoder::Joint`, `JointUF`; `qpuforge surgery --decoder joint`). On 1,600,000 shots it gives the same prediction as the separate decoders in every shot, in 1.9–3.7× less decode time. A two-pass correlated decoder (`Correlated`) uses the detectors of both Pauli types: at d = 5 with Beta-1 physics it lowers the CNOT's "some output wrong" from 0.62 % to 0.40 %, at 11 times the decode time of joint matching (164 µs per shot against 14.5 µs), so it is an offline reference, not a real-time candidate |
+| Joint and correlated decoding | `surgery.hpp` | One decoder pass for all observables of an operation: exact matching or union-find on one graph whose edges carry an observable mask (`SurgeryDecoder::Joint`, `JointUF`; `qpuforge surgery --decoder joint`). On 1,600,000 shots it gives the same prediction as the separate decoders in every shot, in 1.6–2.4× less decode time. A two-pass correlated decoder uses the detectors of both Pauli types: at d = 5 with Beta-1 physics it lowers the CNOT's "some output wrong" from 0.62 % to 0.39 % with matching for the second pass (`Correlated`) and to 0.40 % with union-find in both (`CorrelatedUF`, below) |
+| Correlated union-find | `surgery.hpp` | Two weighted union-find passes joined by a table: the first decodes the detectors of the other Pauli type, and the edges it finds make the edges that share a fault mechanism with them cheaper for the second (`decode_correlated`, `qpuforge surgery --decoder correlated-uf`). On the same shots, with Beta-1 physics, it fails 0.79 and 0.60 times as often as one pass at d = 3 and 5 (memory, ZZ, XX and CNOT together) and 0.38 times at d = 7 (memory only), and takes 1.7 to 2.4 times the decode time. For the CNOT at d = 5 that is 21 µs per shot against 8.7 µs; exact joint matching takes 16 µs and a matching second pass 135 µs. As software it is no faster than joint matching; union-find is for the hardware model, where two passes cost 2.1 to 2.9 times the cycles of one (parallel growth; nothing synthesised). Three rules decide which edges are made cheaper and by how much: without them some single faults are decoded wrongly at d = 3, and at an eighth of the noise two passes are worse than one (memory in the Z basis). Decodes whole experiments; the windowed, real-time version is not built (`results/correlated_uf_study.txt`, [design note](docs/design/correlated-union-find.md)) |
 | Routing strips | `surgery.hpp` | ZZ, XX and the CNOT between patches that are not adjacent, through a straight routing strip of chosen length that is merged with both patches and read out at the split (`gap`; `qpuforge surgery --gap 3`). The strip adds no rounds and 2d qubits per row. The error of the merge outcome, and of the logical that crosses the strip, grows about linearly with the strip: at d = 5 with Beta-1 physics the ZZ outcome is wrong in 0.15 % of measurements for adjacent patches and 0.42 % through a strip of 7, and a CNOT on \|00⟩ gets some output wrong in 0.62 % and 1.09 % of runs |
 | Chip account | `surgery_study` | Two d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines when adjacent and 169 qubits with a strip of 7; the three patches of a CNOT need 169 to 289 qubits. The 8-frequency plan and the 16 CZ calibrations of Beta-1 cover every lattice without a frequency collision. No layout or mask |
 
@@ -101,6 +102,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ./build/flux_distortion_study  # flux-line requirements -> results/flux_distortion_study.{txt,json}
 ./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
 ./build/parallel_window_study  # parallel-window union-find -> results/parallel_window_study.{txt,json}
+./build/correlated_uf_study    # correlated union-find -> results/correlated_uf_study.{txt,json}
 python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data (also: gamma)
 ```
 
@@ -108,7 +110,7 @@ python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data
 
 The `json` and `gds` unit groups (64 checks) cover the JSON parser/writer (including a lossless design-file round trip for the `gen0`, `alpha1`, `alpha1v11` and `beta1` presets) and the GDSII stream writer (record framing, UNITS encoding, coordinate/record-length guards, reproducible `SOURCE_DATE_EPOCH` dates).
 
-- The five `smoke` entries run the review programs and the surgery study end to end with 200 shots, and the flux-line study on a reduced set. They write into the build tree and
+- The six `smoke` entries run the review programs, the surgery study and the correlated union-find study end to end with 200 shots, and the flux-line study on a reduced set. They write into the build tree and
   leave the committed outputs untouched.
 - Each review program also takes `--out DIR`, `--cache FILE` and `--smoke`; see `examples/review_io.hpp`.
 - Committed review outputs, except the historical Alpha-1 v1.0 review, record their source commit, compiler, seeds and
@@ -279,6 +281,11 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   including the reference-qubit process check; removing the strip's closing detectors or a strip qubit from a logical
   is caught, and the adjacent-patch circuits are frozen by a digest. Just in time, no joining qubit is prepared before
   the rest of its region has finished the phase before, and nothing moves earlier than as soon as possible.
+* Two-pass correlated decoding: on 6,000 shots of a d = 3 memory, thirteen variants of the decoder give the same
+  prediction and the same hints as a second implementation of the rules, shot for shot. With the default rules every
+  single fault of the detector error model that one pass decodes is decoded, with union-find and with matching for the
+  second pass (that memory, the ZZ measurement and the CNOT in both bases, d = 3); with unfiltered hints some are not.
+  The fault sweeps and the cycle histograms equal recounts. (`results/test_output.txt` predates this group.)
 * Materials sidecar (`forge.materials.v0`, `materials.hpp`, [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md)): the
   placeholder file exactly as atomforge writes it leaves Alpha-1 v1.1 unchanged. Sidecar values of Q_dielectric and the
   junction gap reach `analyze()`: T1_diel matches 2πf/Q to 1e-12 and E_J scales with the gap. The loss tangent becomes
@@ -383,7 +390,8 @@ See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on t
    flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
 3. For the streaming union-find decoder: a synthesis of the parallel-growth design to test the timing assumptions of
    its cost model, and its tail under bursts. For lattice surgery: routes with bends and a router for more than three
-   patches, a correlated decoder fast enough for real time, and a layout for the patches and their routing region.
+   patches, the correlated union-find decoder in streaming windows, and a layout for the patches and their routing
+   region.
 4. A herald of data-qubit leakage that does not leave a measure qubit leaked for a round (a second readout after the
    DQLR pulse), and a leakage prior in the detector error model for shots without heralds.
 5. Materials loop: atomforge → DFT for junction barriers, oxides and TLS defects. Loss tangents → Q → T1.

@@ -48,8 +48,8 @@ The next decoding items of Phase Gamma: herald weights derived from the leakage 
 factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never
 better than DQLR that dumps the leakage on a resolved difference); and an operation-count model of the streaming
 union-find decoder with two stated hardware cost models. The hardware part is a model: nothing was synthesised or run
-on an FPGA. At d = 7 and ten times Gamma-1's leakage the derived weights give 199 failures in 200,000 shots against 227
-for the fixed factors (3.4 standard errors, shot by shot) and 375 without heralds. In the operation-count model, at
+on an FPGA. At d = 7 and ten times Gamma-1's leakage the derived weights give 198 failures in 200,000 shots against 227
+for the fixed factors (3.5 standard errors, shot by shot) and 375 without heralds. In the operation-count model, at
 d = 7 and the chip's own noise with a 10-round window, a serial block-RAM decoder at 250 MHz keeps up on average, and
 the largest backlog seen in 50,000 shots was 1205 rounds; with parallel cluster growth it was 4.7 rounds (the largest
 values seen, not bounds). Runs on the same shots are compared shot by shot. Study: `examples/decoder_study2.cpp` ->
@@ -68,7 +68,7 @@ A leakage prior in the detector error model (`qpuforge qec --leak-prior`, off by
 causes, as edge probabilities, so that a shot without a herald is decoded with them in mind too. At ten times Gamma-1's
 leakage and with exact matching it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by
 15.2% at d = 5 when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of
-derived herald weights the figures are 2.8%, not resolved, 4.3% and 10.5%. At the chip's own leakage no change is
+derived herald weights the figures are 2.7%, not resolved, 4.2% and 10.4%. At the chip's own leakage no change is
 resolved at d = 3 and 5; d = 7 was not decoded there. Study: `examples/leak_prior_study.cpp` ->
 `results/leak_prior_study.{txt,json}`.
 
@@ -113,6 +113,21 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- Simultaneous CZs on neighbouring pairs with both gates simulated (issue #36 item 5), `spectator.hpp`:
+  `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
+  qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.
+  `SpectatorDrive` drives any element of a register, spectators can sit behind other spectators (`anchor` >= 2), and
+  `spectator_flux_line_drive` follows a flux-line tail in time. Bad input throws `std::invalid_argument`: fluxes that are
+  not finite, pulse times, steps or padding that are not lengths, a drive of more than 1e7 ns, elements without the
+  levels they need, frequencies that are not those of the two pairs or of the coupler, couplings or a pulse left unset,
+  two pulses on one element, a target CZ on a spectator that does not exist. The level checks also cover
+  `simulate_cz_spectators` and `carry_pulse`, which crashed on some of these inputs.
+- `cz_spectator_study --simultaneous` -> `results/cz_simultaneous.{txt,json}` (Alpha-1 v1.1, 38 overlapping pairs): the
+  crosstalk is below 9e-6 for 31 of them. For the 7 with Y's mover about 40 MHz above X's target it is 1.6e-5 to 3.7e-5
+  of leakage. In the one case scanned it moves by its own size, and can change sign, within +-10 MHz. No budget, cache
+  entry or CZ model version changes (`docs/design/cz-spectators.md`).
+- Test groups `cz_simultaneous` (64 checks) and `cz_simultaneous_chip` (4 checks, also labelled `slow`), label `pulse`,
+  both with the sanitizer reduced mode. The coverage job excludes `cz_simultaneous` (COVERAGE_EXCLUDE).
 - Tests for the q36 follow-ups (#85, refs #36), label `pulse`, on the Alpha-1 v1.1 pair 5-1 from the committed cache:
   group `cz_spectator_followups` (simultaneous CZ on the neighbouring pair 4-7, with spectator 4 following its own
   interaction flux; the flux-tail spectator effect on spectator 8, with the step error of a 1e-3 / 200 ns tail from
@@ -560,7 +575,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   comparison with its paired standard error.
 - `examples/decoder_study2.cpp` and `results/decoder_study2.{txt,json}`; `docs/design/derived-herald-weights.md`,
   `data-leakage-herald.md`, `streaming-union-find-fpga.md`.
-- Tests: groups `herald_weights` (8 checks), `dqlr_herald` (7) and `stream_ops` (6), label `qec`: 21 checks. The
+- Tests: groups `herald_weights` (13 checks), `dqlr_herald` (16) and `stream_ops` (6), label `qec`: 35 checks. The
   thread-count determinism digest also covers the herald model, derived weights through the batch and the streaming
   decoder, DQLR with heralding, the operation profile, and the per-shot records of two runs. CLI guards for the two new
   options, and `cli_herald_stream` (below).
@@ -612,6 +627,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   names the window that commits an edge. With offset 0 and one-bit edges nothing changes.
 
 ### Fixed
+- `carry_pulse` moves a pulse with a negative interaction flux by the mirror image of the positive pulse's shift; it was
+  moved the wrong way. `carry_pulse` and `spectator_cz_crossing` refuse `max_excitations` of 1 to 3, which leaves out
+  states that dress the |11>-|20> crossing (at 2 and 3 the shift is about 20% too small). No committed number uses either.
 - A model formed from measured data kept parts of the design's report. `model_from_measurement` put the measured values
   in place but left the summary (mean T1, T2 and gate errors, largest idle ZZ) at the design's, and with it T2 where
   only T1 was measured and a gate error where only its parts were. In the truth report of `synthesize_characterisation`
@@ -636,6 +654,20 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   and the Alpha-1 v1.1 review's "max 4.5" is taken from the calibrations themselves. Two `flux_line` checks (23 in the
   group; one with a pair that has no coupler, which is not calibrated and still counts), and `surgery_routing`'s chip
   account for two adjacent d = 5 patches now calibrates as the study does (one check).
+- Derived herald weights (`HeraldSpec::derived`): two probabilities of the leakage chain did not match the frame
+  sampler. `frame_detail::leak_chain` counted the Z that a leaked qubit puts on its CZ partner also when the leakage
+  moves to that partner. The partner is then leaked, and its Pauli frame is not read again before it is reset or
+  randomised, so that Z has no effect; it now belongs to the branch in which the leakage stays, as in `leak_faults` and
+  `leak_events`. And the heralded readout is now an assignment, as in the sampler. Its own flip is certain when its
+  noiseless value is 0; it was diluted by consequences that the assignment overrides, that Z among them. A consequence
+  that would flip the heralded bit in a circuit without leakage is placed without that flip: the detectors that list
+  the bit an odd number of times are toggled in its signature (`LeakChain::Consequence::replaced`;
+  `HeraldModel::unmoved_mass` counts those that then have no graph edge and stay where they were). The derived weights
+  change, and with them `results/decoder_study2.{txt,json}` and `results/leak_prior_study.{txt,json}` (regenerated; the
+  runs without heralds and with the fixed factors are unchanged). `decoder_study2` also writes `model_unmoved_mass`.
+  Test group `herald_weights` has 13 checks (5 new) and `dqlr_herald` 16 (9 new): the chain on a circuit with known
+  answers, the heralded readout against the sampler, detectors that list a bit more than once, and the chain summed
+  over all readouts against `leak_faults`.
 - CI: `coverage (gcc)` is kept under its 60-minute job timeout. On CI the job's ctest started the tests strictly one
   after another although it passed `-j$(nproc)`, so on a slow runner the Test step alone took about 57 minutes and the
   job was cancelled at the cap (#94 `ecdcb2f`, #97 `7090098`); #95 `eb402fb` took 49 minutes. The six slowest tests

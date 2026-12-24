@@ -43,25 +43,68 @@ struct Circuit {
     void reset(int q) { gates.push_back({Op::RESET, {q}, {}, 0, -1, "reset"}); }
 };
 
+// Throws std::runtime_error if a gate does not fit its circuit: an op takes a fixed number of qubits (a barrier any number),
+// which are different qubits of the circuit, a measurement writes a classical bit of the circuit, and angles and matrices
+// are finite.
+inline void check_circuit(const Circuit& C) {
+    if (C.n < 0 || C.nclbits < 0) throw std::runtime_error("circuit: a negative number of qubits or classical bits");
+    const auto finite = [](const cplx& z) { return std::isfinite(z.real()) && std::isfinite(z.imag()); };
+    for (const auto& g : C.gates) {
+        const auto refuse = [&](const std::string& what) { throw std::runtime_error("circuit: gate '" + g.name + "' " + what); };
+        const auto of = [](int k, int n) { return std::to_string(k) + ", the circuit has " + std::to_string(n) + " (numbered from 0)"; };
+        std::size_t need = 1;
+        switch (g.op) {
+        case Op::CX: case Op::CZ: case Op::SWAP: case Op::CP: need = 2; break;
+        case Op::CCX: need = 3; break;
+        case Op::BARRIER: need = g.q.size(); break;
+        default: break;
+        }
+        if (g.q.size() != need) refuse("takes " + std::to_string(need) + (need == 1 ? " qubit" : " qubits") + ", got " + std::to_string(g.q.size()));
+        for (std::size_t i = 0; i < need; ++i) {
+            if (g.q[i] < 0 || g.q[i] >= C.n) refuse("acts on qubit " + of(g.q[i], C.n));
+            for (std::size_t j = 0; j < i; ++j) if (g.q[i] == g.q[j]) refuse("acts on qubit " + std::to_string(g.q[i]) + " twice");
+        }
+        if (g.op == Op::MEASURE && (g.cbit < 0 || g.cbit >= C.nclbits)) refuse("writes classical bit " + of(g.cbit, C.nclbits));
+        if (!std::isfinite(g.theta) || !finite(g.u.a) || !finite(g.u.b) || !finite(g.u.c) || !finite(g.u.d)) refuse("has an angle or a matrix that is not finite");
+    }
+}
+
 // ------------------------------------------------------------------ OpenQASM 2.0 (common subset)
 namespace qasm_detail {
-struct Expr {   // tiny recursive-descent evaluator: numbers, pi, + - * / ^, parentheses, unary minus
-    const std::string& s; std::size_t i{0};
-    explicit Expr(const std::string& str) : s(str) {}
+// A piece of the file as a message quotes it: on one line, control characters as '?', cut to 80 characters.
+inline std::string shown(const std::string& x) {
+    std::string text;
+    for (char c : x) {
+        if (!std::isspace(static_cast<unsigned char>(c))) text += std::iscntrl(static_cast<unsigned char>(c)) ? '?' : c;
+        else if (!text.empty() && text.back() != ' ') text += ' ';
+    }
+    return text.size() > 80 ? text.substr(0, 77) + "..." : text;
+}
+// Refuses the statement st: the message ends with its text. A statement over several lines is most often two that lack a ';'.
+[[noreturn]] inline void refuse(const std::string& why, const std::string& st) {
+    throw std::runtime_error("qasm: " + why + " in '" + shown(st) + "'" + (st.find_first_of("\r\n") == std::string::npos ? "" : " (a ';' missing?)"));
+}
+struct Expr {   // tiny recursive-descent evaluator of a parameter of the statement st: numbers, pi, + - * / ^, parentheses, unary minus
+    const std::string& s; const std::string& st; std::size_t i{0};
+    Expr(const std::string& parameter, const std::string& statement) : s(parameter), st(statement) {
+        if (s.size() > 1000) refuse("parameter longer than 1000 characters", st);
+    }
+    [[noreturn]] void bad() const { refuse("cannot read the parameter '" + shown(s) + "'", st); }
     void ws() { while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i; }
-    double parse() { double v = sum(); ws(); if (i != s.size()) throw std::runtime_error("qasm: bad expression '" + s + "'"); return v; }
+    double parse() { double v = sum(); ws(); if (i != s.size()) bad(); return v; }
     double sum() { double v = prod(); for (;;) { ws(); if (i < s.size() && s[i] == '+') { ++i; v += prod(); } else if (i < s.size() && s[i] == '-') { ++i; v -= prod(); } else return v; } }
-    double prod() { double v = power(); for (;;) { ws(); if (i < s.size() && s[i] == '*') { ++i; v *= power(); } else if (i < s.size() && s[i] == '/') { ++i; v /= power(); } else return v; } }
-    double power() { double v = unary(); ws(); if (i < s.size() && s[i] == '^') { ++i; v = std::pow(v, power()); } return v; }
-    double unary() { ws(); if (i < s.size() && s[i] == '-') { ++i; return -unary(); } if (i < s.size() && s[i] == '+') { ++i; return unary(); } return atom(); }
+    double prod() { double v = unary(); for (;;) { ws(); if (i < s.size() && s[i] == '*') { ++i; v *= unary(); } else if (i < s.size() && s[i] == '/') { ++i; v /= unary(); } else return v; } }
+    double unary() { ws(); if (i < s.size() && s[i] == '-') { ++i; return -unary(); } if (i < s.size() && s[i] == '+') { ++i; return unary(); } return power(); }   // -a^b is -(a^b)
+    double power() { double v = atom(); ws(); if (i < s.size() && s[i] == '^') { ++i; v = std::pow(v, unary()); } return v; }   // a^b^c is a^(b^c), and b can have a sign
     double atom() {
         ws();
-        if (i < s.size() && s[i] == '(') { ++i; double v = sum(); ws(); if (i >= s.size() || s[i] != ')') throw std::runtime_error("qasm: missing )"); ++i; return v; }
+        if (i < s.size() && s[i] == '(') { ++i; double v = sum(); ws(); if (i >= s.size() || s[i] != ')') bad(); ++i; return v; }
         if (s.compare(i, 2, "pi") == 0) { i += 2; return PI; }
-        const char* st = s.c_str() + i; char* en = nullptr;
-        const double v = std::strtod(st, &en);
-        if (en == st) throw std::runtime_error("qasm: bad number in '" + s + "'");
-        i += std::size_t(en - st);
+        const char* from = s.c_str() + i; char* to = nullptr;
+        const double v = std::strtod(from, &to);
+        const std::string number(from, std::size_t(to - from));
+        if (number.empty() || number.find_first_of("xXnN") != std::string::npos) bad();   // strtod also reads 0x10, nan and inf
+        i += number.size();
         return v;
     }
 };
@@ -77,83 +120,156 @@ inline std::vector<std::string> split(const std::string& x, char sep) {
         if (c == '(') ++depth; else if (c == ')') --depth;
         if (c == sep && depth == 0) { out.push_back(trim(cur)); cur.clear(); } else cur += c;
     }
-    if (!trim(cur).empty()) out.push_back(trim(cur));
+    if (!trim(cur).empty() || !out.empty()) out.push_back(trim(cur));   // "a," has a second, empty part
     return out;
+}
+// The letters, digits and underscores that x starts with.
+inline std::string leading_word(const std::string& x) {
+    std::size_t k = 0;
+    while (k < x.size() && (std::isalnum(static_cast<unsigned char>(x[k])) || x[k] == '_')) ++k;
+    return x.substr(0, k);
+}
+// The number of "name[number]", with the '[' at lb: digits, white space around them, and nothing after the ']'. -1 if it is
+// anything else; a number of more than nine digits is larger than every register.
+inline int bracketed(const std::string& x, std::size_t lb) {
+    const auto rb = x.find(']', lb);
+    if (rb == std::string::npos || rb + 1 != x.size()) return -1;
+    const std::string num = trim(x.substr(lb + 1, rb - lb - 1));
+    if (num.empty() || num.find_first_not_of("0123456789") != std::string::npos) return -1;
+    return num.size() > 9 ? 1000000000 : std::stoi(num);
+}
+// The gates that the reader knows, with the qubits and parameters that each takes; nullptr for any other name.
+struct GateShape { const char* name; int qubits, params; };
+inline const GateShape* gate_shape(const std::string& name) {
+    static const GateShape shapes[] = {
+        {"id", 1, 0}, {"i", 1, 0}, {"x", 1, 0}, {"y", 1, 0}, {"z", 1, 0}, {"h", 1, 0}, {"s", 1, 0}, {"sdg", 1, 0}, {"t", 1, 0}, {"tdg", 1, 0},
+        {"sx", 1, 0}, {"sxdg", 1, 0}, {"rx", 1, 1}, {"ry", 1, 1}, {"rz", 1, 1}, {"p", 1, 1}, {"u1", 1, 1}, {"u2", 1, 2}, {"u3", 1, 3}, {"u", 1, 3},
+        {"U", 1, 3}, {"cx", 2, 0}, {"CX", 2, 0}, {"cz", 2, 0}, {"swap", 2, 0}, {"cp", 2, 1}, {"cu1", 2, 1}, {"ccx", 3, 0}};
+    for (const auto& s : shapes) if (name == s.name) return &s;
+    return nullptr;
 }
 } // namespace qasm_detail
 
+// Reads a subset of OpenQASM 2.0: the header (may be left out), include "qelib1.inc" (skipped: its gates are built in), qreg,
+// creg, the gates of qasm_detail::gate_shape (id makes no gate and takes no time), measure, reset, barrier (which the
+// compiler ignores) and // comments. Parameters are numbers and pi with + - * / ^ and parentheses, no functions. Anything
+// else, and a statement that cannot be read in full, is refused: std::runtime_error with the text of the statement.
 inline Circuit parse_qasm(const std::string& text) {
     using namespace qasm_detail;
+    constexpr int kMaxBits = 1000000;             // per kind, all registers together
+    constexpr std::size_t kMaxGates = 10000000;   // before a statement, which adds at most kMaxBits
     Circuit C; C.name = "qasm";
     std::map<std::string, std::pair<int, int>> qregs, cregs;   // name -> (offset, size)
-    // strip comments
+    // strip a byte-order mark and the comments, which end with the line (LF, CR LF or CR)
     std::string src;
-    {
-        std::istringstream in(text); std::string line;
-        while (std::getline(in, line)) { const auto p = line.find("//"); src += (p == std::string::npos ? line : line.substr(0, p)) + "\n"; }
+    bool comment = false;
+    for (std::size_t k = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; k < text.size(); ++k) {
+        if (text[k] == '\n' || text[k] == '\r') comment = false;
+        else if (text.compare(k, 2, "//") == 0) comment = true;
+        if (!comment) src += text[k];
     }
+    std::string st;   // the current statement
     auto resolve = [&](const std::string& arg, const std::map<std::string, std::pair<int, int>>& regs) -> std::vector<int> {
         const auto lb = arg.find('[');
         const std::string name = trim(arg.substr(0, lb));
         auto it = regs.find(name);
-        if (it == regs.end()) throw std::runtime_error("qasm: unknown register '" + name + "'");
+        if (it == regs.end()) {
+            if (name.empty()) refuse("empty operand", st);
+            if (qregs.count(name) + cregs.count(name) > 0) refuse("'" + name + "' is a " + (&regs == &qregs ? "classical" : "quantum") + " register,", st);
+            refuse("unknown register '" + shown(name) + "'", st);
+        }
         if (lb == std::string::npos) { std::vector<int> v; for (int k = 0; k < it->second.second; ++k) v.push_back(it->second.first + k); return v; }
-        const int idx = std::stoi(arg.substr(lb + 1, arg.find(']') - lb - 1));
-        if (idx >= it->second.second) throw std::runtime_error("qasm: index out of range in " + arg);
+        const int idx = bracketed(arg, lb);
+        if (idx < 0) refuse("'" + shown(arg) + "' is not name[number]", st);
+        if (idx >= it->second.second) refuse("index out of range: " + shown(arg), st);
         return {it->second.first + idx};
     };
     std::size_t start = 0;
     while (true) {
         const auto semi = src.find(';', start);
-        if (semi == std::string::npos) break;
-        std::string st = trim(src.substr(start, semi - start));
+        st = trim(src.substr(start, semi == std::string::npos ? semi : semi - start));
+        if (semi == std::string::npos) {
+            if (!st.empty()) throw std::runtime_error("qasm: missing ';' after the last statement, '" + shown(st) + "'");
+            break;
+        }
         start = semi + 1;
         if (st.empty()) continue;
-        if (st.rfind("OPENQASM", 0) == 0 || st.rfind("include", 0) == 0) continue;
-        if (st.rfind("qreg", 0) == 0 || st.rfind("creg", 0) == 0) {
-            const bool isq = st[0] == 'q';
-            const std::string body = trim(st.substr(4));
-            const auto lb = body.find('[');
-            const std::string nm = trim(body.substr(0, lb));
-            const int sz = std::stoi(body.substr(lb + 1, body.find(']') - lb - 1));
-            if (isq) { qregs[nm] = {C.n, sz}; C.n += sz; } else { cregs[nm] = {C.nclbits, sz}; C.nclbits += sz; }
+        if (C.gates.size() > kMaxGates) refuse("more than " + std::to_string(kMaxGates) + " gates before the statement,", st);
+        const std::string name = leading_word(st), body = trim(st.substr(name.size()));
+        if (name == "OPENQASM") {
+            if (body != "2.0") refuse("expected OPENQASM 2.0", st);
             continue;
         }
-        if (st.rfind("measure", 0) == 0) {
-            const std::string body = trim(st.substr(7));
+        if (name == "include") {
+            if (body != "\"qelib1.inc\"") refuse("expected include \"qelib1.inc\" (no other file is read)", st);
+            continue;
+        }
+        if (name == "qreg" || name == "creg") {
+            const bool isq = name == "qreg";
+            const auto lb = body.find('[');
+            const std::string nm = trim(body.substr(0, lb));
+            const int sz = lb == std::string::npos ? -1 : bracketed(body, lb);
+            int& total = isq ? C.n : C.nclbits;
+            if (nm.empty() || leading_word(nm) != nm || sz < 0) refuse("expected name[size]", st);
+            if (sz == 0) refuse("a register has at least one bit,", st);
+            if (qregs.count(nm) || cregs.count(nm)) refuse("second register with the name '" + nm + "'", st);
+            if (sz > kMaxBits - total) refuse("more than " + std::to_string(kMaxBits) + (isq ? " qubits" : " classical bits") + " in all,", st);
+            (isq ? qregs : cregs)[nm] = {total, sz};
+            total += sz;
+            continue;
+        }
+        if (name == "measure") {
             const auto arrow = body.find("->");
+            if (arrow == std::string::npos) refuse("expected measure qubit -> bit", st);
             const auto qs = resolve(trim(body.substr(0, arrow)), qregs);
             const auto cs = resolve(trim(body.substr(arrow + 2)), cregs);
-            if (qs.size() != cs.size()) throw std::runtime_error("qasm: measure size mismatch");
+            if (qs.size() != cs.size()) refuse("registers of different sizes", st);
             for (std::size_t k = 0; k < qs.size(); ++k) C.gates.push_back({Op::MEASURE, {qs[k]}, {}, 0, cs[k], "measure"});
             continue;
         }
-        if (st.rfind("barrier", 0) == 0) { C.gates.push_back({Op::BARRIER, {}, {}, 0, -1, "barrier"}); continue; }
-        if (st.rfind("reset", 0) == 0) {
-            for (int q : resolve(trim(st.substr(5)), qregs)) C.gates.push_back({Op::RESET, {q}, {}, 0, -1, "reset"});
+        if (name == "barrier") {
+            for (const auto& a : split(body, ',')) (void)resolve(a, qregs);
+            C.gates.push_back({Op::BARRIER, {}, {}, 0, -1, "barrier"});
             continue;
         }
-        if (st.rfind("if", 0) == 0 || st.rfind("gate", 0) == 0)
-            throw std::runtime_error("qasm: '" + st.substr(0, st.find(' ')) + "' not supported yet");
+        if (name == "reset") {
+            for (int q : resolve(body, qregs)) C.gates.push_back({Op::RESET, {q}, {}, 0, -1, "reset"});
+            continue;
+        }
+        if (name == "if" || name == "gate" || name == "opaque") refuse("'" + name + "' is not supported yet,", st);
         // gate statement: name[(params)] args
-        std::size_t k = 0;
-        while (k < st.size() && (std::isalnum(static_cast<unsigned char>(st[k])) || st[k] == '_')) ++k;
-        std::string name = st.substr(0, k);
-        std::vector<double> params;
-        std::string rest = trim(st.substr(k));
+        const GateShape* shape = gate_shape(name);
+        if (!shape) refuse("unsupported gate '" + name + "'", st);
+        std::vector<std::string> given;
+        std::string rest = body;
         if (!rest.empty() && rest[0] == '(') {
             int depth = 0; std::size_t e = 0;
             for (; e < rest.size(); ++e) { if (rest[e] == '(') ++depth; else if (rest[e] == ')' && --depth == 0) break; }
-            for (const auto& p : split(rest.substr(1, e - 1), ',')) params.push_back(Expr(p).parse());
+            if (e == rest.size()) refuse("missing )", st);
+            given = split(rest.substr(1, e - 1), ',');
             rest = trim(rest.substr(e + 1));
         }
+        const auto operands = split(rest, ',');
+        const auto count = [](int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); };
+        if (int(given.size()) != shape->params) refuse(name + " takes " + count(shape->params, "parameter") + ", got " + std::to_string(given.size()), st);
+        if (int(operands.size()) != shape->qubits) refuse(name + " takes " + count(shape->qubits, "qubit") + ", got " + std::to_string(operands.size()), st);
+        std::vector<double> params;
+        for (const auto& p : given) {
+            params.push_back(Expr(p, st).parse());
+            if (!std::isfinite(params.back())) refuse("parameter '" + shown(p) + "' is not a finite number", st);
+        }
         std::vector<std::vector<int>> args;
-        for (const auto& a : split(rest, ',')) args.push_back(resolve(a, qregs));
-        std::size_t width = 1;
-        for (auto& a : args) width = std::max(width, a.size());
-        for (std::size_t w = 0; w < width; ++w) {
+        std::size_t width = 0;   // of the whole registers among the operands, which have one size; 0 if there is none
+        for (const auto& a : operands) {
+            args.push_back(resolve(a, qregs));
+            if (a.find('[') != std::string::npos) continue;
+            if (width != 0 && args.back().size() != width) refuse("registers of different sizes", st);
+            width = args.back().size();
+        }
+        for (std::size_t w = 0; w < std::max<std::size_t>(width, 1); ++w) {
             auto A = [&](int i) { return args[i].size() == 1 ? args[i][0] : args[i][w]; };
-            auto P = [&](int i) { if (int(params.size()) <= i) throw std::runtime_error("qasm: missing parameter for " + name); return params[i]; };
+            auto P = [&](int i) { return params[i]; };
+            for (int i = 1; i < shape->qubits; ++i) for (int j = 0; j < i; ++j) if (A(i) == A(j)) refuse("one qubit twice", st);
             using namespace gates;
             if (name == "id" || name == "i") continue;
             else if (name == "x") C.u(A(0), X(), "x");
@@ -177,17 +293,19 @@ inline Circuit parse_qasm(const std::string& text) {
             else if (name == "swap") C.swap(A(0), A(1));
             else if (name == "cp" || name == "cu1") C.cp(A(0), A(1), P(0));
             else if (name == "ccx") C.gates.push_back({Op::CCX, {A(0), A(1), A(2)}, {}, 0, -1, "ccx"});
-            else throw std::runtime_error("qasm: unsupported gate '" + name + "'");
+            else refuse("unsupported gate '" + name + "'", st);
         }
     }
-    C.nclbits = std::max(C.nclbits, 0);
+    if (C.n == 0) throw std::runtime_error("qasm: the program declares no qubits");
     return C;
 }
 inline Circuit load_qasm(const std::string& path) {
     std::ifstream f(path);
     if (!f) throw std::runtime_error("cannot open " + path);
-    std::stringstream ss; ss << f.rdbuf();
-    Circuit c = parse_qasm(ss.str());
+    std::string text;
+    for (char c; f.get(c);) text += c;
+    if (f.bad()) throw std::runtime_error("cannot read " + path);   // a directory, for example
+    Circuit c = parse_qasm(text);
     c.name = path;
     return c;
 }
@@ -207,7 +325,7 @@ inline Circuit qft(int n) {
     for (int i = 0; i < n; ++i) C.u(i, gates::RY(0.3 + 0.7 * i), "ry");
     for (int j = n - 1; j >= 0; --j) {
         C.h(j);
-        for (int k = j - 1; k >= 0; --k) C.cp(k, j, PI / double(1 << (j - k)));
+        for (int k = j - 1; k >= 0; --k) C.cp(k, j, std::ldexp(PI, k - j));   // pi / 2^(j - k)
     }
     for (int i = 0; i < n / 2; ++i) C.swap(i, n - 1 - i);
     C.measure_all();
@@ -219,7 +337,7 @@ inline Circuit bernstein_vazirani(int n, unsigned long long secret) {
     Circuit C; C.n = n + 1; C.name = "BV-" + std::to_string(n);
     C.x(n); C.h(n);
     for (int i = 0; i < n; ++i) C.h(i);
-    for (int i = 0; i < n; ++i) if ((secret >> i) & 1ULL) C.cx(i, n);
+    for (int i = 0; i < std::min(n, 64); ++i) if ((secret >> i) & 1ULL) C.cx(i, n);
     for (int i = 0; i < n; ++i) C.h(i);
     for (int i = 0; i < n; ++i) C.measure(i, i);
     return C;
@@ -230,6 +348,8 @@ inline std::vector<std::vector<std::pair<int, int>>> edge_layers(const std::vect
     std::vector<std::vector<std::pair<int, int>>> layers;
     std::vector<std::vector<int>> used;   // per layer, per qubit
     for (auto e : edges) {
+        if (e.first < 0 || e.first >= nq || e.second < 0 || e.second >= nq || e.first == e.second)
+            throw std::runtime_error("edge_layers: edge " + std::to_string(e.first) + "-" + std::to_string(e.second) + " does not join two of " + std::to_string(nq) + " qubits");
         std::size_t L = 0;
         for (; L < layers.size(); ++L) if (!used[L][e.first] && !used[L][e.second]) break;
         if (L == layers.size()) { layers.emplace_back(); used.emplace_back(nq, 0); }

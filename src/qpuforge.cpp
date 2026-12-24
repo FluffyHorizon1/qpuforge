@@ -62,8 +62,9 @@ static const UsageBlock kUsageCommands[] = {
      "                injected per shot and detected by a sliding-window veto (residual floor, discard fraction);\n"
      "                --decoder legacy reproduces the pre-v0.4 decoder (greedy above 22 defects) on the same syndromes;\n"
      "                --decoder uf-stream: union-find over a sliding window of --window rounds (6), committing --commit (3);\n"
-     "                --decoder uf-parallel: parallel windows, each committing --commit rounds (3) with --buffer rounds (3)\n"
-     "                on both sides, and seams of --gap rounds (3) between them, decoded once their neighbours are done;\n"
+     "                --decoder uf-parallel: parallel windows, each committing --commit rounds with --buffer rounds on both\n"
+     "                sides, and seams of --gap rounds between them, decoded once their neighbours are done (each the code\n"
+     "                distance by default);\n"
      "                --herald: 3-state readout heralds leaked measure qubits; decoded with and without them, both by\n"
      "                the chosen decoder; --herald-weights derived takes the edge weights from the leakage model\n"
      "                instead of the fixed factors; --dqlr-herald (with --leakage-removal lrr+dqlr): the removal pulse\n"
@@ -873,7 +874,7 @@ static int cmd_qec(const Args& a) {
             std::printf("  window %lld rounds, committing %lld per step\n", a.integer("--window", 6), a.integer("--commit", 3));
         if (dsel == "uf-parallel")
             std::printf("  first-layer windows commit %lld rounds with %lld-round buffers on both sides; seams of %lld rounds\n",
-                        a.integer("--commit", 3), a.integer("--buffer", 3), a.integer("--gap", 3));
+                        a.integer("--commit", D.surface_d), a.integer("--buffer", D.surface_d), a.integer("--gap", D.surface_d));
     }
     const bool herald = a.flag("--herald");
     if (herald) {
@@ -925,7 +926,7 @@ static int cmd_qec(const Args& a) {
                     return std::make_unique<StreamingUnionFind>(int(S.exp.detectors.size()), S.dem.edges, S.exp.detector_round,
                                                                 int(a.integer("--window", 6)), int(a.integer("--commit", 3)));
                 if (a.text("--decoder", "exact") == "uf-parallel") {
-                    const ParallelWindows pw{int(a.integer("--commit", 3)), int(a.integer("--buffer", 3)), int(a.integer("--gap", 3))};
+                    const ParallelWindows pw{int(a.integer("--commit", D.surface_d)), int(a.integer("--buffer", D.surface_d)), int(a.integer("--gap", D.surface_d))};
                     return std::make_unique<StreamingUnionFind>(int(S.exp.detectors.size()), S.dem.edges, S.exp.detector_round, pw);
                 }
                 return nullptr;
@@ -1189,7 +1190,7 @@ static const std::vector<Command>& commands() {
          with_materials({int_list("--rounds", 1), integer("--shots", 1, std::numeric_limits<long>::max()), seed("--seed"),
           choice("--basis", "Z|X|both|z|x"), integer("--statevector", 0), choice_list("--off", kNoiseSources),
           choice("--decoder", "exact|uf|union-find|uf-stream|uf-parallel|legacy|greedy"), integer("--window", 2), integer("--commit", 1),
-          integer("--buffer", 1), integer("--gap", 1),
+          integer("--buffer", 1, 1000000), integer("--gap", 1, 1000000),
           choice("--leakage-removal", "lrr|dqlr|lrr+dqlr|none"),
           text("--cache"), flag("--herald"), real("--herald-fidelity", 0, 1), real("--herald-false", 0, 1),
           real("--herald-factor", 0, 1), choice("--herald-rule", "footprint|detector"),

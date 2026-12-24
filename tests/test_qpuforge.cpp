@@ -13,7 +13,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <set>
@@ -3165,10 +3167,21 @@ static void test_stream_ops() {
 // ---------------------------------------------------------------- Phase Gamma: parallel-window union-find, decoder units
 static void test_parallel_windows() {
     std::puts("[parallel windows] sandwich layout of the streaming union-find: layout, clearing, accuracy against batch; list schedule on K decoder units");
+    // each chip's device report and noise model, built once per distance: analyze() dominates the group's run time
+    struct SurfaceChip { ChipDesign D; ChipReport R; NoiseModel nm; };
+    std::map<int, SurfaceChip> chips;
+    auto chip = [&](int d) -> const SurfaceChip& {
+        auto it = chips.find(d);
+        if (it == chips.end()) {
+            SurfaceChip c; c.D = surface_chip(d); c.R = analyze(c.D); c.nm = noise_model(c.D, c.R);
+            it = chips.emplace(d, std::move(c)).first;
+        }
+        return it->second;
+    };
     // 1. the layout: first-layer windows open on both sides around their commit regions, seams between them; the commit
     //    regions partition the rounds
     {
-        const auto D = surface_chip(3); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto& D = chip(3).D; const auto& R = chip(3).R; const auto& nm = chip(3).nm;
         long layouts = 0, bad = 0, throws = 0;
         for (int rounds : {1, 5, 9, 14}) {
             const auto M = prepare_memory(D, R, nm, rounds);
@@ -3205,12 +3218,43 @@ static void test_parallel_windows() {
         std::printf("  %ld layouts (1 to 14 rounds; commit 1-20, buffer 1-4, gap 1-3 rounds): %ld with a wrong window, dependency, commit partition or an edge not committed exactly once; "
                     "%ld of 12 empty commit, buffer or gap refused\n", layouts, bad, throws);
         CHECK(bad == 0 && throws == 12, "parallel-window layout: %ld wrong layouts, %ld of 12 bad parameters refused", bad, throws);
+        // the window graphs, rebuilt from the detector error model by the documented rules: a first-layer window ties an
+        // edge that leaves it, into the past or the future, to its boundary vertex; a seam drops it. Parallel edges between
+        // the same two vertices are one window edge.
+        long graphs = 0, graph_bad = 0;
+        for (int d : {3, 5})
+            for (int rounds : {5, 9}) {
+                const auto& Dd = chip(d).D; const auto& Rd = chip(d).R; const auto& nmd = chip(d).nm;
+                const auto M = prepare_memory(Dd, Rd, nmd, rounds);
+                const auto& rd = M.exp.detector_round;
+                const int nd = int(M.exp.detectors.size());
+                for (const ParallelWindows& p : {ParallelWindows{1, 1, 1}, ParallelWindows{2, 2, 2}, ParallelWindows{3, 1, 2}}) {
+                    const StreamingUnionFind S(nd, M.dem.edges, rd, p);
+                    for (int i = 0; i < S.n_windows(); ++i) {
+                        auto in = [&](int v) { return v >= 0 && rd[std::size_t(v)] >= S.window_first(i) && rd[std::size_t(v)] < S.window_end(i); };
+                        std::set<std::pair<int, int>> E;
+                        int nv = 0; for (int v = 0; v < nd; ++v) nv += in(v);
+                        for (const auto& e : M.dem.edges) {
+                            const bool ia = in(e.a), ib = in(e.b);
+                            if (ia && ib) E.insert({std::min(e.a, e.b), std::max(e.a, e.b)});
+                            else if (ia || ib) {
+                                const int v = ia ? e.a : e.b, o = ia ? e.b : e.a;
+                                if (o < 0 || S.first_layer(i)) E.insert({v, -1});   // the spatial boundary always; a time boundary only if open
+                            }
+                        }
+                        ++graphs; graph_bad += S.window_vertices(i) != nv || S.window_edges(i) != int(E.size());
+                    }
+                }
+            }
+        std::printf("  %ld window graphs (d = 3, 5; 5 and 9 rounds; commit/buffer/gap 1/1/1, 2/2/2, 3/1/2) rebuilt from the detector error model: %ld differ\n",
+                    graphs, graph_bad);
+        CHECK(graph_bad == 0, "parallel-window graphs: %ld of %ld differ from the graph rebuilt by the open and closed time-boundary rules", graph_bad, graphs);
     }
     // 2. corrections clear the syndrome; single faults the batch decoder gets right are decoded right
     long syndromes = 0, uncleared = 0, singles = 0, single_wrong = 0, committed_twice = 0;
     double p_wrong = 0, p_all = 0;
     for (int d : {3, 5}) {
-        const auto D = surface_chip(d); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto& D = chip(d).D; const auto& R = chip(d).R; const auto& nm = chip(d).nm;
         const auto M = prepare_memory(D, R, nm, 9);
         const int nd = int(M.exp.detectors.size());
         const auto faults = enumerate_faults(M.frame, M.exp);
@@ -3232,7 +3276,7 @@ static void test_parallel_windows() {
                 S.decode(def, ss);
                 std::fill(got.begin(), got.end(), 0);
                 for (auto [a, b] : ss.committed) { got[std::size_t(a)] ^= 1; if (b >= 0) got[std::size_t(b)] ^= 1; }
-                ++syndromes; if (got != on) ++uncleared;
+                ++syndromes; if (got != on || ss.residual != 0) ++uncleared;
                 auto edges_done = ss.committed;   // no edge may be committed twice (the two commits would cancel in the syndrome)
                 for (auto& e : edges_done) if (e.second >= 0 && e.second < e.first) std::swap(e.first, e.second);
                 std::sort(edges_done.begin(), edges_done.end());
@@ -3253,7 +3297,7 @@ static void test_parallel_windows() {
           uncleared, single_wrong, p_wrong / std::max(p_all, 1e-300));
     // 3. logical error against batch union-find on the same syndromes (d = 5, 15 rounds), and one window = batch
     {
-        const auto D = surface_chip(5); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto& D = chip(5).D; const auto& R = chip(5).R; const auto& nm = chip(5).nm;
         const auto M = prepare_memory(D, R, nm, 15);
         const int nd = int(M.exp.detectors.size());
         const long shots = 30000;
@@ -3291,7 +3335,12 @@ static void test_parallel_windows() {
         const std::vector<std::pair<int, int>> dep{{-1, -1}, {-1, -1}, {-1, -1}, {0, 1}, {1, 2}};
         LS.run(arr, cost, dep, 1); const auto f1 = LS.finish;
         LS.run(arr, cost, dep, 2); const auto f2 = LS.finish;
-        const bool example = f1 == std::vector<double>{9, 14, 19, 21, 23} && f2 == std::vector<double>{9, 13, 15, 15, 17};
+        // two seams released together by the window they both wait for: the earlier job starts first; and jobs released
+        // while the unit is busy start in order of release, not shortest first
+        LS.run({0, 0, 0}, {10, 5, 1}, {{-1, -1}, {0, -1}, {0, -1}}, 1); const auto f3 = LS.finish;
+        LS.run({0, 1, 2}, {10, 5, 1}, {{-1, -1}, {-1, -1}, {-1, -1}}, 1); const auto f4 = LS.finish;
+        const bool example = f1 == std::vector<double>{9, 14, 19, 21, 23} && f2 == std::vector<double>{9, 13, 15, 15, 17} &&
+                             f3 == std::vector<double>{10, 15, 16} && f4 == std::vector<double>{10, 15, 16};
         // one unit, a chain: the single-queue recurrence; more units cannot help a chain
         Xoshiro256 rng(5);
         long chain_bad = 0, rule_bad = 0, jobs = 0;
@@ -3336,7 +3385,7 @@ static void test_parallel_windows() {
         int refused = 0;
         try { LS.run({0, 1}, {1, 1}, {{-1, -1}, {1, -1}}, 1); } catch (const std::runtime_error&) { ++refused; }
         try { LS.run({0}, {1}, {{-1, -1}}, 0); } catch (const std::runtime_error&) { ++refused; }
-        std::printf("  list schedule: worked example (3 windows and 2 seams on 1 and 2 units) %s; 200 chains: %ld differ from the single-queue recurrence "
+        std::printf("  list schedule: worked example (3 windows and 2 seams on 1 and 2 units; tied and queued releases) %s; 200 chains: %ld differ from the single-queue recurrence "
                     "or change with 3 units; %ld scheduled jobs (random dependencies, 1-4 units): %ld break a rule; %d of 2 bad inputs refused\n",
                     example ? "as computed by hand" : "WRONG", chain_bad, jobs, rule_bad, refused);
         CHECK(example && chain_bad == 0 && rule_bad == 0 && refused == 2, "list schedule: example %d, %ld chains wrong, %ld rule breaks, %d refusals",
@@ -3352,7 +3401,7 @@ static void test_parallel_windows() {
     // 5. the profile runner with several units: it decodes the syndromes of run_memory_frame with the same decoder; every
     //    window, round and shot is counted once per schedule; a chain does not speed up with more units; parallel windows do
     {
-        const auto D = surface_chip(5); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto& D = chip(5).D; const auto& R = chip(5).R; const auto& nm = chip(5).nm;
         const auto M = prepare_memory(D, R, nm, 12);
         const int nd = int(M.exp.detectors.size()), R1 = M.exp.rounds + 1;
         const std::vector<UFCostModel> models{UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
@@ -3397,11 +3446,12 @@ static void test_parallel_windows() {
         CHECK(bad_totals == 0 && chain_same && faster && m2 < m1 && Q.units == std::vector<int>({1, 3}) && Q.at(1, 0) == 2,
               "profile schedules: %ld bad totals, chain same %d, more units faster %d (%.0f -> %.0f cycles)", bad_totals, int(chain_same), int(faster), m1, m2);
     }
-    // 6. hardening: the layout checks of the constructor. Edge span: buffer and gap must be at least the longest edge span.
-    //    Seam connectivity: every part of a seam's graph needs an edge to the boundary. Commit once: no edge is committed by
-    //    two windows, in either layout
+    // 6. hardening: the layout checks of the constructor. Edge span: buffer and gap (and window - commit in the sequential
+    //    layout) must be at least the longest edge span. Seam connectivity: a detector cut off at a seam's closed time
+    //    boundary needs a path to the boundary. Commit once: no edge is committed by two windows, in either layout. Commit,
+    //    buffer and gap far beyond the shot give the windows of R + 1 rounds (no integer overflow)
     {
-        const auto D = surface_chip(3); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        const auto& D = chip(3).D; const auto& R = chip(3).R; const auto& nm = chip(3).nm;
         const auto M = prepare_memory(D, R, nm, 6);
         const int nd = int(M.exp.detectors.size());
         const auto& rnd = M.exp.detector_round;
@@ -3414,7 +3464,8 @@ static void test_parallel_windows() {
         const StreamingUnionFind real(nd, M.dem.edges, rnd, ParallelWindows{2, 1, 1});
         const StreamingUnionFind seq(nd, M.dem.edges, rnd, 4, 2), seq1(nd, M.dem.edges, rnd, 2, 1);
         const bool real_ok = real.edge_span() == 1 && real.max_edge_commits() == 1 && seq.edge_span() == 1 && seq.max_edge_commits() == 1 && seq1.max_edge_commits() == 1;
-        // a two-round edge: buffer and gap of 1 are refused, of 2 or more accepted (and every edge is still committed once)
+        // a two-round edge: buffer and gap of 1 are refused, of 2 or more accepted (and every edge is still committed once);
+        // a sliding window with window - commit = 1 is refused, with 2 accepted
         auto longer = M.dem.edges;
         const int ra = first_in_round(1), rb = first_in_round(3);
         longer.push_back({ra, rb, false, 1e-3});
@@ -3431,31 +3482,97 @@ static void test_parallel_windows() {
                 span_ok = span_ok && must_refuse && std::string(e.what()).find("an edge spans 2 rounds") != std::string::npos;
             }
         }
-        // seam connectivity: with no boundary edges every seam is cut off; one detector in a seam round with all its edges
-        // removed is refused, the same in a commit region is not (a layout without a seam has nothing to check)
+        for (const auto& wc : std::vector<std::pair<int, int>>{{3, 2}, {4, 2}}) {
+            const bool must_refuse = wc.first - wc.second < 2;
+            try {
+                const StreamingUnionFind S(nd, longer, rnd, wc.first, wc.second);
+                ++span_accepted;
+                span_ok = span_ok && !must_refuse && S.edge_span() == 2;
+            } catch (const std::runtime_error& e) {
+                ++span_refused;
+                span_ok = span_ok && must_refuse && std::string(e.what()).find("an edge spans 2 rounds") != std::string::npos;
+            }
+        }
+        // seam connectivity (commit 2, buffer 1, gap 1: commit [0, 2), seam [2, 3), commit [3, 5), ...). Refused: no boundary
+        // edges at all, and a seam detector stranded in its seam (its boundary edges and edges within the seam removed, its
+        // edges into the commit regions kept). Accepted: the same stranded detector in a commit region, a detector with no
+        // edges at all in a seam (a whole component of the detector graph: no fault and no commit makes it odd), and a
+        // layout without a seam
         std::vector<DEMEdge> no_boundary;
         for (const auto& e : M.dem.edges) if (e.b >= 0) no_boundary.push_back(e);
         auto isolate = [&](int v) { std::vector<DEMEdge> out; for (const auto& e : M.dem.edges) if (e.a != v && e.b != v) out.push_back(e); return out; };
-        const int in_seam = first_in_round(2), in_commit = first_in_round(3);   // commit 2, buffer 1, gap 1: commit [0, 2), seam [2, 3), commit [3, 5), ...
-        const auto cut_seam = isolate(in_seam), cut_commit = isolate(in_commit);
+        auto strand = [&](int v) {
+            std::vector<DEMEdge> out;
+            for (const auto& e : M.dem.edges) {
+                const bool at_v = e.a == v || e.b == v;
+                const int o = e.a == v ? e.b : e.a;
+                if (at_v && (o < 0 || rnd[std::size_t(o)] == rnd[std::size_t(v)])) continue;
+                out.push_back(e);
+            }
+            return out;
+        };
+        const int in_seam = first_in_round(2), in_commit = first_in_round(3);
+        const auto stranded_seam = strand(in_seam), stranded_commit = strand(in_commit), isolated_seam = isolate(in_seam);
         const bool seam_ok =
             refused_with([&] { StreamingUnionFind(nd, no_boundary, rnd, ParallelWindows{2, 1, 1}); }, "no edge to the boundary") &&
-            refused_with([&] { StreamingUnionFind(nd, cut_seam, rnd, ParallelWindows{2, 1, 1}); }, "no edge to the boundary") &&
-            !refused_with([&] { StreamingUnionFind(nd, cut_commit, rnd, ParallelWindows{2, 1, 1}); }, "") &&
+            refused_with([&] { StreamingUnionFind(nd, stranded_seam, rnd, ParallelWindows{2, 1, 1}); }, "no edge to the boundary") &&
+            !refused_with([&] { StreamingUnionFind(nd, stranded_commit, rnd, ParallelWindows{2, 1, 1}); }, "") &&
+            !refused_with([&] { StreamingUnionFind(nd, isolated_seam, rnd, ParallelWindows{2, 1, 1}); }, "") &&
             !refused_with([&] { StreamingUnionFind(nd, no_boundary, rnd, ParallelWindows{100, 1, 1}); }, "");
-        std::printf("  layout checks (d = 3, 6 rounds): memory graph edge span %d (sequential %d), every edge committed by %d window; a two-round edge: %d of 6 "
-                    "buffer/gap pairs refused, %d accepted; seam connectivity %s\n", real.edge_span(), seq.edge_span(), real.max_edge_commits(), span_refused, span_accepted,
-                    seam_ok ? "refuses a seam cut off from the boundary" : "WRONG");
+        // measurement errors only (readout and reset; `qec --off T1,Tphi,thermal,zz,exchange,control,leakage`): the middle
+        // rounds have no spatial boundary, so the parallel layout is refused; the sliding window reaches the boundary of
+        // the final readout through its open future and clears every syndrome
+        auto nm_ro = nm; nm_ro.only("readout"); nm_ro.reset = true;
+        const auto Mro = prepare_memory(D, R, nm_ro, 6);
+        const int ndr = int(Mro.exp.detectors.size());
+        const bool ro_refused = refused_with([&] { StreamingUnionFind(ndr, Mro.dem.edges, Mro.exp.detector_round, ParallelWindows{2, 1, 1}); }, "no edge to the boundary");
+        const StreamingUnionFind ro_seq(ndr, Mro.dem.edges, Mro.exp.detector_round, 4, 2);
+        long ro_uncleared = 0;
+        {
+            StreamScratch ss; Xoshiro256 rng(17); std::vector<int> def;
+            for (int t = 0; t < 300; ++t) {
+                def.clear();
+                for (const auto& e : Mro.dem.edges) if (rng.uniform() < 5 * e.p) { def.push_back(e.a); if (e.b >= 0) def.push_back(e.b); }
+                std::sort(def.begin(), def.end());
+                std::vector<int> odd;   // a detector flipped twice is no defect
+                for (std::size_t i = 0; i < def.size(); ++i) { if (i + 1 < def.size() && def[i] == def[i + 1]) { ++i; continue; } odd.push_back(def[i]); }
+                ro_seq.decode(odd, ss);
+                ro_uncleared += ss.residual != 0;
+            }
+        }
+        // overflow: commit, buffer or gap of INT_MAX gives the windows of R + 1 rounds, and decodes the same
+        const int big = std::numeric_limits<int>::max(), R1 = M.exp.rounds + 1;
+        bool overflow_ok = true;
+        for (const auto& [huge, same] : std::vector<std::pair<ParallelWindows, ParallelWindows>>{{{1, big, 1}, {1, R1, 1}}, {{1, 1, big}, {1, 1, R1}}, {{big, 1, 1}, {R1, 1, 1}},
+                                                                                                 {{2, big - 1, big - 2}, {2, R1, R1}}}) {
+            const StreamingUnionFind A(nd, M.dem.edges, rnd, huge), B(nd, M.dem.edges, rnd, same);
+            overflow_ok = overflow_ok && A.n_windows() == B.n_windows() && A.window() > 0;
+            for (int i = 0; overflow_ok && i < A.n_windows(); ++i)
+                overflow_ok = A.window_first(i) == B.window_first(i) && A.window_end(i) == B.window_end(i) && A.commit_first(i) == B.commit_first(i) &&
+                              A.commit_end(i) == B.commit_end(i) && A.depends_on(i) == B.depends_on(i) && A.window_edges(i) == B.window_edges(i);
+            StreamScratch sa, sb; Xoshiro256 rng(23); std::vector<int> def;
+            for (int t = 0; overflow_ok && t < 50; ++t) {
+                def.clear(); for (int k = 0; k < nd; ++k) if (rng.uniform() < 0.05) def.push_back(k);
+                overflow_ok = A.decode(def, sa) == B.decode(def, sb) && sa.committed == sb.committed && sa.residual == 0;
+            }
+        }
+        std::printf("  layout checks (d = 3, 6 rounds): memory graph edge span %d (sequential %d), every edge committed by %d window; a two-round edge: %d of 8 "
+                    "buffer/gap and window/commit settings refused, %d accepted; seam connectivity %s; measurement errors only: parallel layout %s, "
+                    "sliding window 4/2 leaves %ld of 300 syndromes uncleared; commit, buffer or gap of INT_MAX %s\n", real.edge_span(), seq.edge_span(),
+                    real.max_edge_commits(), span_refused, span_accepted, seam_ok ? "refuses a seam detector cut off from the boundary, and nothing else" : "WRONG",
+                    ro_refused ? "refused" : "ACCEPTED", ro_uncleared, overflow_ok ? "gives the windows of R + 1 rounds" : "WRONG");
         CHECK(real_ok, "layout checks: edge span %d, commits per edge %d / %d / %d", real.edge_span(), real.max_edge_commits(), seq.max_edge_commits(), seq1.max_edge_commits());
-        CHECK(span_ok && span_refused == 3 && span_accepted == 3, "edge-span check: %d refused, %d accepted (expected 3 and 3), messages right %d", span_refused, span_accepted, int(span_ok));
-        CHECK(seam_ok, "seam-connectivity check: a seam cut off from the boundary is not refused, or a connected layout is");
+        CHECK(span_ok && span_refused == 4 && span_accepted == 4, "edge-span check: %d refused, %d accepted (expected 4 and 4), messages right %d", span_refused, span_accepted, int(span_ok));
+        CHECK(seam_ok, "seam-connectivity check: a seam detector cut off from the boundary is not refused, or a decodable layout is");
+        CHECK(ro_refused && ro_uncleared == 0, "measurement errors only: parallel layout refused %d, sliding window uncleared %ld of 300", int(ro_refused), ro_uncleared);
+        CHECK(overflow_ok, "commit, buffer or gap of INT_MAX does not give the windows of R + 1 rounds");
     }
     // 7. decision and reaction times are measured from the end of round r, (r + 1) rounds after the shot starts.
     //    A constant window cost makes the schedule hand-computable. Measuring from the start of round r (r rounds
     //    instead of r + 1) shifts every decision time by one round and fails this check. One unit and two units differ
     //    because the second first-layer window arrives before the first has finished.
     {
-        const auto D = surface_chip(3); const auto Rpt = analyze(D); const auto nm = noise_model(D, Rpt);
+        const auto& D = chip(3).D; const auto& Rpt = chip(3).R; const auto& nm = chip(3).nm;
         const auto M = prepare_memory(D, Rpt, nm, 4);
         const int nd = int(M.exp.detectors.size());
         const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, ParallelWindows{2, 1, 1});
@@ -3506,7 +3623,7 @@ static void test_parallel_windows() {
     // 8. a first-layer window decodes the syndrome as measured. Using the syndrome left by an earlier commit would
     //    load fewer defects wherever that commit flips a detector inside a later first-layer window.
     {
-        const auto D = surface_chip(3); const auto Rpt = analyze(D); const auto nm = noise_model(D, Rpt);
+        const auto& D = chip(3).D; const auto& Rpt = chip(3).R; const auto& nm = chip(3).nm;
         const auto M = prepare_memory(D, Rpt, nm, 4);
         const int nd = int(M.exp.detectors.size());
         const auto& rnd = M.exp.detector_round;
@@ -3549,6 +3666,49 @@ static void test_parallel_windows() {
         std::printf("  first-layer windows load the measured syndrome, not the syndrome left by an earlier commit: %s\n",
                     caught ? "checked on an overlapping edge" : "NOT CHECKED");
         CHECK(caught, "no overlapping edge distinguished the measured syndrome from the carried one");
+    }
+    // 9. heralds and the pre-decoder through the parallel layout. One first-layer window over the whole shot, with heralded
+    //    (re-weighted, some erased) edges, is batch union-find with the same lengths, correction for correction. With
+    //    several windows, re-weighted edges (including edges that cross a first-layer window's time boundaries, which the
+    //    window ties to its boundary vertex) and the pre-decoder still leave no defect
+    {
+        long compared = 0, differ = 0, decodes = 0, left = 0;
+        for (int d : {3, 5}) {
+            const auto& D = chip(d).D; const auto& R = chip(d).R; const auto& nm = chip(d).nm;
+            const auto M = prepare_memory(D, R, nm, 9);
+            const int nd = int(M.exp.detectors.size());
+            const StreamingUnionFind whole(nd, M.dem.edges, M.exp.detector_round, ParallelWindows{10, 2, 2});   // commit >= R + 1: one window
+            const int ne = int(whole.global().edge.size());
+            Xoshiro256 rng(31 + std::uint64_t(d));
+            StreamScratch ss; UFScratch us; std::vector<int> def;
+            UnionFindDecoder::Scaled sc;
+            auto draw = [&](double p_def) {
+                def.clear(); for (int k = 0; k < nd; ++k) if (rng.uniform() < p_def) def.push_back(k);
+                sc.clear(); for (int g = 0; g < ne; ++g) if (rng.uniform() < 0.05) sc.push_back({g, rng.uniform() < 0.3 ? 0.0 : rng.uniform()});
+            };
+            for (int t = 0; t < 400; ++t) {
+                draw(0.05);
+                StreamOptions so; so.scaled = &sc;
+                const int p_stream = whole.decode(def, ss, so), p_batch = whole.global().decode(def, us, &sc);
+                std::set<std::pair<int, int>> a(ss.committed.begin(), ss.committed.end()), b;
+                for (int k : us.correction) { const auto& e = whole.global().edge[std::size_t(k)]; b.insert({e.u, e.v == nd ? -1 : e.v}); }
+                ++compared; differ += whole.n_windows() != 1 || p_stream != p_batch || a != b;
+            }
+            for (const ParallelWindows& p : {ParallelWindows{1, 1, 1}, ParallelWindows{2, 2, 2}, ParallelWindows{2, 1, 3}}) {
+                const StreamingUnionFind S(nd, M.dem.edges, M.exp.detector_round, p);
+                for (int t = 0; t < 300; ++t) {
+                    draw(0.06);
+                    StreamOptions so; so.scaled = &sc; so.predecode = t % 2 == 1;
+                    S.decode(def, ss, so);
+                    ++decodes; left += ss.residual != 0;
+                }
+            }
+        }
+        std::printf("  heralds (d = 3, 5, 9 rounds; 5%% of the edges re-weighted, 30%% of those erased): one first-layer window equals batch union-find on "
+                    "%ld of %ld syndromes; parallel layouts 1/1/1, 2/2/2, 2/1/3 with heralds, half with the pre-decoder: %ld of %ld decodes leave a defect\n",
+                    compared - differ, compared, left, decodes);
+        CHECK(differ == 0 && left == 0, "heralds through parallel windows: %ld of %ld single-window decodes differ from batch, %ld of %ld decodes leave a defect",
+              differ, compared, left, decodes);
     }
 }
 

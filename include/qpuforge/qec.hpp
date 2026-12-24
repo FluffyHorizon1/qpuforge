@@ -2755,19 +2755,23 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
 // units (ListSchedule): a window is released when it has arrived and the windows it depends on (S.depends_on) have
 // finished, and released windows start in order of release on the unit that is free first. With K = 1 in the
 // sequential layout this is the single queue of the operation-count note: each window starts when its syndrome is
-// complete and the previous decode has finished. Every K in `units` gives its own histograms, at index at(model, k):
+// complete and the previous decode has finished. Every K in `units` gives its own histograms, at index at(model, k),
+// where k is the position of K in `units` (not K itself):
 //   latency    per window, cycles from its arrival to the end of its decode;
 //   decision   per round r, cycles from the arrival of round r to the time when every window that commits a round up to
 //              r has finished: the corrections, and the logical frame, of rounds 0..r are then final;
 //   reaction   per shot, the decision time of its final round: the wait for the logical outcome.
+// The decision times include the shot's two ends, where windows are cut short; on short shots that lowers the mean by
+// an amount that depends on the layout (docs/design/parallel-window-union-find.md gives the long-memory values).
 // Each shot is first timed alone, with idle units at its start (latency_hist, decision_hist, reaction_hist). Backlog
 // over a long run: the shots of one block (kFrameBlock = 1024) are also laid end to end as one continuous stream of
 // rounds, with the units' queue carried from shot to shot (stream_latency_hist, stream_decision_hist). The _late
 // histograms hold the windows (rounds) in the last quarter of each full block: if they differ from the whole block's,
 // the queue is still growing after three quarters of the block. A block is a load model, not one long memory: each shot
 // still ends with its data readout and windows that commit everything. In the sequential layout the stream is one chain,
-// as a long memory would be: the first window of a shot also waits for the last window of the shot before, so that
-// extra units cannot decode two shots at once. In the parallel layout the shots of a stream are independent. A
+// as the windows of a long memory would be: the first window of a shot also waits for the last window of the shot
+// before, so that extra units cannot decode two shots at once. In the parallel layout the shots of a stream are
+// independent. The chain models the queue; the decision times still see each shot's two ends. A
 // decision in the stream waits for every window of the shots before it in the block. Everything stored is an integer
 // count (latencies are rounded to the cycle), so the result does not depend on the thread count. See
 // docs/design/streaming-union-find-fpga.md and docs/design/parallel-window-union-find.md. If `record` is given, it is
@@ -2785,6 +2789,7 @@ struct StreamProfile {
     std::vector<Hist> latency_hist, decision_hist, reaction_hist;                         // one shot, idle units at its start
     std::vector<Hist> stream_latency_hist, stream_late_hist;                              // continuous stream, per window
     std::vector<Hist> stream_decision_hist, stream_decision_late_hist;                    // continuous stream, per round
+    // index of the histograms of cost model `model` on units[k]; k is a position in `units`, from 0 to units.size() - 1
     std::size_t at(std::size_t model, std::size_t k) const { return model * units.size() + k; }
     static double mean(const Hist& h) {
         double s = 0; long n = 0;

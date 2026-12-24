@@ -4672,6 +4672,50 @@ static void test_cz_spectator_followups() {
     lap("B");
     // defaults: a spectator built by make_spectator is parked (flux_q_move = 0), so every system of test_cz_spectators is unchanged
     CHECK(F.spec(8, 0).flux_q_move == 0 && F.spec(4, 1).flux_q_move == 0 && SpectatorQubit{}.flux_q_move == 0, "spectators are parked by default");
+    // Golden digest of the parked default (#93 follow-up). flux_q_move defaults to 0, so a spectator built by
+    // make_spectator must give the results the model gave before #85 added the field. For spectators 8 (mover side) and 4
+    // (target side), each with the dense, Chebyshev and automatic propagator, on the calibrated pulse with a quarter of its
+    // flat top at a 0.4 ns ramp step, every double of the result (the computational block M, the dressed energies, the
+    // per-spectator-state pair-block metrics, the register metrics and the ZZ phases) is written as a decimal with 12
+    // significant digits and the text is folded into an FNV-1a digest. Twelve digits, not the raw bits: the propagation
+    // calls sin, exp and pow, and libm results may differ in the last bits between compilers and sanitizer builds, while a
+    // real change of the parked model moves these values by far more than 1e-12 relative. The golden values were computed
+    // on main after #93 (g++ 14.2); QA compared the parked results of #93 with the main before it bit for bit and found
+    // them identical.
+    {
+        struct ParkedDigest {
+            std::uint64_t h{1469598103934665603ULL};
+            void text(const std::string& t) { for (char c : t) { h ^= (unsigned char)c; h *= 1099511628211ULL; } }
+            void real(double x) { char b[40]; std::snprintf(b, sizeof b, " %.12e", x); text(b); }
+            void add(const SpectatorCZResult& r) {
+                text(" M"); for (const cplx& m : r.M) { real(m.real()); real(m.imag()); }
+                for (const auto* v : {&r.E, &r.fid_sigma, &r.leak_sigma, &r.cphase_sigma, &r.fid_sigma_common, &r.err_2q_sigma,
+                                      &r.zz_phase, &r.zz_idle_GHz, &r.zz_phase_excess}) {
+                    text(" v"); for (double x : *v) real(x);
+                }
+                text(" s");
+                for (double x : {r.min_weight, r.fid_pair, r.fid_full, r.fpro_full, r.leak_full, r.err_2q_equiv, r.duration_ns}) real(x);
+            }
+        };
+        // spectator id, anchor, golden digest (dense, Chebyshev, automatic)
+        const std::tuple<int, int, std::array<std::uint64_t, 3>> golden[] = {
+            {8, 0, {0x1f15e256dc29df0aULL, 0x4a1376a214fa72c1ULL, 0x4a1376a214fa72c1ULL}},
+            {4, 1, {0xe40985c009d1b596ULL, 0x3bceb5b4249f283aULL, 0x3bceb5b4249f283aULL}},
+        };
+        CZPulse Pq = P; Pq.t_flat = 0.25 * P.t_flat;
+        for (const auto& [id, anchor, want] : golden) {
+            for (int prop = 0; prop < 3; ++prop) {
+                auto S = term_system(F.spec(id, anchor));
+                S.propagator = prop == 0 ? SpectatorPropagator::dense : prop == 1 ? SpectatorPropagator::chebyshev : SpectatorPropagator::automatic;
+                const auto r = simulate_cz_spectators(S, carry_pulse(S, Pq), 0.4);
+                ParkedDigest one; one.add(r);
+                std::printf("  parked default: spectator %d propagator %d digest %016llx\n", id, prop, (unsigned long long)one.h);
+                CHECK(S.spec[0].flux_q_move == 0 && one.h == want[std::size_t(prop)],
+                      "spectator %d parked by default (flux_q_move %.3g), propagator %d: digest %016llx, golden %016llx",
+                      id, S.spec[0].flux_q_move, prop, (unsigned long long)one.h, (unsigned long long)want[std::size_t(prop)]);
+            }
+        }
+    }
 }
 
 // (C) the opt-in budget term at Ls = 4, against the level-convergence study (results/cz_spectator_level_convergence.txt):

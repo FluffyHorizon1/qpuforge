@@ -318,7 +318,7 @@ jobs:
           #     (all `ctest -LE smoke`), and in the PR asan+ubsan jobs (`ctest -LE 'smoke|slow'`);
           #     none of them is labelled smoke or slow.
           #   cz_spectator_followups: the #85 spectator follow-ups (about 17 s in Release,
-          #     single-threaded pulse propagation); at -O0 --coverage its first section
+          #     g++ 14.2, 8 threads); at -O0 --coverage its first section
           #     alone took over 400 s locally, so it would hit the 600 s cap. The PR
           #     sanitizer jobs still run it (reduced mode).
           COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups|coupler_and_flux|designs_v04|leakage_frame|flux_line|flux_predistortion|stream_ops)$"

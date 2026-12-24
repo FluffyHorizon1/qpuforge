@@ -470,7 +470,7 @@ static void test_compiler() {
         const auto D = small_chip(2, 3);
         const auto G = chip_graph(D, analyze(D));
         const auto Q = qft(6);
-        Circuit padded; padded.n = 6;
+        Circuit padded; padded.n = 6; padded.nclbits = Q.nclbits;
         for (int k = 0; k < 1000; ++k) for (int q = 0; q < 6; ++q) padded.u(q, gates::RX(0.1 + q));
         for (const auto& g : Q.gates) { padded.gates.push_back(g); if (g.op != Op::MEASURE) padded.h(g.q[0]); }
         const auto low = lowered(Q), padded_low = lowered(padded);

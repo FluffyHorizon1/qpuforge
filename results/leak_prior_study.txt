@@ -1,0 +1,226 @@
+Leakage prior study, Gamma-1 physics at d = 3, 5 and 7: 14-round memory-Z runs. Sections 2 and 3: 100000 shots per point (twice that at d = 7)
+Paired comparisons (two runs on the same shots): "A - B d +/- s (z; a : b) of n": a shots fail only in A and b only in B, d = a - b is the
+difference in failures, s = sqrt(a + b) its paired standard error, z = d / s, and n the failures of B in the shots compared. A percentage
+is d / n. With few shots on which the runs differ the error is rough, and 0 : 0 says only that none was seen
+
+1. Leakage as the only noise of Gamma-1 (every other source off): every detection event comes from an excitation.
+   excitation model = leakage_defects (one excitation at a time, branch by branch; first order in the leakage probabilities);
+   edge model = the prior's edges as independent faults (what a decoder with the prior assumes). The sampled mean is over 16 runs with
+   their own seeds, its error from their scatter. The deviation of the excitation model is given with that error
+   d=3, CZ leakage x1 : 0.0166 excitations per shot (0.0164 sampled, 400000 shots); detection events per shot 0.02678 +/- 0.00036 sampled,
+       0.02741 excitation model (+2.35% +/- 1.39%), 0.04256 edge model (+59%); 814 places where an excitation can start
+   d=3, CZ leakage x10: 0.1616 excitations per shot (0.1611 sampled, 400000 shots); detection events per shot 0.25918 +/- 0.00122 sampled,
+       0.26323 excitation model (+1.56% +/- 0.48%), 0.40408 edge model (+56%); 814 places where an excitation can start
+   d=5, CZ leakage x1 : 0.0568 excitations per shot (0.0568 sampled, 400000 shots); detection events per shot 0.10455 +/- 0.00091 sampled,
+       0.10430 excitation model (-0.24% +/- 0.87%), 0.16183 edge model (+55%); 2506 places where an excitation can start
+   d=5, CZ leakage x10: 0.5558 excitations per shot (0.5555 sampled, 400000 shots); detection events per shot 0.99485 +/- 0.00195 sampled,
+       1.00823 excitation model (+1.35% +/- 0.20%), 1.54461 edge model (+55%); 2506 places where an excitation can start
+   d=7, CZ leakage x1 : 0.1207 excitations per shot (0.1208 sampled, 400000 shots); detection events per shot 0.23150 +/- 0.00146 sampled,
+       0.23028 excitation model (-0.52% +/- 0.63%), 0.35732 edge model (+54%); 5102 places where an excitation can start
+   d=7, CZ leakage x10: 1.1825 excitations per shot (1.1841 sampled, 400000 shots); detection events per shot 2.20758 +/- 0.00383 sampled,
+       2.23091 excitation model (+1.06% +/- 0.18%), 3.41641 edge model (+55%); 5102 places where an excitation can start
+
+2. Gamma-1 as designed (the measure qubit is the leaking partner of every CZ; leakage-removing reset; heralds: 3-state readout, fidelity
+   0.95, false-herald rate 1e-3). The five runs of a point decode the same syndromes:
+     none = no prior, heralds not used (decoder_study2 section 1);   prior = blind prior, heralds not used;
+     derived = derived herald weights (decoder_study2);   derived+aware = on the herald-aware prior;   derived+blind = on the blind prior
+     d=3, CZ leakage x1 : 0.0166 excitations and 0.0160 leaked measure-qubit readouts per shot (model; at one readout at most 2.4e-04); the prior adds
+        0.0242 expected faults per shot on 227 of 245 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.0035 (14% of that)
+        detection events per shot: 1.7159 sampled (0.0163 excitations); models: 1.6856 without leakage, leakage adds 0.0253 (excitation model), 0.0400 (edge model)
+        exact      failures of 100000: none 1111, prior 1111; derived 1092, derived+aware 1090, derived+blind 1093
+                   prior - none +0 +/- 4.0 (z +0.0; 8 : 8) of 1111; derived+aware - derived -2 +/- 2.8 (z -0.7; 3 : 5) of 1092; derived+blind - derived +1 +/- 3.9 (z +0.3; 8 : 7) of 1092; aware - blind -3 +/- 2.6 (z -1.1; 2 : 5) of 1093
+                   in the 98387 shots without an excitation: prior - none +1 +/- 3.9 (z +0.3; 8 : 7) of 1023; derived+aware - derived -2 +/- 2.8 (z -0.7; 3 : 5) of 1020; derived+blind - derived +1 +/- 3.9 (z +0.3; 8 : 7) of 1020
+        union-find failures of 100000: none 1143, prior 1137; derived 1113, derived+aware 1109, derived+blind 1107
+                   prior - none -6 +/- 2.4 (z -2.4; 0 : 6) of 1143; derived+aware - derived -4 +/- 2.8 (z -1.4; 2 : 6) of 1113; derived+blind - derived -6 +/- 2.4 (z -2.4; 0 : 6) of 1113; aware - blind +2 +/- 3.7 (z +0.5; 8 : 6) of 1107
+                   in the 98387 shots without an excitation: prior - none -5 +/- 2.2 (z -2.2; 0 : 5) of 1043; derived+aware - derived -5 +/- 2.6 (z -1.9; 1 : 6) of 1040; derived+blind - derived -6 +/- 2.4 (z -2.4; 0 : 6) of 1040
+     d=3, CZ leakage x10: 0.1616 excitations and 0.1569 leaked measure-qubit readouts per shot (model; at one readout at most 2.3e-03); the prior adds
+        0.2318 expected faults per shot on 227 of 245 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.0302 (13% of that)
+        detection events per shot: 1.9336 sampled (0.1613 excitations); models: 1.6856 without leakage, leakage adds 0.2429 (excitation model), 0.3796 (edge model)
+        exact      failures of 100000: none 1835, prior 1759; derived 1521, derived+aware 1520, derived+blind 1484
+                   prior - none -76 +/- 17.4 (z -4.4; 113 : 189) of 1835; derived+aware - derived -1 +/- 3.3 (z -0.3; 5 : 6) of 1521; derived+blind - derived -37 +/- 14.9 (z -2.5; 93 : 130) of 1521; aware - blind +36 +/- 14.6 (z +2.5; 125 : 89) of 1484
+                   in the 85096 shots without an excitation: prior - none -35 +/- 13.2 (z -2.7; 69 : 104) of 890; derived+aware - derived -3 +/- 2.6 (z -1.1; 2 : 5) of 946; derived+blind - derived -31 +/- 13.0 (z -2.4; 69 : 100) of 946
+        union-find failures of 100000: none 1951, prior 1882; derived 1543, derived+aware 1549, derived+blind 1523
+                   prior - none -69 +/- 16.8 (z -4.1; 107 : 176) of 1951; derived+aware - derived +6 +/- 4.5 (z +1.3; 13 : 7) of 1543; derived+blind - derived -20 +/- 13.9 (z -1.4; 86 : 106) of 1543; aware - blind +26 +/- 13.9 (z +1.9; 109 : 83) of 1523
+                   in the 85096 shots without an excitation: prior - none -18 +/- 12.4 (z -1.5; 68 : 86) of 907; derived+aware - derived +0 +/- 2.4 (z +0.0; 3 : 3) of 966; derived+blind - derived -17 +/- 12.2 (z -1.4; 66 : 83) of 966
+     d=5, CZ leakage x1 : 0.0568 excitations and 0.0549 leaked measure-qubit readouts per shot (model; at one readout at most 2.4e-04); the prior adds
+        0.0867 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.0124 (14% of that)
+        detection events per shot: 5.5650 sampled (0.0575 excitations); models: 5.4655 without leakage, leakage adds 0.0958 (excitation model), 0.1514 (edge model)
+        exact      failures of 100000: none 225, prior 224; derived 207, derived+aware 206, derived+blind 208
+                   prior - none -1 +/- 2.2 (z -0.4; 2 : 3) of 225; derived+aware - derived -1 +/- 1.0 (z -1.0; 0 : 1) of 207; derived+blind - derived +1 +/- 1.7 (z +0.6; 2 : 1) of 207; aware - blind -2 +/- 1.4 (z -1.4; 0 : 2) of 208
+                   in the 94417 shots without an excitation: prior - none +0 +/- 1.4 (z +0.0; 1 : 1) of 174; derived+aware - derived -1 +/- 1.0 (z -1.0; 0 : 1) of 177; derived+blind - derived +0 +/- 1.4 (z +0.0; 1 : 1) of 177
+        union-find failures of 100000: none 244, prior 243; derived 225, derived+aware 224, derived+blind 223
+                   prior - none -1 +/- 2.6 (z -0.4; 3 : 4) of 244; derived+aware - derived -1 +/- 2.2 (z -0.4; 2 : 3) of 225; derived+blind - derived -2 +/- 2.8 (z -0.7; 3 : 5) of 225; aware - blind +1 +/- 2.6 (z +0.4; 4 : 3) of 223
+                   in the 94417 shots without an excitation: prior - none +0 +/- 2.4 (z +0.0; 3 : 3) of 191; derived+aware - derived +0 +/- 2.0 (z +0.0; 2 : 2) of 193; derived+blind - derived +0 +/- 2.4 (z +0.0; 3 : 3) of 193
+     d=5, CZ leakage x10: 0.5558 excitations and 0.5397 leaked measure-qubit readouts per shot (model; at one readout at most 2.4e-03); the prior adds
+        0.8342 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.1109 (13% of that)
+        detection events per shot: 6.3765 sampled (0.5552 excitations); models: 5.4655 without leakage, leakage adds 0.9255 (excitation model), 1.4446 (edge model)
+        exact      failures of 100000: none 603, prior 605; derived 386, derived+aware 383, derived+blind 399
+                   prior - none +2 +/- 9.1 (z +0.2; 42 : 40) of 603; derived+aware - derived -3 +/- 2.6 (z -1.1; 2 : 5) of 386; derived+blind - derived +13 +/- 7.4 (z +1.8; 34 : 21) of 386; aware - blind -16 +/- 7.1 (z -2.3; 17 : 33) of 399
+                   in the 57376 shots without an excitation: prior - none +7 +/- 4.4 (z +1.6; 13 : 6) of 108; derived+aware - derived +0 +/- 2.0 (z +0.0; 2 : 2) of 112; derived+blind - derived +6 +/- 4.5 (z +1.3; 13 : 7) of 112
+        union-find failures of 100000: none 638, prior 645; derived 424, derived+aware 422, derived+blind 423
+                   prior - none +7 +/- 9.6 (z +0.7; 50 : 43) of 638; derived+aware - derived -2 +/- 3.2 (z -0.6; 4 : 6) of 424; derived+blind - derived -1 +/- 8.1 (z -0.1; 32 : 33) of 424; aware - blind -1 +/- 7.7 (z -0.1; 29 : 30) of 423
+                   in the 57376 shots without an excitation: prior - none +2 +/- 5.1 (z +0.4; 14 : 12) of 119; derived+aware - derived +1 +/- 2.2 (z +0.4; 3 : 2) of 126; derived+blind - derived +1 +/- 5.2 (z +0.2; 14 : 13) of 126
+     d=7, CZ leakage x1: not decoded here: with 72 failures of 200000 (decoder_study2) a change of a few per cent cannot be seen
+     d=7, CZ leakage x10: 1.1825 excitations and 1.1484 leaked measure-qubit readouts per shot (model; at one readout at most 2.4e-03); the prior adds
+        1.8062 expected faults per shot on 1701 of 1933 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.2417 (13% of that)
+        detection events per shot: 13.3335 sampled (1.1831 excitations); models: 11.3162 without leakage, leakage adds 2.0440 (excitation model), 3.1897 (edge model)
+        exact      failures of 200000: none 375, prior 345; derived 199, derived+aware 195, derived+blind 190
+                   prior - none -30 +/- 7.5 (z -4.0; 13 : 43) of 375; derived+aware - derived -4 +/- 2.4 (z -1.6; 1 : 5) of 199; derived+blind - derived -9 +/- 6.1 (z -1.5; 14 : 23) of 199; aware - blind +5 +/- 5.6 (z +0.9; 18 : 13) of 190
+                   in the 61402 shots without an excitation: prior - none -1 +/- 2.2 (z -0.4; 2 : 3) of 19; derived+aware - derived -1 +/- 1.7 (z -0.6; 1 : 2) of 19; derived+blind - derived -1 +/- 2.2 (z -0.4; 2 : 3) of 19
+        union-find failures of 200000: none 380, prior 366; derived 209, derived+aware 210, derived+blind 207
+                   prior - none -14 +/- 7.5 (z -1.9; 21 : 35) of 380; derived+aware - derived +1 +/- 3.0 (z +0.3; 5 : 4) of 209; derived+blind - derived -2 +/- 5.5 (z -0.4; 14 : 16) of 209; aware - blind +3 +/- 5.4 (z +0.6; 16 : 13) of 207
+                   in the 61402 shots without an excitation: prior - none +1 +/- 1.7 (z +0.6; 2 : 1) of 18; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 19; derived+blind - derived +0 +/- 1.4 (z +0.0; 1 : 1) of 19
+
+3. Stress: the data qubit is the leaking partner of every CZ (d = 5). Schemes as in decoder_study2 section 2: LRR = leakage-removing
+   reset alone; +DQLR = data-qubit leakage removal that dumps the leakage; +DQLR-herald = the removal pulse leaves the leakage on the
+   measure qubit, heralded by that qubit's next readout. The five runs of a point decode the same syndromes
+     x1  LRR         : 0.0568 excitations and 0.0330 leaked measure-qubit readouts per shot (model; at one readout at most 1.9e-04); the prior adds
+        0.2477 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.1139 (46% of that)
+        detection events per shot: 5.7146 sampled (0.0567 excitations); models: 5.4655 without leakage, leakage adds 0.2406 (excitation model), 0.4513 (edge model)
+        exact      failures of 100000: none 302, prior 304; derived 282, derived+aware 284, derived+blind 286
+                   prior - none +2 +/- 5.1 (z +0.4; 14 : 12) of 302; derived+aware - derived +2 +/- 3.2 (z +0.6; 6 : 4) of 282; derived+blind - derived +4 +/- 4.7 (z +0.9; 13 : 9) of 282; aware - blind -2 +/- 3.5 (z -0.6; 5 : 7) of 286
+                   in the 94490 shots without an excitation: prior - none +2 +/- 4.0 (z +0.5; 9 : 7) of 182; derived+aware - derived +0 +/- 2.8 (z +0.0; 4 : 4) of 186; derived+blind - derived +1 +/- 3.9 (z +0.3; 8 : 7) of 186
+        union-find failures of 100000: none 304, prior 310; derived 294, derived+aware 294, derived+blind 296
+                   prior - none +6 +/- 4.7 (z +1.3; 14 : 8) of 304; derived+aware - derived +0 +/- 3.7 (z +0.0; 7 : 7) of 294; derived+blind - derived +2 +/- 4.9 (z +0.4; 13 : 11) of 294; aware - blind -2 +/- 4.7 (z -0.4; 10 : 12) of 296
+                   in the 94490 shots without an excitation: prior - none +3 +/- 3.9 (z +0.8; 9 : 6) of 189; derived+aware - derived -1 +/- 3.3 (z -0.3; 5 : 6) of 192; derived+blind - derived +3 +/- 4.1 (z +0.7; 10 : 7) of 192
+     x1  +DQLR       : 0.0568 excitations and 0.0039 leaked measure-qubit readouts per shot (model; at one readout at most 2.2e-05); the prior adds
+        0.0732 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.0673 (92% of that)
+        detection events per shot: 5.7457 sampled (0.0565 excitations); models: 5.6813 without leakage, leakage adds 0.0834 (excitation model), 0.1280 (edge model)
+        exact      failures of 100000: none 254, prior 254; derived 253, derived+aware 253, derived+blind 253
+                   prior - none +0 +/- 0.0 (z +0.0; 0 : 0) of 254; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 253; derived+blind - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 253; aware - blind +0 +/- 0.0 (z +0.0; 0 : 0) of 253
+                   in the 94505 shots without an excitation: prior - none +0 +/- 0.0 (z +0.0; 0 : 0) of 227; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 227; derived+blind - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 227
+        union-find failures of 100000: none 272, prior 274; derived 271, derived+aware 273, derived+blind 273
+                   prior - none +2 +/- 1.4 (z +1.4; 2 : 0) of 272; derived+aware - derived +2 +/- 1.4 (z +1.4; 2 : 0) of 271; derived+blind - derived +2 +/- 1.4 (z +1.4; 2 : 0) of 271; aware - blind +0 +/- 0.0 (z +0.0; 0 : 0) of 273
+                   in the 94505 shots without an excitation: prior - none +1 +/- 1.0 (z +1.0; 1 : 0) of 244; derived+aware - derived +1 +/- 1.0 (z +1.0; 1 : 0) of 244; derived+blind - derived +1 +/- 1.0 (z +1.0; 1 : 0) of 244
+     x1  +DQLR-herald: 0.0568 excitations and 0.0515 leaked measure-qubit readouts per shot (model; at one readout at most 4.2e-04); the prior adds
+        0.1558 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.0157 (10% of that)
+        detection events per shot: 5.7917 sampled (0.0565 excitations); models: 5.6813 without leakage, leakage adds 0.1292 (excitation model), 0.2638 (edge model)
+        exact      failures of 100000: none 314, prior 314; derived 281, derived+aware 281, derived+blind 281
+                   prior - none +0 +/- 0.0 (z +0.0; 0 : 0) of 314; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 281; derived+blind - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 281; aware - blind +0 +/- 0.0 (z +0.0; 0 : 0) of 281
+                   in the 94505 shots without an excitation: prior - none +0 +/- 0.0 (z +0.0; 0 : 0) of 227; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 230; derived+blind - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 230
+        union-find failures of 100000: none 332, prior 330; derived 298, derived+aware 298, derived+blind 298
+                   prior - none -2 +/- 1.4 (z -1.4; 0 : 2) of 332; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 298; derived+blind - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 298; aware - blind +0 +/- 0.0 (z +0.0; 0 : 0) of 298
+                   in the 94505 shots without an excitation: prior - none +0 +/- 0.0 (z +0.0; 0 : 0) of 244; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 247; derived+blind - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 247
+     x10 LRR         : 0.5558 excitations and 0.3209 leaked measure-qubit readouts per shot (model; at one readout at most 1.9e-03); the prior adds
+        2.4245 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 1.1201 (46% of that)
+        detection events per shot: 7.7752 sampled (0.5501 excitations); models: 5.4655 without leakage, leakage adds 2.3734 (excitation model), 4.3305 (edge model)
+        exact      failures of 100000: none 1734, prior 1489; derived 1239, derived+aware 1135, derived+blind 1096
+                   prior - none -245 +/- 24.3 (z -10.1; 172 : 417) of 1734; derived+aware - derived -104 +/- 16.2 (z -6.4; 79 : 183) of 1239; derived+blind - derived -143 +/- 19.0 (z -7.5; 109 : 252) of 1239; aware - blind +39 +/- 12.0 (z +3.3; 91 : 52) of 1096
+                   in the 57494 shots without an excitation: prior - none +5 +/- 5.9 (z +0.8; 20 : 15) of 104; derived+aware - derived +4 +/- 4.9 (z +0.8; 14 : 10) of 116; derived+blind - derived -2 +/- 5.8 (z -0.3; 16 : 18) of 116
+        union-find failures of 100000: none 1712, prior 1475; derived 1267, derived+aware 1173, derived+blind 1154
+                   prior - none -237 +/- 23.9 (z -9.9; 166 : 403) of 1712; derived+aware - derived -94 +/- 16.2 (z -5.8; 85 : 179) of 1267; derived+blind - derived -113 +/- 19.2 (z -5.9; 128 : 241) of 1267; aware - blind +19 +/- 13.2 (z +1.4; 97 : 78) of 1154
+                   in the 57494 shots without an excitation: prior - none +11 +/- 6.1 (z +1.8; 24 : 13) of 105; derived+aware - derived +7 +/- 4.8 (z +1.5; 15 : 8) of 115; derived+blind - derived +7 +/- 5.9 (z +1.2; 21 : 14) of 115
+     x10 +DQLR       : 0.5558 excitations and 0.0329 leaked measure-qubit readouts per shot (model; at one readout at most 2.0e-04); the prior adds
+        0.7194 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.6653 (92% of that)
+        detection events per shot: 6.4901 sampled (0.5583 excitations); models: 5.6813 without leakage, leakage adds 0.8196 (excitation model), 1.2513 (edge model)
+        exact      failures of 100000: none 458, prior 438; derived 458, derived+aware 433, derived+blind 433
+                   prior - none -20 +/- 8.1 (z -2.5; 23 : 43) of 458; derived+aware - derived -25 +/- 8.2 (z -3.1; 21 : 46) of 458; derived+blind - derived -25 +/- 8.2 (z -3.1; 21 : 46) of 458; aware - blind +0 +/- 2.4 (z +0.0; 3 : 3) of 433
+                   in the 57151 shots without an excitation: prior - none +1 +/- 3.9 (z +0.3; 8 : 7) of 155; derived+aware - derived +1 +/- 3.9 (z +0.3; 8 : 7) of 155; derived+blind - derived +0 +/- 4.0 (z +0.0; 8 : 8) of 155
+        union-find failures of 100000: none 484, prior 465; derived 483, derived+aware 462, derived+blind 461
+                   prior - none -19 +/- 8.7 (z -2.2; 28 : 47) of 484; derived+aware - derived -21 +/- 8.8 (z -2.4; 28 : 49) of 483; derived+blind - derived -22 +/- 8.8 (z -2.5; 28 : 50) of 483; aware - blind +1 +/- 3.3 (z +0.3; 6 : 5) of 461
+                   in the 57151 shots without an excitation: prior - none +2 +/- 4.2 (z +0.5; 10 : 8) of 159; derived+aware - derived +0 +/- 4.2 (z +0.0; 9 : 9) of 159; derived+blind - derived +1 +/- 4.4 (z +0.2; 10 : 9) of 159
+     x10 +DQLR-herald: 0.5558 excitations and 0.5036 leaked measure-qubit readouts per shot (model; at one readout at most 4.2e-03); the prior adds
+        1.5332 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.1549 (10% of that)
+        detection events per shot: 6.9352 sampled (0.5585 excitations); models: 5.6813 without leakage, leakage adds 1.2728 (excitation model), 2.5619 (edge model)
+        exact      failures of 100000: none 1124, prior 1118; derived 609, derived+aware 610, derived+blind 619
+                   prior - none -6 +/- 14.1 (z -0.4; 96 : 102) of 1124; derived+aware - derived +1 +/- 3.3 (z +0.3; 6 : 5) of 609; derived+blind - derived +10 +/- 9.9 (z +1.0; 54 : 44) of 609; aware - blind -9 +/- 9.4 (z -1.0; 40 : 49) of 619
+                   in the 57151 shots without an excitation: prior - none +2 +/- 4.2 (z +0.5; 10 : 8) of 155; derived+aware - derived +0 +/- 0.0 (z +0.0; 0 : 0) of 160; derived+blind - derived +1 +/- 4.4 (z +0.2; 10 : 9) of 160
+        union-find failures of 100000: none 1165, prior 1151; derived 637, derived+aware 633, derived+blind 652
+                   prior - none -14 +/- 13.9 (z -1.0; 89 : 103) of 1165; derived+aware - derived -4 +/- 4.2 (z -0.9; 7 : 11) of 637; derived+blind - derived +15 +/- 10.1 (z +1.5; 59 : 44) of 637; aware - blind -19 +/- 9.7 (z -1.9; 38 : 57) of 652
+                   in the 57151 shots without an excitation: prior - none +8 +/- 4.0 (z +2.0; 12 : 4) of 159; derived+aware - derived -1 +/- 1.0 (z -1.0; 0 : 1) of 165; derived+blind - derived +7 +/- 4.1 (z +1.7; 12 : 5) of 165
+
+4. Repeat of the x10 points with fresh seeds and more shots, exact matching: Gamma-1 as designed, and the data qubits leaking with the
+   reset alone at d = 5. No shot is shared with sections 2 and 3. "Both sets" adds the counts of the two. Each comparison is split into
+   the shots without a leakage excitation and those with one: what the prior gains in the first part is a gain on Pauli noise, not on
+   leakage
+     d=3 x10, as designed: 0.1616 excitations and 0.1569 leaked measure-qubit readouts per shot (model; at one readout at most 2.3e-03); the prior adds
+        0.2318 expected faults per shot on 227 of 245 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.0302 (13% of that)
+        detection events per shot: 1.9273 sampled (0.1626 excitations); models: 1.6856 without leakage, leakage adds 0.2429 (excitation model), 0.3796 (edge model)
+        exact      failures of 400000: none 7575, prior 7227; derived 6304, derived+aware 6287, derived+blind 6124
+                   prior - none -348 +/- 34.5 (z -10.1; 422 : 770) of 7575; derived+aware - derived -17 +/- 5.4 (z -3.2; 6 : 23) of 6304; derived+blind - derived -180 +/- 29.4 (z -6.1; 342 : 522) of 6304; aware - blind +163 +/- 29.0 (z +5.6; 503 : 340) of 6124
+                   in the 339992 shots without an excitation: prior - none -137 +/- 26.4 (z -5.2; 281 : 418) of 3625; derived+aware - derived -12 +/- 3.7 (z -3.2; 1 : 13) of 3842; derived+blind - derived -133 +/- 26.1 (z -5.1; 275 : 408) of 3842
+        both sets, 500000 shots, of which 425088 without an excitation:
+           prior - none             -424 +/- 38.7 (z -11.0; 535 : 959) of 9410 = -4.5% +/- 0.4%      (first set -4.1% +/- 0.9%, repeat -4.6% +/- 0.5%)
+                                      without an excitation -172 +/- 29.5 (z -5.8; 350 : 522) of 4515 = -3.8% +/- 0.7%; with one -252 +/- 24.9 (z -10.1; 185 : 437) of 4895 = -5.1% +/- 0.5%
+           derived - none           -1585 +/- 58.6 (z -27.1; 922 : 2507) of 9410 = -16.8% +/- 0.6%     (first set -17.1% +/- 1.4%, repeat -16.8% +/- 0.7%)
+                                      without an excitation +273 +/- 18.5 (z +14.7; 308 : 35) of 4515 = +6.0% +/- 0.4%; with one -1858 +/- 55.6 (z -33.4; 614 : 2472) of 4895 = -38.0% +/- 1.1%
+           derived+aware - derived  -18 +/- 6.3 (z -2.8; 11 : 29) of 7825      = -0.2% +/- 0.1%      (first set -0.1% +/- 0.2%, repeat -0.3% +/- 0.1%)
+                                      without an excitation -15 +/- 4.6 (z -3.3; 3 : 18) of 4788 = -0.3% +/- 0.1%; with one -3 +/- 4.4 (z -0.7; 8 : 11) of 3037 = -0.1% +/- 0.1%
+           derived+blind - derived  -217 +/- 33.0 (z -6.6; 435 : 652) of 7825  = -2.8% +/- 0.4%      (first set -2.4% +/- 1.0%, repeat -2.9% +/- 0.5%)
+                                      without an excitation -164 +/- 29.2 (z -5.6; 344 : 508) of 4788 = -3.4% +/- 0.6%; with one -53 +/- 15.3 (z -3.5; 91 : 144) of 3037 = -1.7% +/- 0.5%
+           aware - blind            +199 +/- 32.5 (z +6.1; 628 : 429) of 7608  = +2.6% +/- 0.4%      (first set +2.4% +/- 1.0%, repeat +2.7% +/- 0.5%)
+                                      without an excitation +149 +/- 28.8 (z +5.2; 490 : 341) of 4624 = +3.2% +/- 0.6%; with one +50 +/- 15.0 (z +3.3; 138 : 88) of 2984 = +1.7% +/- 0.5%
+     d=5 x10, as designed: 0.5558 excitations and 0.5397 leaked measure-qubit readouts per shot (model; at one readout at most 2.4e-03); the prior adds
+        0.8342 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.1109 (13% of that)
+        detection events per shot: 6.3841 sampled (0.5551 excitations); models: 5.4655 without leakage, leakage adds 0.9255 (excitation model), 1.4446 (edge model)
+        exact      failures of 800000: none 4776, prior 4633; derived 3221, derived+aware 3205, derived+blind 3181
+                   prior - none -143 +/- 25.8 (z -5.5; 261 : 404) of 4776; derived+aware - derived -16 +/- 8.7 (z -1.8; 30 : 46) of 3221; derived+blind - derived -40 +/- 20.8 (z -1.9; 197 : 237) of 3221; aware - blind +24 +/- 19.6 (z +1.2; 205 : 181) of 3181
+                   in the 459124 shots without an excitation: prior - none -11 +/- 11.3 (z -1.0; 58 : 69) of 806; derived+aware - derived +3 +/- 5.2 (z +0.6; 15 : 12) of 867; derived+blind - derived -6 +/- 11.7 (z -0.5; 65 : 71) of 867
+        both sets, 900000 shots, of which 516500 without an excitation:
+           prior - none             -141 +/- 27.3 (z -5.2; 303 : 444) of 5379  = -2.6% +/- 0.5%      (first set +0.3% +/- 1.5%, repeat -3.0% +/- 0.5%)
+                                      without an excitation -4 +/- 12.1 (z -0.3; 71 : 75) of 914 = -0.4% +/- 1.3%; with one -137 +/- 24.5 (z -5.6; 232 : 369) of 4465 = -3.1% +/- 0.5%
+           derived - none           -1772 +/- 53.3 (z -33.2; 535 : 2307) of 5379 = -32.9% +/- 1.0%     (first set -36.0% +/- 2.9%, repeat -32.6% +/- 1.1%)
+                                      without an excitation +65 +/- 8.9 (z +7.3; 72 : 7) of 914 = +7.1% +/- 1.0%; with one -1837 +/- 52.6 (z -34.9; 463 : 2300) of 4465 = -41.1% +/- 1.2%
+           derived+aware - derived  -19 +/- 9.1 (z -2.1; 32 : 51) of 3607      = -0.5% +/- 0.3%      (first set -0.8% +/- 0.7%, repeat -0.5% +/- 0.3%)
+                                      without an excitation +3 +/- 5.6 (z +0.5; 17 : 14) of 979 = +0.3% +/- 0.6%; with one -22 +/- 7.2 (z -3.1; 15 : 37) of 2628 = -0.8% +/- 0.3%
+           derived+blind - derived  -27 +/- 22.1 (z -1.2; 231 : 258) of 3607   = -0.7% +/- 0.6%      (first set +3.4% +/- 1.9%, repeat -1.2% +/- 0.6%)
+                                      without an excitation +0 +/- 12.5 (z +0.0; 78 : 78) of 979 = +0.0% +/- 1.3%; with one -27 +/- 18.2 (z -1.5; 153 : 180) of 2628 = -1.0% +/- 0.7%
+           aware - blind            +8 +/- 20.9 (z +0.4; 222 : 214) of 3580    = +0.2% +/- 0.6%      (first set -4.0% +/- 1.8%, repeat +0.8% +/- 0.6%)
+                                      without an excitation +3 +/- 11.8 (z +0.3; 71 : 68) of 979 = +0.3% +/- 1.2%; with one +5 +/- 17.2 (z +0.3; 151 : 146) of 2601 = +0.2% +/- 0.7%
+     d=7 x10, as designed: 1.1825 excitations and 1.1484 leaked measure-qubit readouts per shot (model; at one readout at most 2.4e-03); the prior adds
+        1.8062 expected faults per shot on 1701 of 1933 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 0.2417 (13% of that)
+        detection events per shot: 13.3370 sampled (1.1819 excitations); models: 11.3162 without leakage, leakage adds 2.0440 (excitation model), 3.1897 (edge model)
+        exact      failures of 800000: none 1462, prior 1394; derived 872, derived+aware 863, derived+blind 835
+                   prior - none -68 +/- 15.8 (z -4.3; 91 : 159) of 1462; derived+aware - derived -9 +/- 4.4 (z -2.1; 5 : 14) of 872; derived+blind - derived -37 +/- 12.8 (z -2.9; 63 : 100) of 872; aware - blind +28 +/- 12.3 (z +2.3; 90 : 62) of 835
+                   in the 245438 shots without an excitation: prior - none -1 +/- 4.1 (z -0.2; 8 : 9) of 75; derived+aware - derived -2 +/- 1.4 (z -1.4; 0 : 2) of 85; derived+blind - derived -6 +/- 4.5 (z -1.3; 7 : 13) of 85
+        both sets, 1000000 shots, of which 306840 without an excitation:
+           prior - none             -98 +/- 17.5 (z -5.6; 104 : 202) of 1837   = -5.3% +/- 1.0%      (first set -8.0% +/- 2.0%, repeat -4.7% +/- 1.1%)
+                                      without an excitation -2 +/- 4.7 (z -0.4; 10 : 12) of 94 = -2.1% +/- 5.0%; with one -96 +/- 16.9 (z -5.7; 94 : 190) of 1743 = -5.5% +/- 1.0%
+           derived - none           -766 +/- 34.1 (z -22.5; 199 : 965) of 1837 = -41.7% +/- 1.9%     (first set -46.9% +/- 4.1%, repeat -40.4% +/- 2.1%)
+                                      without an excitation +10 +/- 3.5 (z +2.9; 11 : 1) of 94 = +10.6% +/- 3.7%; with one -776 +/- 33.9 (z -22.9; 188 : 964) of 1743 = -44.5% +/- 1.9%
+           derived+aware - derived  -13 +/- 5.0 (z -2.6; 6 : 19) of 1071       = -1.2% +/- 0.5%      (first set -2.0% +/- 1.2%, repeat -1.0% +/- 0.5%)
+                                      without an excitation -3 +/- 2.2 (z -1.3; 1 : 4) of 104 = -2.9% +/- 2.2%; with one -10 +/- 4.5 (z -2.2; 5 : 15) of 967 = -1.0% +/- 0.5%
+           derived+blind - derived  -46 +/- 14.1 (z -3.3; 77 : 123) of 1071    = -4.3% +/- 1.3%      (first set -4.5% +/- 3.1%, repeat -4.2% +/- 1.5%)
+                                      without an excitation -7 +/- 5.0 (z -1.4; 9 : 16) of 104 = -6.7% +/- 4.8%; with one -39 +/- 13.2 (z -2.9; 68 : 107) of 967 = -4.0% +/- 1.4%
+           aware - blind            +33 +/- 13.5 (z +2.4; 108 : 75) of 1025    = +3.2% +/- 1.3%      (first set +2.6% +/- 2.9%, repeat +3.4% +/- 1.5%)
+                                      without an excitation +4 +/- 4.5 (z +0.9; 12 : 8) of 97 = +4.1% +/- 4.6%; with one +29 +/- 12.8 (z +2.3; 96 : 67) of 928 = +3.1% +/- 1.4%
+     d=5 x10, data qubits leak, reset alone: 0.5558 excitations and 0.3209 leaked measure-qubit readouts per shot (model; at one readout at most 1.9e-03); the prior adds
+        2.4245 expected faults per shot on 794 of 889 edges (0 new, 0.0e+00 without an edge), the herald-aware prior 1.1201 (46% of that)
+        detection events per shot: 7.7945 sampled (0.5526 excitations); models: 5.4655 without leakage, leakage adds 2.3734 (excitation model), 4.3305 (edge model)
+        exact      failures of 200000: none 3233, prior 2725; derived 2302, derived+aware 2160, derived+blind 2074
+                   prior - none -508 +/- 34.1 (z -14.9; 327 : 835) of 3233; derived+aware - derived -142 +/- 22.3 (z -6.4; 178 : 320) of 2302; derived+blind - derived -228 +/- 27.0 (z -8.4; 251 : 479) of 2302; aware - blind +86 +/- 17.7 (z +4.9; 199 : 113) of 2074
+                   in the 114686 shots without an excitation: prior - none +17 +/- 7.0 (z +2.4; 33 : 16) of 206; derived+aware - derived +10 +/- 5.3 (z +1.9; 19 : 9) of 220; derived+blind - derived +12 +/- 7.1 (z +1.7; 31 : 19) of 220
+        both sets, 300000 shots, of which 172180 without an excitation:
+           prior - none             -753 +/- 41.8 (z -18.0; 499 : 1252) of 4967 = -15.2% +/- 0.8%     (first set -14.1% +/- 1.4%, repeat -15.7% +/- 1.1%)
+                                      without an excitation +22 +/- 9.2 (z +2.4; 53 : 31) of 310 = +7.1% +/- 3.0%; with one -775 +/- 40.8 (z -19.0; 446 : 1221) of 4657 = -16.6% +/- 0.9%
+           derived - none           -1426 +/- 50.0 (z -28.5; 539 : 1965) of 4967 = -28.7% +/- 1.0%     (first set -28.5% +/- 1.7%, repeat -28.8% +/- 1.3%)
+                                      without an excitation +26 +/- 6.3 (z +4.1; 33 : 7) of 310 = +8.4% +/- 2.0%; with one -1452 +/- 49.6 (z -29.3; 506 : 1958) of 4657 = -31.2% +/- 1.1%
+           derived+aware - derived  -246 +/- 27.6 (z -8.9; 257 : 503) of 3541  = -6.9% +/- 0.8%      (first set -8.4% +/- 1.3%, repeat -6.2% +/- 1.0%)
+                                      without an excitation +14 +/- 7.2 (z +1.9; 33 : 19) of 336 = +4.2% +/- 2.1%; with one -260 +/- 26.6 (z -9.8; 224 : 484) of 3205 = -8.1% +/- 0.8%
+           derived+blind - derived  -371 +/- 33.0 (z -11.2; 360 : 731) of 3541 = -10.5% +/- 0.9%     (first set -11.5% +/- 1.5%, repeat -9.9% +/- 1.2%)
+                                      without an excitation +10 +/- 9.2 (z +1.1; 47 : 37) of 336 = +3.0% +/- 2.7%; with one -381 +/- 31.7 (z -12.0; 313 : 694) of 3205 = -11.9% +/- 1.0%
+           aware - blind            +125 +/- 21.3 (z +5.9; 290 : 165) of 3170  = +3.9% +/- 0.7%      (first set +3.6% +/- 1.1%, repeat +4.1% +/- 0.9%)
+                                      without an excitation +4 +/- 6.2 (z +0.6; 21 : 17) of 346 = +1.2% +/- 1.8%; with one +121 +/- 20.4 (z +5.9; 269 : 148) of 2824 = +4.3% +/- 0.7%
+
+5. The strength of the prior: d = 5, CZ leakage x10, no heralds, exact matching; the same shots decoded with the blind prior of a chip that
+   leaks x3 to x300. The prior of x10 is the right one: it holds the probability of every single fault. But the faults of one excitation
+   come together, and to independent edges with the right probabilities a group of them looks too unlikely
+     Gamma-1 as designed, 200000 shots: no prior 1192 failures
+        prior of x3  : -29 +/- 8.7 (z -3.3; 23 : 52) of 1192 = -2.4% +/- 0.7%; in the 114479 shots without an excitation +4 +/- 4.2 (z +0.9; 11 : 7) of 192
+        prior of x10 : -35 +/- 13.3 (z -2.6; 71 : 106) of 1192 = -2.9% +/- 1.1%; in the 114479 shots without an excitation +15 +/- 6.7 (z +2.2; 30 : 15) of 192
+        prior of x30 : -26 +/- 17.4 (z -1.5; 139 : 165) of 1192 = -2.2% +/- 1.5%; in the 114479 shots without an excitation +24 +/- 8.6 (z +2.8; 49 : 25) of 192
+        prior of x100: -7 +/- 22.8 (z -0.3; 256 : 263) of 1192 = -0.6% +/- 1.9%; in the 114479 shots without an excitation +48 +/- 11.1 (z +4.3; 86 : 38) of 192
+        prior of x300: +232 +/- 30.3 (z +7.7; 574 : 342) of 1192 = +19.5% +/- 2.5%; in the 114479 shots without an excitation +165 +/- 16.1 (z +10.3; 212 : 47) of 192
+     data qubits leak, reset alone, 200000 shots: no prior 3322 failures
+        prior of x3  : -229 +/- 23.2 (z -9.9; 154 : 383) of 3322 = -6.9% +/- 0.7%; in the 114530 shots without an excitation +1 +/- 5.7 (z +0.2; 17 : 16) of 208
+        prior of x10 : -542 +/- 33.9 (z -16.0; 305 : 847) of 3322 = -16.3% +/- 1.0%; in the 114530 shots without an excitation +9 +/- 8.2 (z +1.1; 38 : 29) of 208
+        prior of x30 : -812 +/- 43.9 (z -18.5; 559 : 1371) of 3322 = -24.4% +/- 1.3%; in the 114530 shots without an excitation +41 +/- 11.7 (z +3.5; 89 : 48) of 208
+        prior of x100: -867 +/- 54.2 (z -16.0; 1033 : 1900) of 3322 = -26.1% +/- 1.6%; in the 114530 shots without an excitation +147 +/- 16.3 (z +9.0; 207 : 60) of 208
+        prior of x300: +675 +/- 71.7 (z +9.4; 2908 : 2233) of 3322 = +20.3% +/- 2.2%; in the 114530 shots without an excitation +759 +/- 30.1 (z +25.2; 833 : 74) of 208
+
+Sections 2 to 4 print 104 comparisons over all shots of one set, 34 of them with |z| > 2; if no run were better than another, about 4 would
+be (binomial, given the shots on which two runs differ). The sums over both sets are not counted. The comparisons are not independent: exact
+matching and union-find decode the same shots, the comparisons of a point share their runs, and points with the same seed share many shots
+(not the reset alone with the DQLR schemes: their circuits differ).
+
+study complete in 6822 s

@@ -227,6 +227,13 @@ the chip in the same data file.
   largest backlog seen in 50,000 shots was 1205 rounds (1337 with a 20-round window); with parallel cluster growth it
   was 4.7 rounds (7.6). These are the largest values seen, not bounds. Open: synthesis, to test the model's timing
   assumptions.
+- Windowed decoding of lattice-surgery operations (`surgery_stream.hpp`, `docs/design/windowed-surgery-decoding.md`):
+  the sliding and parallel windows of the union-find decoder on the joint graph of an operation, when each outcome is
+  final, and what waiting for a merge outcome costs. With Beta-1 physics at d = 5 a merge outcome decided one round after
+  the merge ends is wrong 1.05x as often as with batch union-find, and for a step that one patch waits for that is the best
+  moment to decide; with more patches waiting it is the end of the merge. The decision times are the decoder's cost model.
+  Open: a gate that acts on the outcome (a T gate by injection), the path from the decoder back to the control system, and
+  a synthesis.
 - An impact veto: per-shot impact injection, a sliding space-time window veto calibrated to a false-veto rate, and the
   floor with shot-by-shot discard or a latched hold. See `docs/design/impact-veto.md`.
 - Linear-time fault enumeration: setup cost linear in the number of rounds (Gamma-1, d = 7, 50 rounds: 1.3 s against

@@ -51,6 +51,7 @@ constant of 30–100 ns costs each CZ of the Alpha-1 v1.1 cycle 1.3e-3 when the 
 | Leakage prior | `qec.hpp` | `apply_leakage_prior`, `qpuforge qec --leak-prior` (opt-in): the faults that leakage causes, as edge probabilities of the detector error model, so that a shot without a herald is decoded with them in mind; with derived weights a herald then replaces what the weights hold for its readout. Gamma-1 at ten times its leakage, 14 rounds, exact matching, the same syndromes, failures without heralds, without / with the prior: d = 3 9410 / 8986 (−4.5% ± 0.4% in 500,000 shots; two fifths of the gain in shots without any leakage), d = 5 5379 / 5238 (−2.6% ± 0.5% in 900,000 shots), d = 7 1837 / 1739 (−5.3% ± 1.0% in 1,000,000 shots). With the data qubits as the leaking partners and the reset alone, where leakage lasts for rounds, d = 5: 4967 / 4214 (−15.2% ± 0.8% in 300,000). On top of derived herald weights the four changes are −2.8%, −0.7% (not resolved), −4.3% and −10.5%. At the chip's own leakage no change is resolved at d = 3 and 5 (d = 5: 225 / 224; d = 7 was not decoded there). Independent edges cannot hold that the faults of one excitation come together: on Gamma-1 as designed the model predicts 1.54 to 1.59 times the detection events that leakage causes. See `results/leak_prior_study.txt` |
 | Decoder operation model | `unionfind.hpp`, `qec.hpp` | Operation counters in the union-find decoders (`UFOpCounts`; the plain decode pays nothing), `run_stream_profile`, and two stated hardware cost models at 250 MHz (`UFCostModel`). **A model, not hardware.** Gamma-1 d = 7 at its own noise, window 10 / commit 5, cycles per committed round (mean / 99.9th / max) against a round of 183 cycles: serial block-RAM design 142 / 2083 / 22157, largest backlog seen 1205 rounds; parallel cluster growth 10.8 / 58 / 173, largest backlog seen 4.7 rounds (in 50,000 shots, about 1.9 s of chip time; not bounds). An isolated-pair pre-decoder clears 30% of those windows (31% of those with defects), does not shorten the tail of the cost per window and costs logical errors at d = 7 (85 -> 115 failures on the same syndromes, +30 ± 7.1) |
 | Parallel-window union-find | `unionfind.hpp`, `qec.hpp` | First-layer windows with open time boundaries, decoded from the syndrome as measured, then seams with closed time boundaries (`ParallelWindows`, `qpuforge qec --decoder uf-parallel`). `ListSchedule` runs them on K identical units. **A model of the schedule, not hardware.** The constructor refuses a buffer or gap shorter than an edge span, a seam in which a detector cut off at its closed time boundary has no path to the boundary (graphs with measurement errors only), and any edge committed twice. Commit, buffer and gap default to the code distance. Gamma-1, d = 7, 10,000 shots: batch union-find 18 failures, layout 7/7/7 has 19 (+1 +/- 1.0), a one-round buffer has 46 (+28 +/- 5.7). See `results/parallel_window_study.txt` |
+| Windowed surgery decoding | `surgery_stream.hpp`, `unionfind.hpp` | The sliding and parallel windows of the union-find decoder on the joint graph of a lattice-surgery operation, so that its early rounds are decoded while later ones are measured (`surgery_stream_decoder`, `run_surgery_stream`). One pass gives every outcome, and `surgery_stream_info` says when each is final. ZZ on \|00⟩ with Beta-1 physics, d = 5, 200,000 shots, against batch union-find: a merge outcome decided with the last merged round is wrong 1.20x as often, one round later 1.05x, one round earlier 2.41x. Weighed against the errors of a patch that waits, one round after the merge is the best moment to decide at d = 5; with more patches waiting it is the end of the merge. Decision times come from the two cost models above. **A model, not hardware**, and no gate that waits for an outcome is simulated ([design note](docs/design/windowed-surgery-decoding.md)) |
 
 Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decoder_study.cpp`); for the derived weights, the
 data-qubit herald and the operation model [`results/decoder_study2.txt`](results/decoder_study2.txt)
@@ -104,6 +105,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
 ./build/parallel_window_study  # parallel-window union-find -> results/parallel_window_study.{txt,json}
 ./build/leak_prior_study       # leakage in the decoder's model -> results/leak_prior_study.{txt,json}
+./build/surgery_stream_study   # windowed decoding of surgery operations -> results/surgery_stream_study.{txt,json}
 python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data (also: gamma)
 ```
 
@@ -111,7 +113,7 @@ python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data
 
 The `json` and `gds` unit groups (64 checks) cover the JSON parser/writer (including a lossless design-file round trip for the `gen0`, `alpha1`, `alpha1v11` and `beta1` presets) and the GDSII stream writer (record framing, UNITS encoding, coordinate/record-length guards, reproducible `SOURCE_DATE_EPOCH` dates).
 
-- The five `smoke` entries run the review programs and the surgery study end to end with 200 shots, and the flux-line study on a reduced set. They write into the build tree and
+- The six `smoke` entries run the review programs and the two surgery studies end to end with 200 shots, and the flux-line study on a reduced set. They write into the build tree and
   leave the committed outputs untouched.
 - Each review program also takes `--out DIR`, `--cache FILE` and `--smoke`; see `examples/review_io.hpp`.
 - Committed review outputs, except the historical Alpha-1 v1.0 review, record their source commit, compiler, seeds and
@@ -269,6 +271,10 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   derived weights, heralds that carry no information change no decoding. At d = 5 with leaking data qubits the prior
   lowers the failures by more than four paired standard errors. (The counts this group prints are not in
   `results/test_output.txt`, which predates it.)
+* Windowed surgery decoding: on 6,000 random syndromes of the ZZ, XX and CNOT graphs (d = 3) the committed corrections
+  clear the syndrome, and one window over the whole operation predicts what batch union-find predicts. Flipping detectors
+  after an outcome's final round never changes it (1,800 trials); flipping them in that round does. A decoder that takes no
+  time gives the static decision times in every shot.
 * Impact veto: impacts without excess noise leave every shot unchanged; a calibrated threshold holds its false-veto
   rate on fresh data; the veto catches 69% of chip-wide impacts at d = 5 and removes most of their excess error.
 * Memory-X: noiseless runs are deterministic, the detector error model is graph-like, and every single fault is

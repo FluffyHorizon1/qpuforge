@@ -462,3 +462,5 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   Schedules).
 - The chip account counts qubits, couplers and lines and checks frequencies. It has no layout, no control-line routing
   and no mask.
+- Every decoder here takes the whole operation at once. The same joint graph in sliding and parallel windows, the round
+  after which each outcome is final, and the price of waiting for one are in `windowed-surgery-decoding.md`.

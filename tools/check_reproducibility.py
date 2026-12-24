@@ -9,8 +9,8 @@
 
 Run from the repository root. B is a built tree (Release, any compiler, any OMP_NUM_THREADS). Comparison is bit-for-bit
 after masking only what is measured rather than computed:
-  * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, `decode_ns_per_shot`, and the provenance block except its seeds
-           and CZ model version.
+  * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, `decode_us_per_shot*`, `decode_ns_per_shot`, and the
+           provenance block except its seeds and CZ model version.
   * text:  the "review complete in N s" line, the last line of `qpuforge run`, "(N s)", and decode-time figures (in
            `surgery_study.txt` also the decode_us column of section 4, its decode-time ratio and the runtime line); lines are
            compared as a sorted multiset because one banner line is written on stderr and its position relative to stdout
@@ -36,7 +36,7 @@ POLICY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'results_polic
 
 # ---------------------------------------------------------------- masking
 
-VOLATILE_JSON = re.compile(r'^(runtime_s|date_utc|decode_us_per_round.*|decode_ns_per_shot)$')
+VOLATILE_JSON = re.compile(r'^(runtime_s|date_utc|decode_us_per_(round|shot).*|decode_ns_per_shot)$')
 KEEP_PROVENANCE = ('seeds', 'cz_model_version')
 
 
@@ -76,7 +76,8 @@ def norm_text(data):
 def norm_surgery_text(data):
     """results/surgery_study.txt: also the wall-clock figures the study prints (informational, not reproducible)."""
     text = data.decode('utf-8', 'replace')
-    text = re.sub(r'(?m)(\d\.\d{5}\+-\d\.\d{5}\s+\d+\s+\d+\s+\d+\s+)[0-9.]+$', r'\1N', text)   # section 4: decode_us
+    # Section 4: decode_us, with the padding of its right-aligned column (a time may gain or lose a digit).
+    text = re.sub(r'(?m)(\d\.\d{5}\+-\d\.\d{5}\s+\d+\s+\d+\s+\d+)\s+[0-9.]+$', r'\1 N', text)
     text = re.sub(r'decode time [0-9.]+-[0-9.]+x', 'decode time N-Nx', text)
     text = re.sub(r'(?m)^runtime \d+ s$', 'runtime N s', text)
     return norm_text(text.encode())
@@ -285,9 +286,10 @@ def regen(root, build, tier):
 # The lattice-surgery study at its committed 100000 shots takes over an hour (results/PROVENANCE.md has the command).
 # The full tier runs it in smoke mode (d = 3, strips 1 and 3, 200 shots) and compares, for every entry present in both
 # runs, everything the shot count does not change: the noiseless checks; for each Monte Carlo point (sections 2, 5b and
-# 5c) its circuit, schedule, seed and detector-error-model figures; and the d = 5 chip account of section 6. A listed
-# field missing from either entry fails. Not compared: the logical errors, the decode times and the fabrication Monte
-# Carlo (10 samples in the smoke run, 100 in the committed one).
+# 5c) its circuit, schedule, seed and detector-error-model figures; the seed and schedule of each point of 4b; the
+# geometry, noiseless check, hook-model sweep and fault distances of the routes with bends (5d); and the d = 3 chip
+# account of section 6. A listed field missing from either entry fails. Not compared: the logical errors, the decode
+# times, the cycle counts of 4b and the fabrication Monte Carlo (10 samples in the smoke run, 100 in the committed one).
 SURGERY_POINT_FIELDS = ('rounds', 'duration_ns', 'detectors', 'fault_mechanisms', 'hyperedge_faults', 'hyperedge_p', 'undetectable_logical',
                         'decoded_basis', 'seed', 'qubits', 'data_qubits', 'couplers', 'other_type_detectors', 'joint_edges', 'joint_mixed_edges',
                         'joint_minority_p', 'correlated_edge_pairs', 'joining_qubits', 'joining_ahead_asap_ns', 'duration_asap_ns')
@@ -299,6 +301,12 @@ SURGERY_SECTIONS = (
     ('merged_rounds', ('op', 'inputs', 'd', 'strip', 'merged_rounds'), ('seed', 'rounds', 'duration_ns', 'detectors', 'hyperedge_faults', 'hyperedge_p')),
     ('chip_account', ('lattice', 'd'), ('strip', 'qubits', 'data', 'measure', 'couplers', 'feedlines', 'lines', 'design_frequencies', 'collisions',
                                        'cz_frequency_combinations', 'max_abs_zz_kHz')),
+    ('uf_cost', ('chip', 'op', 'inputs', 'd'), ('seed', 'rounds', 'duration_ns')),
+    ('bends_noiseless_check', ('route', 'op', 'd', 'depth'), ('qubits', 'data', 'merged_faces', 'weight3_faces', 'notched_cells', 'reoriented_faces',
+                                                             'hook_model_patch_orders', 'hook_model_used', 'experiments', 'failed')),
+    ('bends_hook_model', ('op', 'd', 'route', 'depth', 'shift'), ('free_chains', 'patch_orders', 'all_turned', 'best_subset', 'used')),
+    ('bends', ('op', 'inputs', 'd', 'route', 'depth'), ('seed', 'qubits', 'rounds', 'duration_ns', 'detectors', 'fault_mechanisms', 'hyperedge_faults',
+                                                        'hyperedge_p', 'fault_distance', 'hook_model')),
 )
 
 

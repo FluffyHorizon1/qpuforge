@@ -56,7 +56,9 @@
     "results/leak_prior_study.json",
     "results/leak_prior_study.txt",
     "results/parallel_window_study.json",
-    "results/parallel_window_study.txt"
+    "results/parallel_window_study.txt",
+    "results/correlated_uf_study.json",
+    "results/correlated_uf_study.txt"
   ],
   "gds": [
     {

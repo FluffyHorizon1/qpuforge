@@ -133,7 +133,7 @@ static void surgery_case(const std::string& name, const SurgeryExperiment& E, lo
     const SurgerySetup M = prepare_surgery(D, R, leaky(D, R), E, surgery_decode_basis(E), correlated);
     shot_by_shot(name, M.frame, M.is_data, {}, seed, shots, nullptr, nullptr);
     std::vector<SurgeryDecoder> modes = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF};
-    if (correlated) modes.push_back(SurgeryDecoder::Correlated);
+    if (correlated) { modes.push_back(SurgeryDecoder::Correlated); modes.push_back(SurgeryDecoder::CorrelatedUF); }
     const auto a = run_surgery_decoders(M, shots, seed, modes, 0);
     const auto b = run_surgery_decoders(M, shots, seed, modes, 1);
     CHECK(a.size() == b.size(), "%s: result counts differ", name.c_str());
@@ -141,7 +141,8 @@ static void surgery_case(const std::string& name, const SurgeryExperiment& E, lo
         const SurgeryResult &x = a[m], &y = b[m];
         CHECK(x.errors == y.errors && x.any_errors == y.any_errors && same(x.p, y.p) && same(x.p_any, y.p_any) && same(x.p_sem, y.p_sem),
               "%s, decoder %zu: logical errors differ (any %ld vs %ld)", name.c_str(), m, x.any_errors, y.any_errors);
-        CHECK(x.differ == y.differ && x.any_fixed == y.any_fixed && x.any_broken == y.any_broken && x.differ_with == y.differ_with,
+        CHECK(x.differ == y.differ && x.any_fixed == y.any_fixed && x.any_broken == y.any_broken && x.differ_with == y.differ_with &&
+              x.worse_than == y.worse_than,
               "%s, decoder %zu: decoder comparisons differ", name.c_str(), m);
         CHECK(same(x.mean_defects, y.mean_defects) && same(x.detection_rate, y.detection_rate) && x.max_defects == y.max_defects &&
               same(x.leak_events_per_shot, y.leak_events_per_shot),

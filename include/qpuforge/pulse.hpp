@@ -665,7 +665,6 @@ inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipRep
         if (c.spectators_modeled) c.err_total += c.leak_spectator_sim;
     }
     // write back
-    double sum = 0; int n = 0;
     for (const auto& c : tmp) {
         for (auto& p : R.pairs) {
             if (!((p.a == c.a && p.b == c.b))) continue;
@@ -679,10 +678,9 @@ inline std::vector<CZCalibration> calibrate_chip_cz(const ChipDesign& D, ChipRep
             p.cz_interaction_GHz = c.f_int_GHz;
             p.cz_excursion_MHz = c.excursion_MHz;
             p.cz_calibrated = true;
-            sum += c.err_total; ++n;
         }
     }
-    if (n) R.mean_err_2q = sum / n;
+    summarize_report(R);
     return tmp;
 }
 

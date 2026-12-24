@@ -13,7 +13,7 @@
 //   finality   an observable's prediction is the XOR of the masks of the committed edges, so it can only change while
 //              a window that commits an edge carrying that observable is still to be decoded. surgery_stream_info
 //              finds those windows: a merge outcome is carried by edges up to the start of its merge only, and is
-//              final long before the patches are read out.
+//              final long before the patches are read out. surgery_stream_offset places the commit boundaries for that.
 //   runs       run_surgery_stream decodes the shots of run_surgery_decoders (same seeds, same draws) with any number of
 //              window layouts, compares each with batch union-find on the same shots, and, given cost models, times
 //              the windows on a decoder schedule (UFCostModel, ListSchedule) to give the time at which each
@@ -84,6 +84,22 @@ inline StreamingUnionFind surgery_stream_decoder(const SurgerySetup& M, int wind
 }
 inline StreamingUnionFind surgery_stream_decoder(const SurgerySetup& M, const ParallelWindows& p) {
     return StreamingUnionFind(M.jdem.n_det, M.jdem.edges, M.view.detector_round, p);
+}
+// The offset with which sliding windows of `window` rounds that commit `commit` settle a merge outcome soonest: a commit
+// boundary falls right after the last round in which an edge that carries it begins (the round after its merge starts). Of
+// several observables that can be final before the readout, the one whose edges end first decides. 0 if none can.
+inline int surgery_stream_offset(const SurgerySetup& M, int window, int commit) {
+    if (commit < 1 || window <= commit) throw std::runtime_error("surgery_stream_offset: needs 1 <= commit < window");
+    const auto& rd = M.view.detector_round;
+    int first = -1;
+    for (std::size_t k = 0; k < M.obs.size(); ++k) {
+        int last = -1;   // an edge is committed by the window that owns its earlier end
+        for (const auto& e : M.jdem.edges)
+            if ((e.obs >> k) & 1) last = std::max(last, e.b >= 0 ? std::min(rd[std::size_t(e.a)], rd[std::size_t(e.b)]) : rd[std::size_t(e.a)]);
+        // with the boundary right after that round, the window still holds window - commit rounds more
+        if (last >= 0 && last + window - commit < M.exp.total_rounds) first = first < 0 ? last : std::min(first, last);
+    }
+    return first < 0 ? 0 : (commit - (first + 1) % commit) % commit;
 }
 // "10/5" (window/commit), "10/5+2" (with an offset), "par 5/5/5" (commit/buffer/gap)
 inline std::string surgery_stream_name(const StreamingUnionFind& S) {

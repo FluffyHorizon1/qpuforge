@@ -621,8 +621,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `surgery_stream_info` (the rounds whose edges carry each observable, the windows that commit them, and when its
   prediction is final) and `run_surgery_stream` (any number of window layouts against batch union-find on the shots of
   `run_surgery_decoders`, with decision times from the decoder cost models on any number of units). Test group
-  `surgery_stream` (22 checks, about 3 s, label `qec`), smoke run of the study, design note
+  `surgery_stream` (24 checks, about 3 s, label `qec`), smoke run of the study, design note
   `docs/design/windowed-surgery-decoding.md`.
+- `qpuforge surgery --decoder uf-stream` and `uf-parallel`: joint union-find in sliding windows (`--window`, `--commit`,
+  `--offset`) or in parallel ones (`--commit`, `--buffer`, `--seam`, on `--units` decoder units), after `joint-uf` on the
+  same shots; they are not part of `all`. The command prints the errors and when each value is final, with the decode
+  times of the two cost models. `--window`, `--commit` and `--buffer` are named as in `qpuforge qec`; its `--gap` is
+  `--seam` here, where `--gap` is the routing strip; `--offset` and `--units` are new. The defaults follow the distance
+  (2d/d and d/d/d). The default offset is that of the new `surgery_stream_offset` (`surgery_stream.hpp`): a commit
+  boundary right after the last edge that carries the merge outcome, which is then final soonest.
 - `StreamingUnionFind`: the window graphs keep an edge's observable mask (up to 8 observables; before, one bit). The
   sliding layout takes an `offset`, which sets where its commit boundaries fall in the shot, and `committing_window()`
   names the window that commits an edge. With offset 0 and one-bit edges nothing changes.

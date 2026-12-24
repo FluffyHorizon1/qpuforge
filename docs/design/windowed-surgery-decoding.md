@@ -111,6 +111,44 @@ that is later. A decoder that takes no time gives the static times of `surgery_s
 
 Not included: moving the syndrome from the readout chain to the decoder and the decision back to the control system.
 
+## On the command line
+
+`qpuforge surgery --decoder uf-stream` runs an operation through sliding windows, `--decoder uf-parallel` through
+parallel ones. Both come after `joint-uf` on the same shots, which is batch union-find on the same graph.
+
+```bash
+qpuforge surgery --op zz --d 3 --pre 3 --post 3 --shots 200000 --seed 7300 --decoder uf-stream --cache results/cz_cache.json
+```
+
+```
+    decoder: joint union-find in sliding windows of 6 rounds committing 3, 1 round early (6/3+1): 3 windows
+    logical error m_ZZ     0.01039 +- 0.00023
+    logical error Z_A      0.00799 +- 0.00020
+    logical error Z_B      0.00788 +- 0.00020
+    any observable wrong   0.01930 +- 0.00031
+    against joint union-find on the same shots: 75 predictions differ; any wrong fixed in 27 shots, broken in 43
+    when each value is final, in us from the start of the program (merge over at 4.56):
+      value     after                no decode time           parallel growth                    serial
+                                                               mean    99.9 %            mean    99.9 %
+      m_ZZ      8 of 9 rounds                  6.03            6.10      6.46            6.46     12.51
+      Z_A       the readout                    6.75            6.80      7.10            7.16     14.16
+      Z_B       the readout                    6.75            6.80      7.10            7.16     14.16
+    decode times: cost models of a decoder with 1 unit at 250 MHz, nothing synthesised. Work per shot: 3 % (parallel growth) and 15 % (serial) of
+    the program's duration
+```
+
+- The defaults follow the distance: windows of 2d rounds that commit d, or d/d/d in parallel. `--window`, `--commit`,
+  `--buffer` and `--seam` change them. (`--seam` is the `gap` of `ParallelWindows`; `--gap` is the routing strip here.)
+- Without `--offset`, `surgery_stream_offset` puts a commit boundary right after the last edge that carries the merge
+  outcome. If every value needs the readout with such windows, as in the CNOT, the offset is 0.
+- `--units` is the number of decoder units of the parallel layout. Sliding windows wait for one another, so a second
+  unit would stay idle, and `uf-stream` does not take the option.
+- A layout must fit the longest edge of the graph (see **Buffer** above). If it does not, the command stops before the
+  shots and names the options.
+- With the default schedule, one round before and after the merge, a window of 2d rounds holds a whole ZZ or XX
+  measurement, and the command says so. `--pre` and `--post` add the rounds that make windows useful.
+- With the schedule and the seeds of the study the command prints the study's figures.
+
 ## Results
 
 `surgery_stream_study` on Beta-1 physics: d rounds of separate patches, d merged rounds, d rounds after the split;
@@ -256,7 +294,7 @@ merge.)
 
 ## Checks
 
-Test group `surgery_stream` (22 checks, about 3 s), on bare coupling graphs with a hand-made noise model:
+Test group `surgery_stream` (24 checks, about 3 s), on bare coupling graphs with a hand-made noise model:
 
 - **Masks.** On a graph made by hand every single error returns its mask (1, 2, 4 or 128) through 13 layouts. An edge
   over two rounds is committed whole in eight more, and four layouts too short for it are refused.
@@ -265,6 +303,8 @@ Test group `surgery_stream` (22 checks, about 3 s), on bare coupling graphs with
   rounds) and eight layouts each, the commit regions partition the rounds, and the window that commits each edge, the
   rounds that carry each observable and the final rounds and times equal a computation from the rounds alone. The same
   figures are worked out by hand on a small graph.
+- **Offset.** `surgery_stream_offset` is worked out by hand on two small graphs, and compared with every other offset on
+  the six operations, for commit regions of 1 to 5 rounds: none makes an outcome final sooner.
 - **Corrections.** On 7,200 random syndromes the committed edges clear the syndrome, the prediction is the XOR of
   their masks, and one window over the whole shot predicts what batch union-find predicts.
 - **Finality, by experiment.** Flipping random detectors after an outcome's final round never changes its prediction
@@ -279,6 +319,10 @@ Test group `surgery_stream` (22 checks, about 3 s), on bare coupling graphs with
   one detector.
 - **Determinism.** Every tally and histogram is the same with one and four threads. The determinism digest of the
   existing decoders is byte-identical with and without the changes to `unionfind.hpp`.
+
+On the command line, CTest runs both window decoders on a ZZ measurement and checks the layout and the round and time at
+which the outcome is final. It also checks the refusals: an option of another decoder or out of range is a usage error,
+and a layout too short for the graph stops before the shots.
 
 The study repeats two of them on every shot of every point: one window over the whole shot equals batch union-find,
 and every correction clears its syndrome.

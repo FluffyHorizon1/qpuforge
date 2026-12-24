@@ -1707,7 +1707,38 @@ static void test_fault_enumeration() {
     std::puts("[faults] sparse and linear-time single-fault enumeration against the reference, fault by fault");
     long total = 0, differ = 0, differ_direct = 0; double t_ref = 0, t_direct = 0, t_fast = 0;
     auto same = [](const FaultSignature& a, const FaultSignature& b) {
-        return a.dets == b.dets && a.obs == b.obs && a.p == b.p && a.moment == b.moment && a.what == b.what;
+        return a.dets == b.dets && a.obs == b.obs && a.p == b.p && a.moment == b.moment && a.what == b.what && a.channel == b.channel;
+    };
+    // The numbers of the noise channels, from the program: one for each place with a chance of an error. The outcomes of a
+    // channel exclude each other and are 1, 3 or 15 Paulis closed under multiplication, so any two of them make a third.
+    // Two channels under one number are not closed; one channel under two numbers is one too many.
+    long channels = 0, channels_wrong = 0;
+    auto check_channels = [&](const FrameProgram& F, const std::vector<FaultSignature>& faults) {
+        long places = 0;
+        for (const auto& fm : F.moments) {
+            for (const auto& o : fm.ops) places += (o.op == Op::MEASURE || o.op == Op::RESET) && o.p > 0;
+            if (F.p1 > 0) places += long(fm.ctrl1.size());
+            for (const auto& c : fm.ctrl2) places += c.p > 0;
+            if (F.dqlr_err > 0) places += long(fm.dqlr.size());
+            for (const auto& t : fm.zz) places += t.pa + t.pb + t.pab > 0;
+            for (const auto& q : fm.deco) places += q.px + q.py + q.pz > 0;
+        }
+        std::map<int, std::vector<const FaultSignature*>> outcomes;
+        for (const auto& s : faults) outcomes[s.channel].push_back(&s);
+        channels += long(outcomes.size()); channels_wrong += std::abs(long(outcomes.size()) - places) + long(outcomes.count(-1));
+        for (const auto& c : outcomes) {
+            const auto& v = c.second;
+            bool ok = v.size() == 1 || v.size() == 3 || v.size() == 15;
+            for (std::size_t i = 0; i < v.size(); ++i)
+                for (std::size_t j = 0; j < i; ++j) {
+                    std::vector<int> dets;
+                    std::set_symmetric_difference(v[i]->dets.begin(), v[i]->dets.end(), v[j]->dets.begin(), v[j]->dets.end(), std::back_inserter(dets));
+                    bool third = false;
+                    for (std::size_t k = 0; k < v.size(); ++k) third = third || (k != i && k != j && v[k]->dets == dets && v[k]->obs == (v[i]->obs != v[j]->obs));
+                    ok = ok && third && v[i]->moment == v[j]->moment && v[i]->what == v[j]->what;
+                }
+            channels_wrong += !ok;
+        }
     };
     auto compare_frame = [&](const FrameProgram& F, const MemoryExperiment& E) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -1719,6 +1750,7 @@ static void test_fault_enumeration() {
         const auto t3 = std::chrono::steady_clock::now();
         t_ref += std::chrono::duration<double>(t1 - t0).count(); t_direct += std::chrono::duration<double>(t2 - t1).count();
         t_fast += std::chrono::duration<double>(t3 - t2).count();
+        check_channels(F, c);
         if (a.size() != b.size() || a.size() != c.size()) { differ += long(std::max(a.size(), c.size())); return; }
         for (std::size_t i = 0; i < a.size(); ++i) {
             ++total;
@@ -1758,6 +1790,7 @@ static void test_fault_enumeration() {
     std::printf("  time slices of a 6-round d=3 memory: %zu with equal CZ durations, %zu with unequal ones\n", slices_equal, slices_unequal);
     CHECK(total > 100000 && differ == 0, "linear-time fault enumeration differs from the reference on %ld of %ld faults", differ, total);
     CHECK(differ_direct == 0, "sparse fault enumeration differs from the reference on %ld of %ld faults", differ_direct, total);
+    CHECK(channels > 10000 && channels_wrong == 0, "%ld of %ld noise channels are numbered wrongly", channels_wrong, channels);
     CHECK(2 * slices_unequal > 3 * slices_equal, "the unequal-duration case does not exercise the many-slice regime (%zu vs %zu slices)", slices_unequal, slices_equal);
     // scaling: the work per fault (time slices processed, a deterministic count) must not grow with the number of
     // rounds (d = 5, 10 against 40 rounds); for the sparse version it grows about 4x. Wall-clock time is printed only.
@@ -4641,6 +4674,7 @@ static FaultSweep reference_pair_sweep(const SurgerySetup& M, const std::vector<
     FaultSweep r;
     std::vector<const SurgeryFault*> in;
     for (const auto& f : faults) if (f.dets.size() <= 2 && f.other.size() <= 2 && f.dets.size() + f.other.size() > 0) { in.push_back(&f); r.total_p += f.p; }
+    r.drawn = pairs;
     TwoPassReference ref(M);
     DecodeScratch plain;
     for (long k = 0; k < pairs; ++k) {
@@ -4652,13 +4686,13 @@ static FaultSweep reference_pair_sweep(const SurgerySetup& M, const std::vector<
             for (double sum = in[0]->p; sum < u && i + 1 < in.size(); sum += in[i]->p) ++i;
             d = in[i];
         }
-        if (drawn[0] == drawn[1]) continue;
+        if (drawn[0] == drawn[1] || (drawn[0]->channel != -1 && drawn[0]->channel == drawn[1]->channel)) continue;
         tally_fault_set(r, ref, plain, odd_ones(drawn[0]->dets, drawn[1]->dets), odd_ones(drawn[0]->other, drawn[1]->other), unsigned(drawn[0]->mask) ^ unsigned(drawn[1]->mask), 0.0, second, opt);
     }
     return r;
 }
 static bool same_sweep(const FaultSweep& a, const FaultSweep& b) {
-    return a.cases == b.cases && a.wrong == b.wrong && a.wrong_plain == b.wrong_plain && a.broken == b.broken && a.repaired == b.repaired && a.total_p == b.total_p &&
+    return a.cases == b.cases && a.drawn == b.drawn && a.wrong == b.wrong && a.wrong_plain == b.wrong_plain && a.broken == b.broken && a.repaired == b.repaired && a.total_p == b.total_p &&
            a.wrong_p == b.wrong_p && a.wrong_plain_p == b.wrong_plain_p && a.broken_p == b.broken_p && a.repaired_p == b.repaired_p;
 }
 
@@ -4994,24 +5028,47 @@ static void test_correlated_uf() {
         }
         CHECK(same_sweep(p_unf, reference_pair_sweep(M, fs, pairs, 5, U, unfiltered)) && same_sweep(p_def, reference_pair_sweep(M, fs, pairs, 5, U, {})) &&
               same_sweep(p_m, reference_pair_sweep(M, fs, pairs, 5, X, unfiltered)) && p_unf.broken > p_def.broken && std::abs(p_def.total_p - 0.0945) < 1e-15 &&
-              sweep_fault_pairs(M, fs, 0, 5).cases == 0, "chain model: sweep_fault_pairs differs from its recount (%ld pairs decoded; broken %ld without the rules, %ld with)", p_unf.cases,
+              sweep_fault_pairs(M, fs, 0, 5).cases == 0 && sweep_fault_pairs(M, fs, 0, 5).drawn == 0, "chain model: sweep_fault_pairs differs from its recount (%ld pairs decoded; broken %ld without the rules, %ld with)", p_unf.cases,
               p_unf.broken, p_def.broken);
+        // Then again with noise channels: the one pair of mechanisms that unfiltered hints break is two outcomes of one
+        // channel, so no shot has both; two other mechanisms have channels of their own.
         {
-            FaultSweep share;                      // the probabilities of a pair with two different mechanisms, and of a wrong one
             TwoPassReference ref(M);
             DecodeScratch plain;
-            double different = 0;
-            for (std::size_t i = 0; i < fs.size(); ++i)
-                for (std::size_t j = 0; j < fs.size(); ++j) {
-                    if (i == j) continue;
-                    const double p = fs[i].p * fs[j].p / (0.0945 * 0.0945);
-                    different += p;
-                    tally_fault_set(share, ref, plain, odd_ones(fs[i].dets, fs[j].dets), odd_ones(fs[i].other, fs[j].other), unsigned(fs[i].mask) ^ unsigned(fs[j].mask), p, U, unfiltered);
+            std::size_t bi = 0, bj = 0;            // that pair
+            double worst = 0, broken_p[2] = {0, 0};
+            FaultSweep got[2] = {p_unf, {}};
+            auto by_channel = fs;
+            for (int run = 0; run < 2; ++run) {
+                FaultSweep share;                  // the probabilities of a draw that is a pair, and of a wrong one
+                double different = 0;
+                for (std::size_t i = 0; i < fs.size(); ++i)
+                    for (std::size_t j = 0; j < fs.size(); ++j) {
+                        if (i == j || (run == 1 && ((i == bi && j == bj) || (i == bj && j == bi)))) continue;
+                        const double p = fs[i].p * fs[j].p / (0.0945 * 0.0945);
+                        const long before = share.broken;
+                        different += p;
+                        tally_fault_set(share, ref, plain, odd_ones(fs[i].dets, fs[j].dets), odd_ones(fs[i].other, fs[j].other), unsigned(fs[i].mask) ^ unsigned(fs[j].mask), p, U, unfiltered);
+                        if (run == 0 && share.broken > before) { bi = i; bj = j; }
+                    }
+                if (run == 0) {
+                    by_channel[bi].channel = by_channel[bj].channel = 7;
+                    for (std::size_t i = 0, k = 0; i < fs.size(); ++i) if (i != bi && i != bj && k < 2) by_channel[i].channel = int(k++);
+                    got[1] = sweep_fault_pairs(M, by_channel, pairs, 5, U, unfiltered);
                 }
-            auto off = [&](long n, double p) { return std::abs(double(n) - double(pairs) * p) / std::sqrt(double(pairs) * p * (1 - p)); };
-            const double worst = std::max({off(p_unf.cases, different), off(p_unf.wrong, share.wrong_p), off(p_unf.wrong_plain, share.wrong_plain_p), off(p_unf.broken, share.broken_p)});
-            CHECK(worst < 4, "chain model: pairs decoded %.4f, wrong %.4f, broken %.4f of those drawn; exact %.4f, %.4f, %.4f (%.1f standard errors)", double(p_unf.cases) / double(pairs),
-                  double(p_unf.wrong) / double(pairs), double(p_unf.broken) / double(pairs), different, share.wrong_p, share.broken_p, worst);
+                auto off = [&](long n, double p) { return p > 0 ? std::abs(double(n) - double(pairs) * p) / std::sqrt(double(pairs) * p * (1 - p)) : n == 0 ? 0.0 : 1e9; };
+                const FaultSweep& g = got[run];
+                worst = std::max({worst, off(g.cases, different), off(g.wrong, share.wrong_p), off(g.wrong_plain, share.wrong_plain_p), off(g.broken, share.broken_p)});
+                broken_p[run] = share.broken_p;
+            }
+            CHECK(bi != bj && worst < 4 && broken_p[1] == 0 && got[0].broken > 100 && got[1].broken == 0 && got[0].drawn == pairs && got[1].drawn == pairs && got[1].cases < got[0].cases &&
+                  same_sweep(got[1], reference_pair_sweep(M, by_channel, pairs, 5, U, unfiltered)), "chain model: the shares of the pairs are %.1f standard errors from the exact ones (%ld and, "
+                  "with channels, %ld pairs decoded of %ld and %ld drawn; broken %ld and %ld)", worst, got[0].cases, got[1].cases, got[0].drawn, got[1].drawn, got[0].broken, got[1].broken);
+            // per_shot() estimates the sum of p_i p_j over the broken pairs, each counted once. It divides by the draws. A
+            // third of them take one mechanism twice here, so dividing by the pairs decoded would give half as much again
+            const double exact = broken_p[0] * 0.0945 * 0.0945 / 2, est = p_unf.per_shot(p_unf.broken), se = exact / std::sqrt(broken_p[0] * double(pairs));
+            CHECK(std::abs(est - exact) < 4 * se && std::abs(est * double(pairs) / (double(p_unf.broken) * 0.0945 * 0.0945 / 2) - 1) < 1e-12 && FaultSweep{}.per_shot(0) == 0,
+                  "chain model: broken pairs per shot %.3e, exact %.3e +- %.1e", est, exact, se);
         }
     }
     // ---- 4. the correlation tables. The reverse one on the hand-made list of [surgery-joint]: each joint edge e lists
@@ -5280,6 +5337,18 @@ static void test_correlated_uf() {
                   "memory d=3: sweep_single_faults differs from its recount");
             CHECK(s_def.cases > 1000 && s_unf.broken > 0 && m_unf.broken > 0 && s_def.broken == 0 && m_def.broken == 0, "memory d=3: single faults broken: %ld / %ld with unfiltered hints (expected some), "
                   "%ld / %ld with the default rules (expected none)", s_unf.broken, m_unf.broken, s_def.broken, m_def.broken);
+            // the mechanisms carry the numbers of their noise channels, and pairs within one channel are left out
+            const auto listed = enumerate_faults(M.frame, M.view);
+            const auto split = surgery_fault_signatures(faults, M.obs.size());
+            bool numbered = listed.size() == faults.size() && split.size() == M.obs.size();
+            for (std::size_t i = 0; numbered && i < faults.size(); ++i) {
+                numbered = faults[i].channel >= 0 && faults[i].channel == listed[i].channel;
+                for (const auto& one : split) numbered = numbered && one[i].channel == faults[i].channel;
+            }
+            auto alone = faults;
+            for (auto& f : alone) f.channel = -1;
+            const long within = sweep_fault_pairs(M, alone, 30000, 9, U).cases - sweep_fault_pairs(M, faults, 30000, 9, U).cases;
+            CHECK(numbered && within > 0, "memory d=3: the faults do not carry their channels (%ld of 30000 draws within one)", within);
             const auto p_def = sweep_fault_pairs(M, faults, 3000, 9, U), p_m = sweep_fault_pairs(M, faults, 3000, 9, X, unfiltered);
             CHECK(same_sweep(p_def, reference_pair_sweep(M, faults, 3000, 9, U, {})) && same_sweep(p_m, reference_pair_sweep(M, faults, 3000, 9, X, unfiltered)) && p_def.cases > 2000 && p_def.wrong_plain > 0,
                   "memory d=3: sweep_fault_pairs differs from its recount (%ld pairs decoded, %ld wrong)", p_def.cases, p_def.wrong);

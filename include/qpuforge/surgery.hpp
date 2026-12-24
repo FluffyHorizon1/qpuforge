@@ -1010,6 +1010,7 @@ struct SurgeryFault {
     double p{0};
     int moment{0};
     std::string what;
+    int channel{-1};   // as in FaultSignature
 };
 
 // Joint detector error model: one edge per pair of decoded detectors (b = -1: the boundary), with the total probability
@@ -1104,7 +1105,7 @@ inline std::vector<SurgeryFault> surgery_faults(SurgerySetup& M, bool with_other
     for (std::size_t i = 0; i < faults.size(); ++i) {
         auto& f = faults[i];
         SurgeryFault& s = out[i];
-        s.p = f.p; s.moment = f.moment; s.what = std::move(f.what);
+        s.p = f.p; s.moment = f.moment; s.what = std::move(f.what); s.channel = f.channel;
         for (int dt : f.dets) {
             if (dt < nd) s.dets.push_back(dt);
             else if (dt < nd + no) s.mask = std::uint8_t(s.mask | (1u << (dt - nd)));
@@ -1119,7 +1120,7 @@ inline std::vector<FaultSignature> surgery_fault_signatures_of(const std::vector
     std::vector<FaultSignature> out;
     out.reserve(faults.size());
     for (const auto& f : faults) {
-        FaultSignature s; s.p = f.p; s.moment = f.moment; s.obs = (f.mask >> o) & 1; s.what = f.what; s.dets = f.dets;
+        FaultSignature s; s.p = f.p; s.moment = f.moment; s.obs = (f.mask >> o) & 1; s.what = f.what; s.dets = f.dets; s.channel = f.channel;
         out.push_back(std::move(s));
     }
     return out;
@@ -1454,10 +1455,15 @@ inline unsigned decode_correlated(const SurgerySetup& M, const std::vector<int>&
 // falls. These sweeps decode chosen fault sets directly, with a two-pass decoder and with its second pass alone (no hints).
 struct FaultSweep {
     long cases{0};                       // fault sets decoded
+    long drawn{0};                       // pairs only: all draws, those that are no pair (and are not decoded) included
     long wrong{0}, wrong_plain{0};       // decoded wrongly with hints; without
     long broken{0}, repaired{0};         // wrong with hints and right without; the reverse
     double total_p{0};                   // summed probability of the mechanisms the sets are made of
     double wrong_p{0}, wrong_plain_p{0}, broken_p{0}, repaired_p{0};   // single faults only: summed probability behind each tally
+    // Pairs only: how many pairs of a tally (`broken`, say) a shot holds if every pair in it counts on its own, whatever
+    // else the shot holds. A draw gives an ordered pair of mechanisms with probability p_i p_j / total_p^2, so this
+    // estimates the sum of p_i p_j over the pairs of the tally; all draws count, not only the pairs decoded.
+    double per_shot(long tally) const { return drawn > 0 ? double(tally) / double(drawn) * total_p * total_p / 2 : 0.0; }
 };
 
 // Every single fault on its own: its decoded detectors are the defects, its detectors of the other type the other
@@ -1485,10 +1491,9 @@ inline FaultSweep sweep_single_faults(const SurgerySetup& M, const std::vector<S
 
 // Pairs of faults, each drawn in proportion to its probability from the mechanisms inside the two graphs; their
 // detectors and masks add modulo 2. Pair k is drawn from frame_shot_seed(seed, k), so the tallies do not depend on the
-// thread count; a pair that draws one mechanism twice is skipped. From distance 5 up two faults are within the code's
-// reach, so a pair decoded wrongly with the hints and rightly without is a failure below the distance. For scale: a
-// shot holds about total_p^2 / 2 pairs of faults, so about broken / cases * total_p^2 / 2 of that kind (an estimate
-// that takes each pair on its own, whatever else the shot holds).
+// thread count. Two outcomes of one noise channel (two Paulis after the same CZ, or one mechanism twice) cannot occur in
+// one shot: such a draw is no pair, and is counted in `drawn` but not decoded. From distance 5 up two faults are within
+// the code's reach, so a pair decoded wrongly with the hints and rightly without is a failure below the distance.
 inline FaultSweep sweep_fault_pairs(const SurgerySetup& M, const std::vector<SurgeryFault>& faults, long pairs, std::uint64_t seed,
                                     DecodeMethod second = DecodeMethod::UnionFind, const CorrelatedOptions& opt = {}) {
     surgery_detail::check_correlated(M, second, opt);
@@ -1501,6 +1506,7 @@ inline FaultSweep sweep_fault_pairs(const SurgerySetup& M, const std::vector<Sur
         r.total_p += f.p; cum.push_back(r.total_p); index.push_back(i);
     }
     if (cum.empty() || pairs <= 0) return r;
+    r.drawn = pairs;
     const double total = r.total_p;
     long cases = 0, wrong = 0, wrong_plain = 0, broken = 0, repaired = 0;
 #pragma omp parallel reduction(+ : cases, wrong, wrong_plain, broken, repaired)
@@ -1516,9 +1522,9 @@ inline FaultSweep sweep_fault_pairs(const SurgerySetup& M, const std::vector<Sur
                 return index[std::min(at, index.size() - 1)];
             };
             const std::size_t i = draw(), j = draw();
-            if (i == j) continue;
             const SurgeryFault& a = faults[i];
             const SurgeryFault& b = faults[j];
+            if (i == j || (a.channel >= 0 && a.channel == b.channel)) continue;
             dets.clear(); other.clear();
             std::set_symmetric_difference(a.dets.begin(), a.dets.end(), b.dets.begin(), b.dets.end(), std::back_inserter(dets));
             std::set_symmetric_difference(a.other.begin(), a.other.end(), b.other.begin(), b.other.end(), std::back_inserter(other));

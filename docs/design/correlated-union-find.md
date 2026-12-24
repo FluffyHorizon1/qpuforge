@@ -365,11 +365,13 @@ Test group `correlated_uf` (label `qec`), `surgery_joint`, and the thread-count 
 - **Controls.** With empty tables the decoder is plain union-find. With the other-type defects of the shot before, it
   is worse than with its own by more than three standard errors. Against one pass on 40,000 shots it is better by more
   than three.
-- **Sweeps and counts.** The single-fault and fault-pair sweeps against a recount, the pair sweep against exact shares
-  from every ordered pair of a seven-mechanism model, and both on a list with mechanisms that they have to leave out.
+- **Sweeps and counts.** The single-fault and fault-pair sweeps against a recount, the pair sweep and its estimate per
+  shot against exact shares from every ordered pair of a seven-mechanism model, with and without two mechanisms that
+  exclude each other, and both on a list with mechanisms that they have to leave out. The numbers of the noise channels
+  (`fault_enumeration`): one for each place with a chance of an error, and any two outcomes of a channel make a third.
   The hint counts, and the defects loaded, growth steps and corrections of each pass, against the recount. Every cycle
-  histogram of the cost profile against a shot-by-shot recount, on the two designs and on a model in which no two
-  prices are equal, with two passes and with four. There the other operations of a pass are those that
+  histogram of the cost profile against a shot-by-shot recount, on the two designs and on a model in which no two prices
+  are equal, with two passes and with four. There the other operations of a pass are those that
   `UnionFindDecoder::decode_counted` gives outside the profile.
 - **Mutations.** Sixty-three deliberate faults in the new code (a wrong order, tie, weight, mark, count, cost or draw)
   each fail the group. This was a one-off check of the tests, not a CTest entry.
@@ -412,10 +414,9 @@ shots, within the error.
   (at the study's points none lies outside the two graphs). Leakage is not among them: it is in every Monte Carlo run
   and in no list of faults (section 2e). Pairs are sampled, and nothing above two faults is swept, so d = 7 rests on
   the Monte Carlo runs.
-- The pair sweep draws its two mechanisms independently. Two outcomes of one noise channel (two of the fifteen Paulis
-  after one CZ, say) cannot occur together, and their product is a third outcome of that channel: such a draw is one
-  fault counted as a pair. At d = 5 and 7 it cannot add a broken pair, since no single fault is decoded wrongly there,
-  with or without hints (section 2a). The study's "per shot" figure for broken pairs is an estimate of scale only.
+- The "per shot" figure for broken pairs in the study is an estimate of scale only: it takes each pair on its own,
+  whatever else the shot holds. A draw of two outcomes of one noise channel (two of the fifteen Paulis after one CZ,
+  say) is no pair, since a shot has at most one of them. Such draws are not decoded (`FaultSignature::channel`).
 - Not a test of each rule with a matching second pass. The rules were taken one by one with union-find second. With
   matching the study has all three against none, and the default without the exclusive rule at d = 5 (section 2d).
 - The edge masks are not updated under a hint. No edge of the study's graphs has mechanisms with different masks.

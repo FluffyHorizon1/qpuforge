@@ -217,7 +217,7 @@ static std::string surgery_decoders_line(SurgerySetup& setup) {
     }
     const auto faults = surgery_faults(setup, true);
     auto sweep = [&out](const FaultSweep& w) {
-        out += std::to_string(w.cases) + "/" + std::to_string(w.wrong) + "/" + std::to_string(w.wrong_plain) + "/" + std::to_string(w.broken) + "/" + std::to_string(w.repaired) + "/" +
+        out += std::to_string(w.drawn) + "/" + std::to_string(w.cases) + "/" + std::to_string(w.wrong) + "/" + std::to_string(w.wrong_plain) + "/" + std::to_string(w.broken) + "/" + std::to_string(w.repaired) + "/" +
                hex(w.total_p) + "/" + hex(w.wrong_p) + "/" + hex(w.broken_p) + ";";
     };
     out += " sweep=";

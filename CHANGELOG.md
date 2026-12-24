@@ -495,7 +495,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   decoders.
 - `examples/correlated_uf_study.cpp`, `results/correlated_uf_study.{txt,json}` and
   `docs/design/correlated-union-find.md`.
-- Tests: group `correlated_uf` (60 checks, label `qec`) and 13 more checks in `surgery_joint` (84 now). The
+- Tests: group `correlated_uf` (62 checks, label `qec`) and 13 more checks in `surgery_joint` (84 now). The
   thread-count determinism digest and the GPU sampler's test cover the new decoder (the GPU test has not run on a
   device since). CLI guards for the two options, and a smoke run of the study (`smoke_correlated_uf_study`).
 
@@ -734,6 +734,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `run_correlated_profile`.
 - `unionfind.hpp`: `UFCostModel` has the new members `hint_fixed`, `hint_row`, `hint_pair` and `hint_kept` (0 unless
   set; `serial_bram()` and `parallel_growth()` set them) and `hint_cycles`.
+- `qec.hpp`: `FaultSignature` (and `SurgeryFault` in `surgery.hpp`) has the new member `channel`, the number of the noise
+  channel that the mechanism is an outcome of. The fault enumerations set it; two mechanisms with one number exclude
+  each other. -1, the default, stands for a mechanism of its own.
 - `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
   `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
   `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.

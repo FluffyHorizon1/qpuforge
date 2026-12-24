@@ -319,6 +319,8 @@ struct FaultSignature {
     double p{0};
     int moment{0};
     std::string what;
+    int channel{-1};   // number of the noise channel (one location of the circuit) that this is an outcome of; a shot has
+                       // at most one outcome of a channel. -1: a mechanism made by hand, on its own
 };
 
 // Straightforward version: every fault is propagated through every later operation of the whole chip. Kept as the
@@ -338,12 +340,13 @@ inline std::vector<FaultSignature> enumerate_faults_reference(const FrameProgram
         for (std::size_t m = from_moment + 1; m < F.moments.size(); ++m)
             for (const auto& o : F.moments[m].ops) frame_detail::apply_op(o, x.data(), z.data(), flips.data());
     };
+    int channel = -1;
     auto inject = [&](std::size_t m, const std::vector<std::pair<int, int>>& paulis, double p, const std::string& what) {
         if (p <= 0) return;
         std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
         for (auto [P, q] : paulis) frame_detail::apply_pauli(P, q, x.data(), z.data());
         propagate(m);
-        FaultSignature s; s.p = p; s.moment = int(m); s.what = what;
+        FaultSignature s; s.p = p; s.moment = int(m); s.what = what; s.channel = channel;
         evaluate(s);
         out.push_back(std::move(s));
     };
@@ -353,27 +356,31 @@ inline std::vector<FaultSignature> enumerate_faults_reference(const FrameProgram
             if (o.op == Op::MEASURE && o.p > 0) {
                 std::fill(flips.begin(), flips.end(), 0);
                 flips[std::size_t(o.cbit)] = 1;
-                FaultSignature s; s.p = o.p; s.moment = int(m); s.what = "readout flip q" + std::to_string(o.a);
+                FaultSignature s; s.p = o.p; s.moment = int(m); s.what = "readout flip q" + std::to_string(o.a); s.channel = ++channel;
                 evaluate(s);
                 out.push_back(std::move(s));
             }
-            if (o.op == Op::RESET) inject(m, {{1, o.a}}, o.p, "reset error q" + std::to_string(o.a));
+            if (o.op == Op::RESET) { ++channel; inject(m, {{1, o.a}}, o.p, "reset error q" + std::to_string(o.a)); }
         }
-        for (int q : fm.ctrl1) for (int P = 1; P <= 3; ++P) inject(m, {{P, q}}, F.p1 / 3, "1q control q" + std::to_string(q));
-        for (const auto& c2 : fm.ctrl2)
+        for (int q : fm.ctrl1) { ++channel; for (int P = 1; P <= 3; ++P) inject(m, {{P, q}}, F.p1 / 3, "1q control q" + std::to_string(q)); }
+        for (const auto& c2 : fm.ctrl2) {
+            ++channel;
             for (int k = 1; k < 16; ++k) {
                 std::vector<std::pair<int, int>> ps;
                 if (k % 4) ps.push_back({k % 4, c2.a});
                 if (k / 4) ps.push_back({k / 4, c2.b});
                 inject(m, ps, c2.p / 15, "CZ control q" + std::to_string(c2.a) + ",q" + std::to_string(c2.b));
             }
-        if (F.dqlr_err > 0) for (int q : fm.dqlr) for (int P = 1; P <= 3; ++P) inject(m, {{P, q}}, F.dqlr_err / 3, "DQLR q" + std::to_string(q));
+        }
+        if (F.dqlr_err > 0) for (int q : fm.dqlr) { ++channel; for (int P = 1; P <= 3; ++P) inject(m, {{P, q}}, F.dqlr_err / 3, "DQLR q" + std::to_string(q)); }
         for (const auto& t : fm.zz) {
+            ++channel;
             inject(m, {{3, t.a}}, t.pa, "ZZ");
             inject(m, {{3, t.b}}, t.pb, "ZZ");
             inject(m, {{3, t.a}, {3, t.b}}, t.pab, "ZZ");
         }
         for (const auto& dq : fm.deco) {
+            ++channel;
             inject(m, {{1, dq.q}}, dq.px, "decoherence q" + std::to_string(dq.q));
             inject(m, {{2, dq.q}}, dq.py, "decoherence q" + std::to_string(dq.q));
             inject(m, {{3, dq.q}}, dq.pz, "decoherence q" + std::to_string(dq.q));
@@ -385,39 +392,46 @@ inline std::vector<FaultSignature> enumerate_faults_reference(const FrameProgram
 namespace frame_detail {
 // One single-fault mechanism: Paulis placed after the operations of `moment` (kind 0) or a readout flip (kind 1).
 // owner: the qubits of the operation the fault belongs to (both qubits of a CZ, even for a Pauli on one of them).
-struct FaultDesc { int moment; int kind; int cbit; int np; int P[2]; int q[2]; double p; std::string what; int owner[2]{-1, -1}; };
+// channel: as in FaultSignature.
+struct FaultDesc { int moment; int kind; int cbit; int np; int P[2]; int q[2]; double p; std::string what; int owner[2]{-1, -1}; int channel{-1}; };
 
 // Every fault mechanism of the program, in the order of enumerate_faults_reference.
 inline std::vector<FaultDesc> list_faults(const FrameProgram& F) {
     std::vector<FaultDesc> list;
+    int channel = -1;   // the channel whose outcomes are being listed
     auto pauli = [&](std::size_t m, std::initializer_list<std::pair<int, int>> ps, double p, std::string what, int oa = -1, int ob = -1) {
         if (p <= 0) return;
         FaultDesc d{int(m), 0, -1, 0, {0, 0}, {0, 0}, p, std::move(what)};
         for (auto [P, q] : ps) { d.P[d.np] = P; d.q[d.np] = q; ++d.np; }
         d.owner[0] = oa >= 0 ? oa : d.q[0]; d.owner[1] = oa >= 0 ? ob : (d.np > 1 ? d.q[1] : -1);
+        d.channel = channel;
         list.push_back(std::move(d));
     };
     for (std::size_t m = 0; m < F.moments.size(); ++m) {
         const auto& fm = F.moments[m];
         for (const auto& o : fm.ops) {
-            if (o.op == Op::MEASURE && o.p > 0) list.push_back({int(m), 1, o.cbit, 0, {0, 0}, {0, 0}, o.p, "readout flip q" + std::to_string(o.a), {o.a, -1}});
-            if (o.op == Op::RESET) pauli(m, {{1, o.a}}, o.p, "reset error q" + std::to_string(o.a));
+            if (o.op == Op::MEASURE && o.p > 0) list.push_back({int(m), 1, o.cbit, 0, {0, 0}, {0, 0}, o.p, "readout flip q" + std::to_string(o.a), {o.a, -1}, ++channel});
+            if (o.op == Op::RESET) { ++channel; pauli(m, {{1, o.a}}, o.p, "reset error q" + std::to_string(o.a)); }
         }
-        for (int q : fm.ctrl1) for (int P = 1; P <= 3; ++P) pauli(m, {{P, q}}, F.p1 / 3, "1q control q" + std::to_string(q));
-        for (const auto& c2 : fm.ctrl2)
+        for (int q : fm.ctrl1) { ++channel; for (int P = 1; P <= 3; ++P) pauli(m, {{P, q}}, F.p1 / 3, "1q control q" + std::to_string(q)); }
+        for (const auto& c2 : fm.ctrl2) {
+            ++channel;
             for (int k = 1; k < 16; ++k) {
                 const std::string what = "CZ control q" + std::to_string(c2.a) + ",q" + std::to_string(c2.b);
                 if (k % 4 && k / 4) pauli(m, {{k % 4, c2.a}, {k / 4, c2.b}}, c2.p / 15, what, c2.a, c2.b);
                 else if (k % 4) pauli(m, {{k % 4, c2.a}}, c2.p / 15, what, c2.a, c2.b);
                 else pauli(m, {{k / 4, c2.b}}, c2.p / 15, what, c2.a, c2.b);
             }
-        if (F.dqlr_err > 0) for (int q : fm.dqlr) for (int P = 1; P <= 3; ++P) pauli(m, {{P, q}}, F.dqlr_err / 3, "DQLR q" + std::to_string(q));
+        }
+        if (F.dqlr_err > 0) for (int q : fm.dqlr) { ++channel; for (int P = 1; P <= 3; ++P) pauli(m, {{P, q}}, F.dqlr_err / 3, "DQLR q" + std::to_string(q)); }
         for (const auto& t : fm.zz) {
+            ++channel;
             pauli(m, {{3, t.a}}, t.pa, "ZZ");
             pauli(m, {{3, t.b}}, t.pb, "ZZ");
             pauli(m, {{3, t.a}, {3, t.b}}, t.pab, "ZZ");
         }
         for (const auto& dq : fm.deco) {
+            ++channel;
             pauli(m, {{1, dq.q}}, dq.px, "decoherence q" + std::to_string(dq.q));
             pauli(m, {{2, dq.q}}, dq.py, "decoherence q" + std::to_string(dq.q));
             pauli(m, {{3, dq.q}}, dq.pz, "decoherence q" + std::to_string(dq.q));
@@ -565,7 +579,7 @@ inline std::vector<FaultSignature> enumerate_faults_direct(const FrameProgram& F
                 S.run(int(I.nm) - 1);
             }
             S.fold_bits();
-            FaultSignature s; s.p = d.p; s.moment = d.moment; s.what = d.what;
+            FaultSignature s; s.p = d.p; s.moment = d.moment; s.what = d.what; s.channel = d.channel;
             S.take_dets(s.dets);
             s.obs = S.obs != 0;
             S.obs = 0;
@@ -655,7 +669,7 @@ inline std::vector<FaultSignature> fault_signatures(const FrameProgram& F, const
                 if (c >= 0 && cuts[std::size_t(c)] == d.moment) finish(S, c);   // placed right after a cut
                 else segment(S, c);
             }
-            FaultSignature s; s.p = d.p; s.moment = d.moment; s.what = d.what;
+            FaultSignature s; s.p = d.p; s.moment = d.moment; s.what = d.what; s.channel = d.channel;
             S.take_dets(s.dets);
             s.obs = S.obs != 0;
             S.obs = 0;

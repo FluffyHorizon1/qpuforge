@@ -19,7 +19,9 @@
 #include "unionfind.hpp"
 #include <chrono>
 #include <cstdio>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <unordered_map>
 #ifdef QPUFORGE_GPU   // opt-in GPU frame sampler (CMake -DQPUFORGE_GPU=ON; docs/design/gpu-frame-sampler.md)
 #include "frame_gpu_abi.h"
@@ -1078,6 +1080,38 @@ struct HeraldModel {
     bool empty() const { return cond.empty(); }
 };
 
+// The leakage prior of a detector error model (docs/design/leakage-prior.md): the faults that leakage causes, as
+// edge probabilities. The Pauli fault enumeration knows nothing of leakage, so without it a decoder takes every
+// detection event that leakage causes for a Pauli fault of the wrong probability. apply_leakage_prior(M) adds, to
+// every edge, the probability that leakage puts a fault on it, from the first-order model of one excitation
+// (frame_detail::leak_faults).
+//   blind         every excitation counts in full
+//   herald-aware  for a decoder that uses heralds: the probability that the fault happens and no readout on the
+//                 excitation's course heralds it, given that all readouts are silent. Every measure-qubit readout at
+//                 which the qubit is leaked multiplies it by (1 - f) / (1 - r), f the herald fidelity and r its false
+//                 rate. What no readout sees (data-qubit leakage that ends before it reaches a measure qubit) stays
+//                 in full.
+// A herald on readout c then replaces the probability that the weights hold for leakage there (the herald model's
+// Z_c, or rho[c] of a herald-aware prior) by the posterior of a herald (HeraldSpec::derived).
+// What an edge model can hold of leakage is limited. Every consequence becomes an independent fault with the
+// signature of a Pauli in a circuit without leakage, at the probability that it happens. The consequences of one
+// excitation happen together, and a leaked qubit's readout does not show what its partners' frames carry, so the
+// model with the prior predicts more detection events than the leakage causes (leakage_defects() gives the number
+// that one excitation at a time does cause; tests/test_qpuforge.cpp, group leak_prior, compares both to the sampler).
+struct LeakagePrior {
+    std::vector<double> edge;        // per DetectorErrorModel edge: fault probability from leakage, every excitation in full
+    std::vector<double> held;        // ... and what apply_leakage_prior adds: the same (blind), or what silent readouts leave (herald-aware)
+    int new_edges{0};                // edges that leakage has and no Pauli fault does (appended to the model)
+    double mass{0};                  // expected leakage consequences per shot on graph edges (sum of probabilities)
+    double dropped_mass{0};          // ... that are not graph edges (more than two detectors, or the logical alone)
+    double events{0};                // expected leakage injections per shot (first order)
+    long requests{0};                // single-fault signatures computed
+    bool herald_aware{false};
+    double fidelity{0}, false_rate{0};
+    std::vector<double> rho;         // per classical bit (herald-aware only): the probability of leakage there that the weights hold
+    bool empty() const { return edge.empty(); }
+};
+
 // Per-shot outcome of a Monte Carlo run, for paired comparisons. Runs with the same seed on the same circuit sample
 // the same syndromes, so their failures can be compared shot by shot. Runs on circuits that differ only in a few draws
 // (DQLR that dumps the leakage against DQLR that transfers it) share the random stream of each shot, and the syndrome
@@ -1086,6 +1120,8 @@ struct HeraldModel {
 struct ShotRecord {
     std::vector<std::uint8_t> failed;       // 1 where the decoder's prediction differed from the observable (veto ignored)
     std::vector<std::uint64_t> syndrome;    // syndrome_hash of the shot's detection events and observable
+    std::vector<std::uint8_t> leaked;       // leakage excitations that started in the shot (at most 255 are counted)
+    void resize(long shots) { const std::size_t n = std::size_t(std::max(shots, 0L)); failed.assign(n, 0); syndrome.assign(n, 0); leaked.assign(n, 0); }
 };
 // A 64-bit hash of a syndrome: the detection events (ascending detector indices) and the observable's flip.
 inline std::uint64_t syndrome_hash(const std::vector<int>& fired, std::uint8_t obs) {
@@ -1122,19 +1158,19 @@ struct MemorySetup {
     std::vector<std::pair<double, double>> det_xy;   // lattice position of each detector's stabiliser
     // herald footprints (HeraldSpec::footprint), by classical bit of a measure-qubit measurement: the decoder-graph
     // edges (union_find().edge index) of the single faults in that qubit's round, flagged 1 for the bit's own
-    // measurement-error edge. Built with the decoder.
+    // measurement-error edge. Built with the decoder, and again by apply_leakage_prior.
     std::vector<std::vector<std::pair<int, char>>> herald_edges;
     HeraldModel herald_model;                  // for HeraldSpec::derived; empty until prepare_herald_model(M)
+    LeakagePrior leak_prior;                   // empty until apply_leakage_prior(M): the model then holds leakage faults
 };
 
 // Footprint of each measure-qubit measurement in the decoder graph (see HeraldSpec): every single fault owned by the
 // measure qubit (a fault on one of its operations, or on either qubit of one of its CZs) after its previous
-// measurement and up to this one, plus this bit's readout flip.
-inline std::vector<std::vector<std::pair<int, char>>> herald_footprints(const FrameProgram& F, const std::vector<char>& is_data,
+// measurement and up to this one, plus this bit's readout flip. faults[i] is the signature of list[i].
+inline std::vector<std::vector<std::pair<int, char>>> herald_footprints(const FrameProgram& F, const std::vector<char>& is_data, const std::vector<frame_detail::FaultDesc>& list,
                                                                         const std::vector<FaultSignature>& faults, const MatchingDecoder& dec) {
     std::vector<std::vector<std::pair<int, char>>> out(std::size_t(std::max(F.nclbits, 1)));
-    const auto list = frame_detail::list_faults(F);
-    if (list.size() != faults.size()) throw std::runtime_error("herald_footprints: fault list does not match the program");
+    if (list.size() != faults.size()) throw std::runtime_error("herald_footprints: the signatures do not match the fault list");
     // measurements of each measure qubit: (moment, cbit), ascending
     std::vector<std::vector<std::pair<int, int>>> meas(std::size_t(F.n));
     for (std::size_t m = 0; m < F.moments.size(); ++m)
@@ -1358,6 +1394,374 @@ inline LeakChain leak_chain(const FrameProgram& F, const std::vector<char>& is_d
     }
     return out;
 }
+
+// The same excitation without conditioning: every consequence of leakage with the probability that it happens in a
+// shot (first order: one excitation at a time), from the forward pass alone. These are the leakage faults of the
+// detector error model (LeakagePrior). The transitions and the placement of the consequences are those of leak_chain:
+// a consequence of a CZ is a Pauli after its moment, the seepage of an idle qubit is collected and placed just before
+// the qubit's next operation (seepage after a qubit's last operation flips nothing and is left out). Consequences
+// that fall on the same place are combined as independent faults. If is_data is given, `silent` holds the same
+// probabilities for the excitations that no measure-qubit readout on their course heralds: `silence`, the ratio
+// (1 - f) / (1 - r) of a silent readout's probability with and without leakage, multiplies the excitation at every such
+// readout. The readouts before a consequence are in the forward pass; those after it come from a backward sweep first
+// (ahead: the expected product over the rest of the course). One probability differs from leak_chain's: the Z
+// that a leaked qubit puts on its partner is counted only if the leakage stays (probability 1 - transport). If the
+// partner takes the leakage over at the same CZ, sample_shot does not read the partner's frame again before the
+// partner is reset or randomised, so that Z has no effect.
+struct LeakFaults {
+    std::vector<FaultDesc> req;      // the distinct consequences as fault mechanisms, p = probability per shot
+    std::vector<double> silent;      // per consequence, if asked for: its probability if every readout is silent
+    std::vector<double> rho;         // per classical bit of a measure qubit, if asked for: the qubit is leaked there although every readout is silent
+    double events{0};                // expected injections per shot
+};
+inline LeakFaults leak_faults(const FrameProgram& F, const std::vector<char>* is_data = nullptr, double silence = 1.0) {
+    LeakFaults out;
+    if (is_data) out.rho.assign(std::size_t(std::max(F.nclbits, 1)), 0.0);
+    if (!F.leakage) return out;
+    const std::size_t nq = std::size_t(F.n), nm = F.moments.size();
+    const double t = F.transport, tiny = 1e-15;
+    // ahead_op, per operation: the expected product of `silence` over the readouts still ahead of an excitation that is
+    // on the operation's qubit(s) right after it; ahead_dq, per DQLR pulse: the same for the excitation that the pulse moves
+    std::vector<std::size_t> op_off(nm + 1, 0), dq_off(nm + 1, 0);
+    for (std::size_t m = 0; m < nm; ++m) { op_off[m + 1] = op_off[m] + F.moments[m].ops.size(); dq_off[m + 1] = dq_off[m] + F.moments[m].dqlr.size(); }
+    std::vector<double> ahead_op(2 * op_off[nm], 1.0), ahead_dq(dq_off[nm], 1.0);
+    if (is_data) {
+        std::vector<double> ahead(nq, 1.0);
+        for (std::size_t m = nm; m-- > 0;) {
+            const auto& fm = F.moments[m];
+            for (std::size_t q = 0; q < nq; ++q) { const double kq = std::exp(-fm.duration_ns * F.seep_rate[q]); ahead[q] = kq * ahead[q] + (1 - kq); }
+            for (std::size_t i = fm.dqlr.size(); i-- > 0;) {
+                double& d = ahead[std::size_t(fm.dqlr[i])];
+                const double moved = F.dqlr_transfer ? ahead[std::size_t(fm.dqlr_to[i])] : 1.0;
+                ahead_dq[dq_off[m] + i] = moved;
+                d = (1 - F.dqlr_eff) * d + F.dqlr_eff * moved;
+            }
+            for (std::size_t k = fm.ops.size(); k-- > 0;) {
+                const auto& o = fm.ops[k];
+                double& a = ahead[std::size_t(o.a)];
+                double* rec = &ahead_op[2 * (op_off[m] + k)];
+                rec[0] = a;
+                if (o.op == Op::CZ) {
+                    double& b = ahead[std::size_t(o.b)];
+                    rec[1] = b;
+                    a = (1 - t) * rec[0] + t * rec[1]; b = (1 - t) * rec[1] + t * rec[0];
+                } else if (o.op == Op::MEASURE) { if (!(*is_data)[std::size_t(o.a)]) a *= silence; }
+                else if (o.op == Op::RESET) { if (F.reset_removes_leakage) a = 1; }
+            }
+        }
+    }
+    std::map<std::tuple<int, int, int>, int> req_id;             // (moment, qubit, Pauli) or (-1, cbit, 0)
+    // a consequence with its probability p, and s if every readout is silent
+    auto put = [&](const std::tuple<int, int, int>& key, const FaultDesc& d, double p, double s) {
+        auto [it, fresh] = req_id.try_emplace(key, int(out.req.size()));
+        if (fresh) { out.req.push_back(d); if (is_data) out.silent.push_back(0.0); }
+        double& acc = out.req[std::size_t(it->second)].p;
+        acc = acc * (1 - p) + p * (1 - acc);
+        if (is_data) { double& q = out.silent[std::size_t(it->second)]; q = q * (1 - s) + s * (1 - q); }
+    };
+    // on qubit q after moment m; other: the second qubit of the CZ it comes from, if any (it owns the fault too)
+    auto pauli = [&](int m, int q, int P, double p, double s, int other = -1) {
+        if (p <= tiny) return;
+        FaultDesc d{m, 0, -1, 1, {P, 0}, {q, 0}, 0.0, "leakage"}; d.owner[0] = q; d.owner[1] = other;
+        put(std::make_tuple(m, q, P), d, p, s);
+    };
+    auto both = [&](int m, int q, double p, double s, int other = -1) { pauli(m, q, 1, p / 2, s / 2, other); pauli(m, q, 3, p / 2, s / 2, other); };
+    auto flip = [&](int m, int cbit, int q, double p, double s) {
+        if (p <= tiny) return;
+        FaultDesc d{m, 1, cbit, 0, {0, 0}, {0, 0}, 0.0, "leakage"}; d.owner[0] = q;
+        put(std::make_tuple(-1, cbit, 0), d, p, s);
+    };
+    // leaked before the next operation; returned by seepage since the last. ql, qseep: the same times the silence so far
+    std::vector<double> al(nq, 0.0), seep(nq, 0.0), ql(nq, 0.0), qseep(nq, 0.0);
+    auto flush = [&](int m, int q) {
+        if (seep[std::size_t(q)] > tiny && m > 0) both(m - 1, q, seep[std::size_t(q)], qseep[std::size_t(q)]);
+        seep[std::size_t(q)] = 0; qseep[std::size_t(q)] = 0;
+    };
+    for (std::size_t mi = 0; mi < nm; ++mi) {
+        const auto& fm = F.moments[mi];
+        const int m = int(mi);
+        for (std::size_t k = 0; k < fm.ops.size(); ++k) {
+            const auto& o = fm.ops[k];
+            const double on_a = ahead_op[2 * (op_off[mi] + k)], on_b = ahead_op[2 * (op_off[mi] + k) + 1];   // silence ahead of an excitation on a / on b
+            double &la = al[std::size_t(o.a)], &sa = ql[std::size_t(o.a)];
+            if (o.op == Op::CZ) {
+                double &lb = al[std::size_t(o.b)], &sb = ql[std::size_t(o.b)];
+                const double aa = la, ab = lb, qa = sa, qb = sb;
+                flush(m, o.a); flush(m, o.b);
+                pauli(m, o.b, 3, 0.5 * (1 - t) * aa, 0.5 * (1 - t) * qa * on_a, o.a);   // it stays: Z on the partner
+                pauli(m, o.a, 3, 0.5 * (1 - t) * ab, 0.5 * (1 - t) * qb * on_b, o.b);
+                both(m, o.a, t * aa, t * qa * on_b, o.b); both(m, o.b, t * ab, t * qb * on_a, o.a);   // it hands the leakage over and returns
+                la = (1 - t) * aa + t * ab; lb = (1 - t) * ab + t * aa;
+                sa = (1 - t) * qa + t * qb; sb = (1 - t) * qb + t * qa;
+                if (o.pleak > 0) {                                               // injection: the partner is randomised
+                    const bool a_leaks = o.mover == o.a;
+                    both(m, a_leaks ? o.b : o.a, o.pleak, o.pleak * (a_leaks ? on_a : on_b), o.mover);
+                    (a_leaks ? la : lb) += o.pleak; (a_leaks ? sa : sb) += o.pleak; out.events += o.pleak;
+                }
+                continue;
+            }
+            flush(m, o.a);
+            if (o.op == Op::MEASURE) {
+                const double pf = o.ref == 0 ? 1.0 : o.ref == 1 ? 0.0 : 0.5;
+                if (is_data && !(*is_data)[std::size_t(o.a)]) { sa *= silence; out.rho[std::size_t(o.cbit)] = sa * on_a; }
+                flip(m, o.cbit, o.a, pf * la, pf * sa * on_a);
+            } else if (o.op == Op::RESET) { if (F.reset_removes_leakage) la = sa = 0; }
+            else if (o.op == Op::SX || o.op == Op::X) { la += F.leak_1q; sa += F.leak_1q; out.events += F.leak_1q; }
+        }
+        for (std::size_t i = 0; i < fm.dqlr.size(); ++i) {
+            const int d = fm.dqlr[i];
+            const double xd = al[std::size_t(d)], qd = ql[std::size_t(d)];
+            if (xd <= 0) continue;
+            flush(m + 1, d);
+            both(m, d, F.dqlr_eff * xd, F.dqlr_eff * qd * ahead_dq[dq_off[mi] + i]);
+            if (F.dqlr_transfer) { al[std::size_t(fm.dqlr_to[i])] += F.dqlr_eff * xd; ql[std::size_t(fm.dqlr_to[i])] += F.dqlr_eff * qd; }
+            al[std::size_t(d)] = (1 - F.dqlr_eff) * xd; ql[std::size_t(d)] = (1 - F.dqlr_eff) * qd;
+        }
+        for (std::size_t q = 0; q < nq; ++q) {
+            if (al[q] <= 0) continue;
+            const double kq = std::exp(-fm.duration_ns * F.seep_rate[q]);
+            seep[q] += al[q] * (1 - kq); al[q] *= kq;
+            qseep[q] += ql[q] * (1 - kq); ql[q] *= kq;
+        }
+    }
+    return out;
+}
+
+// The excitations one by one. For every place where an excitation can start: its course from there as a list of steps
+// in program order, until it has ended and acted with probability 1 - cutoff or the program ends (a part of it below
+// cutoff / 10 on one qubit is not followed further). leak_faults holds only how often each consequence happens. The
+// steps keep what belongs together: a consequence comes with a branch of the excitation (it stays on its qubit, moves
+// to another, or ends), and the branches exclude each other.
+//   Coin      the part on qubit a causes consequence c[0] and, independently, c[1], each with probability p
+//   Read      qubit a is measured while it holds the excitation: classical bit b reads |1>, which is a flip with
+//             probability p (1, 0, or 1/2 if the noiseless outcome is random), whatever the frame says; c[0] is the
+//             flip as a consequence (-1 if p = 0)
+//   Exchange  a CZ of a and b. The part on a stays with probability 1 - transport and puts Z on b (c[3]) with
+//             probability 1/2; or it moves to b, and a returns randomised (X c[0], Z c[1], each with probability
+//             1/2). The part on b likewise: Z on a (c[1]), or b returns randomised (c[2], c[3]).
+//   End       the fraction p of the part on a ends; the qubit returns randomised (c[0], c[1]) unless c[0] < 0
+//   Move      the fraction p of the part on a moves to b, and a returns randomised (c[0], c[1])
+//   Seep      the fraction p of the part on a ends by seepage; the qubit returns randomised at its next Flush. One
+//             step holds the seepage of all the time slices since the last step that involved the qubit.
+//   Flush     what has seeped from a since its last operation returns randomised (c[0], c[1])
+// A consequence c is an index into LeakEvents::req (-1: none). The Z on the partner belongs to the staying branch
+// only, as in leak_faults.
+struct LeakStep {
+    enum Kind { Coin, Read, Exchange, End, Move, Seep, Flush };
+    Kind kind;
+    int a, b;
+    double p;
+    int c[4];
+};
+struct LeakEvents {
+    std::vector<FaultDesc> req;                                  // the distinct consequences; p: probability per shot over all excitations
+    std::vector<double> weight;                                  // per excitation: its probability per shot
+    std::vector<int> start;                                      // per excitation: the qubit that leaks
+    long steps{0};                                               // over all excitations
+    double transport{0};
+};
+// Run the steps of one excitation over weights of type W (a probability, or a SignedWeight). on[q]: the part of the
+// excitation on qubit q; seeped[q]: what has seeped from q since its last operation; done: the part that has ended.
+// coin(part, c, p) is called for every consequence c of a part, with the probability p of c given that part;
+// read(part, step) for a Read step.
+template <class W, class Coin, class Read>
+inline void replay_leak_steps(const std::vector<LeakStep>& steps, double t, std::vector<W>& on, std::vector<W>& seeped, W& done, Coin&& coin, Read&& read) {
+    for (const auto& s : steps) {
+        W& A = on[std::size_t(s.a)];
+        switch (s.kind) {
+        case LeakStep::Coin: coin(A, s.c[0], s.p); coin(A, s.c[1], s.p); break;
+        case LeakStep::Read: read(A, s); break;
+        case LeakStep::Exchange: {
+            W& B = on[std::size_t(s.b)];
+            W stay_a = A * (1 - t), move_a = A * t, stay_b = B * (1 - t), move_b = B * t;
+            coin(stay_a, s.c[3], 0.5); coin(move_a, s.c[0], 0.5); coin(move_a, s.c[1], 0.5);
+            coin(stay_b, s.c[1], 0.5); coin(move_b, s.c[2], 0.5); coin(move_b, s.c[3], 0.5);
+            stay_a += move_b; stay_b += move_a;
+            A = std::move(stay_a); B = std::move(stay_b);
+            break;
+        }
+        case LeakStep::End: case LeakStep::Move: {
+            W part = A * s.p;
+            A = A * (1 - s.p);
+            coin(part, s.c[0], 0.5); coin(part, s.c[1], 0.5);
+            if (s.kind == LeakStep::Move) on[std::size_t(s.b)] += part; else done += part;
+            break;
+        }
+        case LeakStep::Seep: seeped[std::size_t(s.a)] += A * s.p; A = A * (1 - s.p); break;
+        case LeakStep::Flush: {
+            W& S = seeped[std::size_t(s.a)];
+            coin(S, s.c[0], 0.5); coin(S, s.c[1], 0.5);
+            done += S; S = W();
+            break;
+        }
+        }
+    }
+}
+// A probability and, per detector, that probability times the mean sign of the detector over the consequences so far
+// (+1: not flipped, -1: flipped). A detector that is not listed has had no consequence: its value is w.
+struct SignedWeight {
+    double w{0};
+    std::vector<std::pair<int, double>> s;                       // sorted by detector
+    std::vector<std::pair<int, double>>::iterator find(int d) {
+        return std::lower_bound(s.begin(), s.end(), d, [](const std::pair<int, double>& e, int v) { return e.first < v; });
+    }
+    void flip(int d, double f) {                                 // a consequence with probability p on detector d: f = 1 - 2 p
+        if (w == 0 && s.empty()) return;
+        auto it = find(d);
+        if (it != s.end() && it->first == d) it->second *= f; else s.insert(it, {d, w * f});
+    }
+    double at(int d) { auto it = find(d); return it != s.end() && it->first == d ? it->second : w; }
+    void set(int d, double v) {
+        if (w == 0 && s.empty()) return;
+        auto it = find(d);
+        if (it != s.end() && it->first == d) it->second = v; else s.insert(it, {d, v});
+    }
+    SignedWeight operator*(double f) const {
+        SignedWeight r;
+        if (f == 0) return r;
+        r.w = w * f; r.s = s;
+        for (auto& e : r.s) e.second *= f;
+        return r;
+    }
+    SignedWeight& operator+=(const SignedWeight& o) {
+        if (o.w == 0 && o.s.empty()) return *this;
+        std::vector<std::pair<int, double>> m;
+        m.reserve(s.size() + o.s.size());
+        std::size_t i = 0, j = 0;
+        while (i < s.size() || j < o.s.size()) {
+            if (j == o.s.size() || (i < s.size() && s[i].first < o.s[j].first)) { m.push_back({s[i].first, s[i].second + o.w}); ++i; }
+            else if (i == s.size() || o.s[j].first < s[i].first) { m.push_back({o.s[j].first, w + o.s[j].second}); ++j; }
+            else { m.push_back({s[i].first, s[i].second + o.s[j].second}); ++i; ++j; }
+        }
+        s.swap(m); w += o.w;
+        return *this;
+    }
+};
+// visit(e, steps) is called for every excitation e, in program order, with its steps (they are not kept: a long
+// program has many). The consequences get the same indices in every call for the same program and cutoff, so a
+// second call can use what was computed from the first call's req (their detector signatures, for one).
+template <class Visit>
+inline LeakEvents leak_events(const FrameProgram& F, double cutoff, Visit&& visit) {
+    LeakEvents out;
+    out.transport = F.transport;
+    if (!F.leakage) return out;
+    const std::size_t nq = std::size_t(F.n);
+    const int nm = int(F.moments.size());
+    const double t = F.transport, drop = 0.1 * cutoff;
+    std::map<std::tuple<int, int, int>, int> req_id;             // (moment, qubit, Pauli) or (-1, cbit, 0)
+    auto pauli_req = [&](int m, int q, int P) {
+        auto [it, fresh] = req_id.try_emplace(std::make_tuple(m, q, P), int(out.req.size()));
+        if (fresh) { FaultDesc d{m, 0, -1, 1, {P, 0}, {q, 0}, 0.0, "leakage"}; d.owner[0] = q; out.req.push_back(std::move(d)); }
+        return it->second;
+    };
+    auto flip_req = [&](int m, int cbit, int q) {
+        auto [it, fresh] = req_id.try_emplace(std::make_tuple(-1, cbit, 0), int(out.req.size()));
+        if (fresh) { FaultDesc d{m, 1, cbit, 0, {0, 0}, {0, 0}, 0.0, "leakage"}; d.owner[0] = q; out.req.push_back(std::move(d)); }
+        return it->second;
+    };
+    std::vector<double> ga(nq, 0.0), seep(nq, 0.0);              // as in leak_chain: they decide where the excitation can be
+    std::vector<double> kept(nq, 1.0);                           // per qubit: survival of seepage over the slices not yet in a Seep step
+    std::vector<double> on(nq, 0.0), sp(nq, 0.0);                // the same by replay_leak_steps, for the probabilities of req
+    std::vector<int> act;
+    std::vector<char> in_act(nq, 0);
+    std::vector<LeakStep> steps;
+    auto touch = [&](int q) { if (!in_act[std::size_t(q)]) { in_act[std::size_t(q)] = 1; act.push_back(q); } };
+    // the seepage of the slices since the last step on q, as one step: to be called before any other step on q
+    auto settle = [&](int q) {
+        if (kept[std::size_t(q)] < 1) steps.push_back({LeakStep::Seep, q, -1, 1 - kept[std::size_t(q)], {-1, -1, -1, -1}});
+        kept[std::size_t(q)] = 1;
+    };
+    auto flush = [&](int m, int q) {                             // seepage since the qubit's last operation
+        settle(q);
+        if (seep[std::size_t(q)] > 0 && m > 0) steps.push_back({LeakStep::Flush, q, -1, 0.0, {pauli_req(m - 1, q, 1), pauli_req(m - 1, q, 3), -1, -1}});
+        seep[std::size_t(q)] = 0;
+    };
+    // the excitation is on qubit q0 right after operation k0 of moment m0 (`steps` holds what the injection itself did)
+    auto follow = [&](int m0, std::size_t k0, int q0, double w) {
+        ga[std::size_t(q0)] = 1; touch(q0);
+        double alive = 1;                                        // still leaked, or seeped and not yet acted
+        for (int m = m0; m < nm && alive > cutoff; ++m) {
+            const auto& fm = F.moments[std::size_t(m)];
+            for (std::size_t k = (m == m0 ? k0 + 1 : 0); k < fm.ops.size(); ++k) {
+                const auto& o = fm.ops[k];
+                flush(m, o.a);
+                if (o.op == Op::CZ) {
+                    flush(m, o.b);
+                    const double xa = ga[std::size_t(o.a)], xb = ga[std::size_t(o.b)];
+                    if (xa == 0 && xb == 0) continue;
+                    const bool ra = t > 0 && xa > 0, rb = t > 0 && xb > 0;       // a / b can return here
+                    steps.push_back({LeakStep::Exchange, o.a, o.b, t,
+                                     {ra ? pauli_req(m, o.a, 1) : -1, ra || xb > 0 ? pauli_req(m, o.a, 3) : -1,
+                                      rb ? pauli_req(m, o.b, 1) : -1, rb || xa > 0 ? pauli_req(m, o.b, 3) : -1}});
+                    const double na = (1 - t) * xa + t * xb, nb = (1 - t) * xb + t * xa;
+                    ga[std::size_t(o.a)] = na < drop ? 0.0 : na; ga[std::size_t(o.b)] = nb < drop ? 0.0 : nb; touch(o.a); touch(o.b);
+                } else if (ga[std::size_t(o.a)] == 0) continue;
+                else if (o.op == Op::MEASURE) {
+                    const double q = o.ref == 0 ? 1.0 : o.ref == 1 ? 0.0 : 0.5;
+                    steps.push_back({LeakStep::Read, o.a, o.cbit, q, {q > 0 ? flip_req(m, o.cbit, o.a) : -1, -1, -1, -1}});
+                } else if (o.op == Op::RESET && F.reset_removes_leakage) {
+                    steps.push_back({LeakStep::End, o.a, -1, 1.0, {-1, -1, -1, -1}});
+                    ga[std::size_t(o.a)] = 0;
+                }
+            }
+            for (std::size_t i = 0; i < fm.dqlr.size(); ++i) {
+                const int d = fm.dqlr[i];
+                const double xd = ga[std::size_t(d)];
+                if (xd == 0) continue;                           // what seeped before waits for the next operation
+                flush(m + 1, d);
+                if (F.dqlr_eff <= 0) continue;
+                const int to = F.dqlr_transfer ? fm.dqlr_to[i] : -1;
+                if (to >= 0) settle(to);
+                steps.push_back({to >= 0 ? LeakStep::Move : LeakStep::End, d, to, F.dqlr_eff, {pauli_req(m, d, 1), pauli_req(m, d, 3), -1, -1}});
+                if (to >= 0) { ga[std::size_t(to)] += F.dqlr_eff * xd; touch(to); }
+                ga[std::size_t(d)] = (1 - F.dqlr_eff) * xd < drop ? 0.0 : (1 - F.dqlr_eff) * xd;
+            }
+            alive = 0;
+            for (int q : act) {
+                const double xq = ga[std::size_t(q)];
+                if (xq > 0) {
+                    const double kq = std::exp(-fm.duration_ns * F.seep_rate[std::size_t(q)]);
+                    if (kq < 1) {
+                        kept[std::size_t(q)] *= kq;
+                        seep[std::size_t(q)] += xq * (1 - kq); ga[std::size_t(q)] = xq * kq < drop ? 0.0 : xq * kq;
+                    }
+                }
+                alive += ga[std::size_t(q)] + seep[std::size_t(q)];
+            }
+        }
+        // what is still leaked, and what seeped after a qubit's last operation, has no further consequence here
+        for (int q : act) { ga[std::size_t(q)] = 0; seep[std::size_t(q)] = 0; kept[std::size_t(q)] = 1; in_act[std::size_t(q)] = 0; }
+        act.clear();
+        // how often each consequence happens
+        double done = 0;
+        on[std::size_t(q0)] = 1;
+        auto count = [&](double& part, int c, double p) { if (c >= 0) out.req[std::size_t(c)].p += w * p * part; };
+        replay_leak_steps(steps, t, on, sp, done, count, [&](double& part, const LeakStep& s) { count(part, s.c[0], s.p); });
+        on[std::size_t(q0)] = 0;
+        for (const auto& s : steps) {
+            on[std::size_t(s.a)] = 0; sp[std::size_t(s.a)] = 0;
+            if (s.b >= 0 && s.kind != LeakStep::Read) on[std::size_t(s.b)] = 0;
+        }
+        visit(out.weight.size(), steps);
+        out.weight.push_back(w); out.start.push_back(q0); out.steps += long(steps.size());
+        steps.clear();
+    };
+    for (int m0 = 0; m0 < nm; ++m0) {
+        const auto& fm = F.moments[std::size_t(m0)];
+        for (std::size_t k0 = 0; k0 < fm.ops.size(); ++k0) {
+            const auto& o = fm.ops[k0];
+            if (o.op == Op::CZ && o.pleak > 0) {
+                const int other = o.mover == o.a ? o.b : o.a;    // the partner is randomised
+                steps.push_back({LeakStep::Coin, o.mover, -1, 0.5, {pauli_req(m0, other, 1), pauli_req(m0, other, 3), -1, -1}});
+                follow(m0, k0, o.mover, o.pleak);
+            } else if ((o.op == Op::SX || o.op == Op::X) && F.leak_1q > 0) follow(m0, k0, o.a, F.leak_1q);
+        }
+    }
+    return out;
+}
+inline LeakEvents leak_events(const FrameProgram& F, double cutoff = 1e-6) {
+    return leak_events(F, cutoff, [](std::size_t, const std::vector<LeakStep>&) {});
+}
 } // namespace frame_detail
 
 // Build MemorySetup::herald_model (HeraldSpec::derived): follow the leakage through the circuit (leak_chain), compute
@@ -1447,7 +1851,7 @@ inline MemorySetup prepare_memory(const ChipDesign& D, const ChipReport& R, cons
         const auto faults = enumerate_faults(M.frame, M.exp);
         M.dem = build_dem(faults, int(M.exp.detectors.size()));
         M.decoder = std::make_unique<MatchingDecoder>(M.dem);
-        M.herald_edges = herald_footprints(M.frame, M.is_data, faults, *M.decoder);
+        M.herald_edges = herald_footprints(M.frame, M.is_data, frame_detail::list_faults(M.frame), faults, *M.decoder);
     }
     return M;
 }
@@ -1456,6 +1860,262 @@ inline MemorySetup prepare_memory(const ChipDesign& D, const ChipReport& R, cons
 inline void prepare_herald_model(MemorySetup& M, int max_rounds = 8, double cutoff = 1e-3, double min_prob = 5e-3) {
     if (!M.decoder) throw std::runtime_error("prepare_herald_model: the setup has no decoder");
     M.herald_model = build_herald_model(M.frame, M.exp, M.is_data, *M.decoder, max_rounds, cutoff, min_prob);
+}
+
+// Expected number of detection events per shot of a detector error model whose faults are independent: a detector
+// fires when an odd number of its edges do. Hyperedge faults are not in the model, so this is a lower bound.
+inline double expected_defects(const DetectorErrorModel& dem) {
+    std::vector<double> x(std::size_t(std::max(dem.n_det, 0)), 1.0);
+    for (const auto& e : dem.edges) { x[std::size_t(e.a)] *= 1 - 2 * e.p; if (e.b >= 0) x[std::size_t(e.b)] *= 1 - 2 * e.p; }
+    double s = 0; for (double v : x) s += 0.5 * (1 - v);
+    return s;
+}
+
+// Detection events that leakage adds per shot, excitation by excitation (first order: the excitations of a shot are
+// taken not to overlap). For one excitation the result follows the transitions of sample_shot branch by branch
+// (frame_detail::leak_events): every branch of its course carries its own consequences, so a detector that two
+// consequences of the same branch flip does not fire, and consequences of branches that exclude each other are not
+// combined. A readout of a leaked qubit is an assignment, as in the sampler: the bit reads |1> (up to the readout
+// error) whatever the frame says, so what earlier consequences and Pauli faults did to that bit is replaced. For this
+// the model keeps, next to every detector, the sign of the detector without the bits the excitation can be read at.
+// The Pauli noise of the circuit enters as the mean sign of each of these sets of bits; a detector that fires for
+// another reason is un-fired by a flip. An edge model holds every consequence as an independent fault with the
+// signature of a Pauli in a circuit without leakage and can express none of this, so expected_defects() of a model
+// with a leakage prior is larger; the ratio says how far the edge model is from the leakage it describes.
+// Consequences that flip more than two detectors are counted here. by_detector (optional): the extra firing
+// probability of every detector. Two limits keep the work bounded: the course of an excitation is followed down to
+// `cutoff` (leak_events), and a readout is treated as an assignment only where at least assign_min of the excitation
+// is on the qubit (a smaller part flips the bit like any other consequence). On Gamma-1 at d = 5 the defaults move
+// the result by 2e-5 of its value against limits a hundred times smaller, far below what a comparison with a sampler
+// resolves.
+struct LeakageDefects {
+    double events{0};                // expected injections per shot
+    double defects{0};               // expected extra detection events per shot
+    long injections{0};              // places where an excitation can start
+};
+inline LeakageDefects leakage_defects(const FrameProgram& F, const MemoryExperiment& E, double cutoff = 1e-4,
+                                      std::vector<double>* by_detector = nullptr, double assign_min = 1e-3) {
+    LeakageDefects out;
+    const int n_det = int(E.detectors.size());
+    if (by_detector) by_detector->assign(std::size_t(n_det), 0.0);
+    const auto LE = frame_detail::leak_events(F, cutoff);        // first pass: the consequences, for their signatures
+    out.injections = long(LE.weight.size());
+    for (double w : LE.weight) out.events += w;
+    if (LE.weight.empty()) return out;                           // (without consequences a leaked readout still replaces Pauli faults)
+    // what every consequence flips as a Pauli in the circuit without leakage: detectors, and classical bits
+    auto sig = fault_signatures(F, E, LE.req);
+    const std::size_t ncl = std::size_t(std::max(F.nclbits, 1));
+    MemoryExperiment bitwise;
+    bitwise.detectors.resize(ncl);
+    for (std::size_t c = 0; c < ncl; ++c) bitwise.detectors[c] = {int(c)};
+    auto bits = fault_signatures(F, bitwise, LE.req);
+    for (auto& f : sig) std::sort(f.dets.begin(), f.dets.end());
+    for (auto& f : bits) std::sort(f.dets.begin(), f.dets.end());
+    std::vector<std::vector<int>> dets_of(ncl);
+    for (int d = 0; d < n_det; ++d) for (int c : E.detectors[std::size_t(d)]) dets_of[std::size_t(c)].push_back(d);
+    // the circuit's Pauli noise: the mean sign of a set of bits is the product of 1 - 2 p over the faults that flip an
+    // odd number of them
+    std::vector<std::vector<int>> faults_of(ncl);                // per bit: the faults that flip it
+    std::vector<double> fault_sign;                              // per fault: 1 - 2 p
+    for (const auto& f : fault_signatures(F, bitwise, frame_detail::list_faults(F))) {
+        if (f.dets.empty()) continue;
+        for (int c : f.dets) faults_of[std::size_t(c)].push_back(int(fault_sign.size()));
+        fault_sign.push_back(1 - 2 * f.p);
+    }
+    std::map<std::vector<int>, double> known_sign;
+    std::vector<char> odd_flips(fault_sign.size(), 0);
+    auto quiet_sign = [&](const std::vector<int>& set) {         // of a sorted set of bits
+        auto [it, fresh] = known_sign.try_emplace(set, 1.0);
+        if (!fresh) return it->second;
+        double x = 1;
+        for (int c : set) for (int f : faults_of[std::size_t(c)]) odd_flips[std::size_t(f)] ^= 1;
+        for (int c : set) for (int f : faults_of[std::size_t(c)]) if (odd_flips[std::size_t(f)]) { x *= fault_sign[std::size_t(f)]; odd_flips[std::size_t(f)] = 0; }
+        return it->second = x;
+    };
+    std::vector<std::vector<int>> det_bits = E.detectors;
+    std::vector<double> xq;                                      // the same for every detector
+    for (auto& v : det_bits) { std::sort(v.begin(), v.end()); xq.push_back(quiet_sign(v)); }
+    std::vector<double> read_sign(ncl, 1.0);                     // per bit: 1 - 2 x its readout error, which also acts on a leaked qubit's bit
+    for (const auto& fm : F.moments) for (const auto& o : fm.ops) if (o.op == Op::MEASURE) read_sign[std::size_t(o.cbit)] = 1 - 2 * o.p;
+    std::vector<frame_detail::SignedWeight> on(std::size_t(F.n)), seeped(std::size_t(F.n));
+    std::vector<double> on_p(std::size_t(F.n), 0.0), seeped_p(std::size_t(F.n), 0.0);
+    // per excitation: the bits it can be read at (K), and for every detector that holds some of them the detector
+    // without each subset of them. Such a reduced detector has the index n_det + its place in `reduced`.
+    struct Reduced { int det; std::vector<int> without; double quiet; };
+    std::vector<int> K, dets, in_det, id_of, rest_bits;
+    std::vector<char> assigns;                                   // per step: a Read that is treated as an assignment
+    std::vector<Reduced> reduced;
+    std::vector<std::vector<std::pair<int, int>>> assign;       // per bit of K: (set that holds the bit, the same set without it or -1 if empty)
+    frame_detail::leak_events(F, cutoff, [&](std::size_t s, const std::vector<frame_detail::LeakStep>& steps) {
+        K.clear(); dets.clear(); reduced.clear();
+        // how much of the excitation is on the qubit at each readout
+        assigns.assign(steps.size(), 0);
+        {
+            double done = 0;
+            on_p[std::size_t(LE.start[s])] = 1;
+            frame_detail::replay_leak_steps(steps, LE.transport, on_p, seeped_p, done, [](double&, int, double) {}, [&](double& part, const frame_detail::LeakStep& st) {
+                if (st.p != 0.5 && part >= assign_min) { assigns[std::size_t(&st - steps.data())] = 1; K.push_back(st.b); }
+            });
+            on_p[std::size_t(LE.start[s])] = 0;
+            for (const auto& st : steps) {
+                on_p[std::size_t(st.a)] = 0; seeped_p[std::size_t(st.a)] = 0;
+                if (st.b >= 0 && st.kind != frame_detail::LeakStep::Read) on_p[std::size_t(st.b)] = 0;
+            }
+        }
+        std::sort(K.begin(), K.end()); K.erase(std::unique(K.begin(), K.end()), K.end());
+        assign.assign(K.size(), {});
+        for (int k : K) for (int d : dets_of[std::size_t(k)]) dets.push_back(d);
+        std::sort(dets.begin(), dets.end()); dets.erase(std::unique(dets.begin(), dets.end()), dets.end());
+        for (int d : dets) {
+            in_det.clear();                                      // places in K of the bits of detector d
+            for (int c : E.detectors[std::size_t(d)]) { auto it = std::lower_bound(K.begin(), K.end(), c); if (it != K.end() && *it == c) in_det.push_back(int(it - K.begin())); }
+            const std::size_t n = in_det.size();
+            if (n > 12) throw std::runtime_error("leakage_defects: a detector holds more than 12 bits that one excitation can be read at");
+            id_of.assign(std::size_t(1) << n, -1);               // per subset of those bits: the index of the detector without them
+            id_of[0] = d;
+            for (std::size_t mask = 1; mask < id_of.size(); ++mask) {
+                if (mask + 1 == id_of.size() && n == E.detectors[std::size_t(d)].size()) continue;   // nothing left
+                id_of[mask] = n_det + int(reduced.size());
+                Reduced r; r.det = d;
+                for (std::size_t i = 0; i < n; ++i) if (mask >> i & 1) r.without.push_back(K[std::size_t(in_det[i])]);
+                std::sort(r.without.begin(), r.without.end());
+                rest_bits.clear();
+                std::set_difference(det_bits[std::size_t(d)].begin(), det_bits[std::size_t(d)].end(), r.without.begin(), r.without.end(), std::back_inserter(rest_bits));
+                r.quiet = quiet_sign(rest_bits);
+                reduced.push_back(std::move(r));
+            }
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t mask = 0; mask < id_of.size(); ++mask)
+                    if (!(mask >> i & 1)) assign[std::size_t(in_det[i])].push_back({id_of[mask], id_of[mask | (std::size_t(1) << i)]});
+        }
+        auto coin = [&](frame_detail::SignedWeight& part, int c, double p) {
+            if (c < 0 || p <= 0) return;
+            const double f = 1 - 2 * p;
+            const auto& fd = sig[std::size_t(c)].dets; const auto& fb = bits[std::size_t(c)].dets;
+            for (int d : fd) part.flip(d, f);
+            for (std::size_t x = 0; x < reduced.size(); ++x) {
+                bool odd = std::binary_search(fd.begin(), fd.end(), reduced[x].det);
+                for (int k : reduced[x].without) odd ^= std::binary_search(fb.begin(), fb.end(), k);
+                if (odd) part.flip(n_det + int(x), f);
+            }
+        };
+        auto read = [&](frame_detail::SignedWeight& part, const frame_detail::LeakStep& st) {
+            // a random outcome stays random; a part too small for an assignment flips the bit as a consequence
+            if (!assigns[std::size_t(&st - steps.data())]) { coin(part, st.c[0], st.p); return; }
+            // the bit is flipped (p = 1) or not (p = 0), up to the readout error: every set that holds it takes the
+            // sign of the rest of the set
+            const std::size_t i = std::size_t(std::lower_bound(K.begin(), K.end(), st.b) - K.begin());
+            const double c = (1 - 2 * st.p) * read_sign[std::size_t(st.b)];
+            for (const auto& [with, rest] : assign[i]) part.set(with, c * (rest < 0 ? part.w : part.at(rest)));
+        };
+        // The sets that an assignment reads or writes start from their own Pauli noise and are listed from the start, so
+        // that every part of the excitation holds them; every other detector is kept relative to its noise.
+        frame_detail::SignedWeight all;
+        auto& first = on[std::size_t(LE.start[s])];
+        first.w = 1;
+        for (int d : dets) first.s.push_back({d, xq[std::size_t(d)]});
+        for (std::size_t x = 0; x < reduced.size(); ++x) first.s.push_back({n_det + int(x), reduced[x].quiet});
+        frame_detail::replay_leak_steps(steps, LE.transport, on, seeped, all, coin, read);
+        auto collect = [&](int q) {
+            all += on[std::size_t(q)]; all += seeped[std::size_t(q)];
+            on[std::size_t(q)] = {}; seeped[std::size_t(q)] = {};
+        };
+        collect(LE.start[s]);
+        for (const auto& st : steps) { collect(st.a); if (st.b >= 0 && st.kind != frame_detail::LeakStep::Read) collect(st.b); }
+        // all.w = 1; a detector's value is its mean sign given the excitation
+        double extra = 0;
+        for (const auto& [d, v] : all.s) {
+            if (d >= n_det) break;                               // the reduced detectors
+            const double noise = xq[std::size_t(d)];
+            const double x = std::binary_search(dets.begin(), dets.end(), d) ? 0.5 * (noise * all.w - v) : 0.5 * noise * (all.w - v);
+            extra += x;
+            if (by_detector) (*by_detector)[std::size_t(d)] += LE.weight[s] * x;
+        }
+        out.defects += LE.weight[s] * extra;
+    });
+    return out;
+}
+
+// The leakage faults of a program as edge probabilities of `dem` (LeakagePrior). heralds = nullptr: blind. Otherwise
+// herald-aware, for heralds of that fidelity and false rate on the readouts of the measure qubits (is_data: which
+// qubits are data qubits). A consequence whose signature is not an edge of the model becomes a new edge if it flips one
+// or two detectors (returned in `extra`, in the order they are to be appended) and is dropped otherwise.
+inline LeakagePrior build_leakage_prior(const FrameProgram& F, const MemoryExperiment& E, const DetectorErrorModel& dem, const std::vector<char>& is_data,
+                                        std::vector<DEMEdge>* extra = nullptr, const HeraldSpec* heralds = nullptr) {
+    LeakagePrior P;
+    P.edge.assign(dem.edges.size(), 0.0);
+    // a readout that always heralds has no silence to learn from, and one that heralds a leaked qubit less often than
+    // another qubit is not evidence of leakage by its silence: both count as no herald
+    const double silence = heralds && heralds->false_rate < 1 ? std::min(1.0, (1 - heralds->fidelity) / (1 - heralds->false_rate)) : 1.0;
+    const auto LF = frame_detail::leak_faults(F, heralds ? &is_data : nullptr, silence);
+    if (heralds) { P.herald_aware = true; P.fidelity = heralds->fidelity; P.false_rate = heralds->false_rate; P.rho = LF.rho; P.held = P.edge; }
+    P.events = LF.events; P.requests = long(LF.req.size());
+    const auto sig = LF.req.empty() ? std::vector<FaultSignature>{} : fault_signatures(F, E, LF.req);
+    std::map<std::tuple<int, int, int>, std::size_t> at;
+    for (std::size_t i = 0; i < dem.edges.size(); ++i) at[std::make_tuple(dem.edges[i].a, dem.edges[i].b, int(dem.edges[i].obs))] = i;
+    std::vector<DEMEdge> fresh;
+    auto combine = [](double& acc, double p) { acc = acc * (1 - p) + p * (1 - acc); };
+    for (std::size_t i = 0; i < sig.size(); ++i) {
+        const auto& f = sig[i];
+        const double p = LF.req[i].p;
+        if (f.dets.empty()) { if (f.obs) P.dropped_mass += p; continue; }
+        if (f.dets.size() > 2) { P.dropped_mass += p; continue; }
+        const auto key = std::make_tuple(f.dets[0], f.dets.size() == 2 ? f.dets[1] : -1, int(f.obs));
+        auto it = at.find(key);
+        if (it == at.end()) {
+            it = at.emplace(key, dem.edges.size() + fresh.size()).first;
+            fresh.push_back({std::get<0>(key), std::get<1>(key), f.obs, 0.0});
+            P.edge.push_back(0.0);
+            if (heralds) P.held.push_back(0.0);
+        }
+        combine(P.edge[it->second], p);
+        if (heralds) combine(P.held[it->second], LF.silent[i]);
+        P.mass += p;
+    }
+    if (!heralds) P.held = P.edge;
+    P.new_edges = int(fresh.size());
+    if (extra) *extra = std::move(fresh);
+    return P;
+}
+
+// Add the leakage faults to the setup's detector error model and rebuild its decoder (LeakagePrior). heralds = nullptr:
+// blind. Otherwise herald-aware, for a decoder that uses the heralds of a readout with that fidelity and false rate
+// (HeraldSpec::fidelity, false_rate). The edges of the decoder graph keep their indices: the model keeps its edges in
+// place and new ones go to the end, and the decoder numbers edges in the order they come. The herald model therefore
+// stays valid, unless leakage brings new edges or changes which of two parallel edges the decoder keeps: it is then
+// built again. A herald-aware prior for derived weights builds it if the setup has none. The herald footprints are built
+// again with the faults of leakage among those of a measure qubit's round. A streaming decoder or a pointer to the
+// setup's decoder taken before this call is out of date after it.
+inline void apply_leakage_prior(MemorySetup& M, const HeraldSpec* heralds = nullptr) {
+    if (!M.decoder) throw std::runtime_error("apply_leakage_prior: the setup has no decoder");
+    if (!M.leak_prior.empty()) throw std::runtime_error("apply_leakage_prior: the setup already holds a leakage prior");
+    if (!M.frame.leakage) return;                                // no leakage model: nothing to add
+    std::vector<DEMEdge> extra;
+    LeakagePrior P = build_leakage_prior(M.frame, M.exp, M.dem, M.is_data, &extra, heralds);
+    DetectorErrorModel dem = M.dem;
+    for (std::size_t i = 0; i < M.dem.edges.size(); ++i) { double& p = dem.edges[i].p; const double h = P.held[i]; p = p * (1 - h) + h * (1 - p); }
+    for (std::size_t j = 0; j < extra.size(); ++j) { extra[j].p = P.held[M.dem.edges.size() + j]; dem.edges.push_back(extra[j]); }
+    auto dec = std::make_unique<MatchingDecoder>(dem);
+    const auto& was = M.decoder->union_find().edge; const auto& now = dec->union_find().edge;
+    bool same_graph = was.size() == now.size();
+    for (std::size_t k = 0; same_graph && k < was.size(); ++k) same_graph = was[k].obs == now[k].obs;
+    HeraldModel H = M.herald_model;
+    if (!H.empty() && !same_graph) H = build_herald_model(M.frame, M.exp, M.is_data, *dec, H.max_rounds, H.cutoff, H.min_prob);
+    if (H.empty() && heralds && heralds->derived) H = build_herald_model(M.frame, M.exp, M.is_data, *dec);
+    auto list = frame_detail::list_faults(M.frame);
+    const auto LF = frame_detail::leak_faults(M.frame);
+    list.insert(list.end(), LF.req.begin(), LF.req.end());
+    auto footprints = herald_footprints(M.frame, M.is_data, list, fault_signatures(M.frame, M.exp, list), *dec);
+    M.dem = std::move(dem); M.decoder = std::move(dec); M.herald_edges = std::move(footprints); M.herald_model = std::move(H); M.leak_prior = std::move(P);
+}
+
+// A herald-aware leakage prior holds what a silent readout leaves (LeakagePrior), so its weights fit only a decoder
+// that uses heralds of that fidelity and false rate. Called by every function that decodes with the setup's own model.
+// used: the heralds the decoder gets, nullptr if it gets none.
+inline void require_prior_use(const MemorySetup& M, const HeraldSpec* used, const char* where) {
+    const LeakagePrior& P = M.leak_prior;
+    if (!P.herald_aware || (used && used->fidelity == P.fidelity && used->false_rate == P.false_rate)) return;
+    throw std::runtime_error(std::string(where) + ": the setup's leakage prior was built for a decoder that uses heralds of its fidelity and false rate");
 }
 
 inline MemoryResult summarize(const MemorySetup& M, long shots, long errors, double fired_sum) {
@@ -1951,8 +2611,16 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
         throw std::runtime_error("run_memory_frame: herald footprints need the setup's own decoder");
     if (HS.on && HS.use_in_decoder && HS.derived && (M.herald_model.empty() || &decoder != M.decoder.get()))
         throw std::runtime_error("run_memory_frame: derived herald weights need prepare_herald_model(M) and the setup's own decoder");
-    if (HS.on && HS.use_in_decoder && opt.stream && opt.stream->global().edge.size() != decoder.union_find().edge.size())
-        throw std::runtime_error("run_memory_frame: heralds with a streaming decoder need one built from the setup's detector error model");
+    if (HS.on && HS.use_in_decoder && opt.stream) {
+        // the factors of a herald are relative to the setup's weights: a stream built from another model, or before
+        // apply_leakage_prior changed this one, would mix the two
+        const auto& a = opt.stream->global().edge; const auto& b = decoder.union_find().edge;
+        bool same = a.size() == b.size();
+        for (std::size_t k = 0; same && k < a.size(); ++k) same = a[k].u == b[k].u && a[k].v == b[k].v && a[k].w == b[k].w && a[k].obs == b[k].obs;
+        if (!same) throw std::runtime_error("run_memory_frame: heralds with a streaming decoder need one built from the setup's detector error model");
+    }
+    const LeakagePrior& LP = M.leak_prior;
+    if (&decoder == M.decoder.get()) require_prior_use(M, HS.on && HS.use_in_decoder ? &HS : nullptr, "run_memory_frame");
     // derived weights: the probability that a heralded bit's qubit was leaked, from the model's prior and the herald's
     // fidelity and false rate
     std::vector<double> h_post;
@@ -1969,10 +2637,7 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
         for (std::size_t d = 0; d < M.exp.detectors.size(); ++d) for (int c : M.exp.detectors[d]) dets_of[std::size_t(c)].push_back(int(d));
     }
     const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
-    if (opt.record) {
-        opt.record->failed.assign(std::size_t(std::max(shots, 0L)), 0);
-        opt.record->syndrome.assign(std::size_t(std::max(shots, 0L)), 0);
-    }
+    if (opt.record) opt.record->resize(shots);
     std::vector<Tally> part(static_cast<std::size_t>(nblocks));
     std::vector<long> by_round(n_layers, 0);
 #ifdef QPUFORGE_GPU
@@ -2015,6 +2680,7 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                 frame_detail::ShotHooks hooks;
                 if (HS.on) { hooks.herald = &HS; hooks.heralded = &heralded; hooks.heralds = &T_.heralds; hooks.heralds_true = &T_.heralds_true; }
                 if (hit) { hooks.hit = true; hooks.t_hit = t_hit; hooks.t_start = t_start.data(); hooks.impact = &IS; hooks.g = &g; hooks.irng = &irng; }
+                const long leak_ev0 = T_.leak_ev;
 #ifdef QPUFORGE_GPU
                 if (!(use_gpu && gpu_samples.replay(s, flips, T_.leak_ev, T_.leak_d, T_.leak_m, &heralded, &T_.heralds, &T_.heralds_true)))
 #endif
@@ -2041,9 +2707,18 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                         // logical bit enters the prediction) and keeps the complement as its probability
                         const auto& uf = decoder.union_find();
                         hacc.clear();
+                        // with a leakage prior the weights already hold leakage there with probability rho (the prior
+                        // Z_c, or what silent readouts leave of it): the herald replaces it, (1 - 2 pi q) / (1 - 2 rho q)
                         for (int c : heralded) {
                             const double pi = h_post[std::size_t(c)];
-                            if (pi > 0) for (const auto& [e, q] : M.herald_model.cond[std::size_t(c)]) hacc.push_back({e, pi * q});
+                            if (pi <= 0) continue;
+                            const double rho = LP.empty() ? 0.0 : LP.herald_aware ? LP.rho[std::size_t(c)] : M.herald_model.prior[std::size_t(c)];
+                            if (rho <= 0) { for (const auto& [e, q] : M.herald_model.cond[std::size_t(c)]) hacc.push_back({e, pi * q}); continue; }
+                            if (pi <= rho) continue;
+                            for (const auto& [e, q] : M.herald_model.cond[std::size_t(c)]) {
+                                const double left = 1 - 2 * rho * q;     // 0: the prior alone makes the edge a coin flip, which it stays
+                                if (std::abs(left) > 1e-9) hacc.push_back({e, (pi - rho) * q / left});
+                            }
                         }
                         std::sort(hacc.begin(), hacc.end());
                         bool copied = false;
@@ -2063,7 +2738,11 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                                 applied ^= ed.obs;
                                 p = 1 - p;
                             }
-                            p = std::max(p, p0);                 // weights are only ever lowered (decode_scaled needs that)
+                            // Weights are only ever lowered (decode_scaled needs that). With a leakage prior the
+                            // complement of a nearly certain herald can be below p0, which holds the prior's part of
+                            // the edge; it then keeps p0. That takes q (pi + rho) > 1: with the blind prior a leak
+                            // probability above about sqrt(r / f) at the readout, 3 % at a false-herald rate of 1e-3.
+                            p = std::max(p, p0);
                             const double f = std::log((1 - p) / p) / ed.w;
                             if (f < 1.0) scaled.push_back({e, std::max(0.0, f)});
                         }
@@ -2128,6 +2807,7 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                 if (opt.record) {                                // one element per shot: no two threads write the same one
                     opt.record->failed[std::size_t(s)] = predicted != obs ? 1 : 0;
                     opt.record->syndrome[std::size_t(s)] = syndrome_hash(fired, obs);
+                    opt.record->leaked[std::size_t(s)] = std::uint8_t(std::min(255L, T_.leak_ev - leak_ev0));
                 }
             }
         }
@@ -2245,13 +2925,14 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
                                         const std::vector<UFCostModel>& models, ShotRecord* record = nullptr,
                                         const std::vector<int>& units = {1}) {
     const auto& F = M.frame;
+    require_prior_use(M, nullptr, "run_stream_profile");         // it draws no heralds
     if (units.empty()) throw std::runtime_error("run_stream_profile: needs at least one number of units");
     for (int k : units) if (k < 1) throw std::runtime_error("run_stream_profile: a schedule needs at least one unit");
     const int n = S.n_windows(), R1 = M.exp.rounds + 1;
     int last_round = 0; for (int i = 0; i < n; ++i) last_round = std::max(last_round, S.window_end(i));
     if (last_round != R1) throw std::runtime_error("run_stream_profile: the decoder's rounds do not match the experiment");
     StreamProfile P;
-    if (record) { record->failed.assign(std::size_t(std::max(shots, 0L)), 0); record->syndrome.assign(std::size_t(std::max(shots, 0L)), 0); }
+    if (record) record->resize(shots);
     P.window = S.window(); P.commit = S.commit(); P.n_windows = n; P.shots = shots;
     const std::size_t NM = models.size(), NU = units.size();
     auto alloc = [&](StreamProfile& T) {
@@ -2307,6 +2988,7 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
                 rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
                 std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
                 std::fill(L.begin(), L.end(), 0);
+                const long leak_ev0 = leak_ev;
                 frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, leak_ev, leak_d, leak_m);
                 const long in_block = s - s_begin;
                 fired.clear();
@@ -2317,7 +2999,10 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
                 std::uint8_t obs = 0; for (int c : M.exp.observable) obs ^= flips[std::size_t(c)];
                 const bool failed = S.decode(fired, ws, so) != obs;
                 if (failed) ++T.logical_errors;
-                if (record) { record->failed[std::size_t(s)] = failed ? 1 : 0; record->syndrome[std::size_t(s)] = syndrome_hash(fired, obs); }
+                if (record) {
+                    record->failed[std::size_t(s)] = failed ? 1 : 0; record->syndrome[std::size_t(s)] = syndrome_hash(fired, obs);
+                    record->leaked[std::size_t(s)] = std::uint8_t(std::min(255L, leak_ev - leak_ev0));
+                }
                 for (int i = 0; i < n; ++i) {
                     const UFOpCounts& c = ws.counts[std::size_t(i)];
                     const int st = ws.cleared[std::size_t(i)];
@@ -2406,6 +3091,7 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
 
 // Exact-noise cross-check: statevector trajectories with mid-circuit measurement (one per shot).
 inline MemoryResult run_memory_statevector(const MemorySetup& M, const NoiseModel& nm, long shots, unsigned seed, bool noisy = true) {
+    if (!M.leak_prior.empty()) throw std::runtime_error("run_memory_statevector: the state-vector emulator has no leakage: it needs a setup without a leakage prior");
     const auto recs = run_records(M.prog, nm, int(shots), seed, noisy);
     long errors = 0; double fired_sum = 0;
     std::vector<int> fired; DecodeScratch ws;

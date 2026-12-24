@@ -754,6 +754,7 @@ private:
 
 // One noiseless run of a circuit (ops reset, h, x, z, cz, measure): classical bits, and which were random.
 inline std::vector<int> tableau_records(const Circuit& C, std::uint64_t seed, std::vector<char>* random = nullptr) {
+    check_circuit(C);
     StabilizerTableau T(C.n, seed);
     std::vector<int> bits(std::size_t(std::max(C.nclbits, 1)), 0);
     if (random) random->assign(bits.size(), 0);

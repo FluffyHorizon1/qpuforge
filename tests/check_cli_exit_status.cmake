@@ -29,6 +29,7 @@ expect_status(1 run "${CHIP}" ghz:3 --shots)        # missing value
 expect_status(1 run "${CHIP}" ghz:3 --shots lots)   # malformed number (was 2, from std::stoi)
 expect_status(1 run "${CHIP}")                      # missing <circuit>
 expect_status(2 analyze "${MISSING}")               # error while running: the chip file cannot be read
+expect_status(2 run "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/h_two_operands.qasm")   # a circuit file with a statement that cannot be read
 # 3: a virtual chip with 8 us of dephasing the model does not know fails the gate by a wide margin (logical error per
 # round above the limit, measured/model ratio about 4-5 against 2). Made here, so no committed design file is involved.
 expect_status(0 synth-chip "${CHIP}" "${OUT}" --seed 1 --shots 200 --rounds 2,4,6 --z-only --hidden-dephasing-us 8)
@@ -54,6 +55,11 @@ expect_status(1 qec "${MISSING}" --herald --herald-weights model)      # unknown
 expect_status(1 qec "${MISSING}" --herald --herald-weights derived --herald-factor 0.3)   # the factor belongs to the fixed rule
 expect_status(1 qec "${MISSING}" --herald --herald-weights derived --herald-rule detector)
 expect_status(2 qec "${MISSING}" --herald --herald-weights derived --leakage-removal lrr+dqlr --dqlr-herald)   # accepted: stops at the missing chip
+expect_status(2 qec "${MISSING}" --leak-prior)                         # accepted, with or without heralds
+expect_status(2 qec "${MISSING}" --herald --leak-prior)
+expect_status(1 qec "${MISSING}" --leak-prior on)                      # a flag: it takes no value
+# derived herald weights in the impact veto's runs too (was 2: that section had no herald model)
+expect_status(0 qec "${CHIP}" --rounds 2 --shots 100 --herald --herald-weights derived --bursts --veto)
 # qec: value ranges (probabilities and the herald factor in [0, 1], the veto window >= 1, radii and rates >= 0)
 foreach(o --herald-fidelity --herald-false --herald-factor)
   expect_status(1 qec "${MISSING}" --herald ${o} 1.5)

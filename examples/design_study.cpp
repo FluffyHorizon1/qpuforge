@@ -46,8 +46,9 @@ int main(int argc, char** argv) {
     const int traj = argc > 1 ? std::atoi(argv[1]) : 300;
     std::ofstream csv("results/design_study.csv");
     csv << "study,variant,param,t_cz_ns,mean_abs_zz_kHz,mean_e2q,mean_T1_us,collisions,ghz9_fidelity,ghz9_sem,rcs10_fidelity,qft6_fidelity\n";
+    auto field = [](const std::string& s) { return s.find(',') == std::string::npos ? s : "\"" + s + "\""; };   // one variant's name has a comma
     auto emit = [&](const char* study, const std::string& variant, double param, const Metrics& m) {
-        csv << study << "," << variant << "," << param << "," << m.t_cz << "," << m.zz << "," << m.e2q << "," << m.T1 << "," << m.n_coll << ","
+        csv << study << "," << field(variant) << "," << param << "," << m.t_cz << "," << m.zz << "," << m.e2q << "," << m.T1 << "," << m.n_coll << ","
             << m.ghz << "," << m.ghz_sem << "," << m.xeb_f << "," << m.qft << "\n";
         std::printf("  %-26s t_CZ %6.1f ns  |ZZ| %7.1f kHz  e2q %.2e  T1 %6.1f us  coll %2.0f |  GHZ-9 %.3f  RCS-10 %.3f  QFT-6 %.3f\n",
                     variant.c_str(), m.t_cz, m.zz, m.e2q, m.T1, m.n_coll, m.ghz, m.xeb_f, m.qft);

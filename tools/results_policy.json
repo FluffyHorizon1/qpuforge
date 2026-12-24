@@ -37,6 +37,8 @@
     "designs/alpha1-v11/AF17_v11.gds",
     "results/design_study.csv",
     "results/design_study.txt",
+    "results/run_ghz5_tunable.txt",
+    "results/run_ghz5_fixed.txt",
     "results/test_output.txt",
     "results/cz_cache.json",
     "results/flux_distortion_study.json",
@@ -51,6 +53,8 @@
     "results/surgery_study.txt",
     "results/decoder_study2.json",
     "results/decoder_study2.txt",
+    "results/leak_prior_study.json",
+    "results/leak_prior_study.txt",
     "results/parallel_window_study.json",
     "results/parallel_window_study.txt"
   ],
@@ -109,6 +113,8 @@
     "designs/gamma1/GF97.gds",
     "results/design_study.csv",
     "results/design_study.txt",
+    "results/run_ghz5_tunable.txt",
+    "results/run_ghz5_fixed.txt",
     "results/cz_cache.json",
     "results/surgery_study.json",
     "results/surgery_study.txt"

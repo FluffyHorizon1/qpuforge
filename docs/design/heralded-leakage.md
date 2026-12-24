@@ -32,7 +32,8 @@ Two rules are implemented.
   previous measurement up to this one, are multiplied by `footprint_factor` (0.4). These are faults on its own
   operations, or on either qubit of its CZs. The bit's own measurement-error edge is multiplied by `erase_factor`
   (0, an erasure). The map from bits to edges is built once with the decoder (`herald_footprints`, using the
-  `owner` of each fault from `frame_detail::list_faults`).
+  `owner` of each fault from `frame_detail::list_faults`). A leakage prior (`leakage-prior.md`) builds it again, with
+  the faults of leakage added.
 - **Detector.** The edge joining the two detectors built from the bit gets `erase_factor`; every other edge touching
   them gets `touch_factor`. This is the obvious rule, but it misses the main mechanism. In a Z memory, a leaked
   X-type measure qubit puts X errors on its data qubits, yet its bits feed no detector there, so this rule never sees

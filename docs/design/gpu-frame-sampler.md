@@ -29,8 +29,8 @@ the same device path.
 - Heralds (`FrameRunOptions::herald`): one draw from the shot's stream after each measure-qubit measurement, as on the
   host. The device returns, per shot, one flag per classical bit and the count of heralds whose qubit was leaked; the
   host rebuilds the heralded list in program order (the order `sample_shot` appends it in, which the decoder's weight
-  rules see). A program that measures a classical bit twice would need more than a flag and samples on the CPU (none
-  of the current builders does).
+  rules see). `build_frame_program` gives every measurement a classical bit of its own. A frame program built by hand
+  that measures a bit twice would need more than a flag and samples on the CPU.
 - Impact injection (`FrameRunOptions::impact`): the impact's draws come from a second per-shot generator
   (`impact_shot_seed`) and its channel probabilities need `exp` of shot-dependent arguments. The host draws each shot's
   onset (`frame_detail::impact_onset`, the same code `run_memory_frame` uses), and for every impacted shot evaluates

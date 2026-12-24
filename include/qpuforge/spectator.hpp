@@ -320,12 +320,19 @@ inline SpectatorDressed spectator_dressed(const SpectatorCZSystem& S, double f1,
     SpectatorDressed d;
     d.nq = 2 + S.n_spec();
     const int nc = 1 << d.nq;
+    std::array<std::vector<int>, 2> rows;     // of the computational states in each parity block
     for (int c = 0; c < nc; ++c) {
-        const int x = bare_index(S, B, c), p = B.par[std::size_t(x)], r0 = B.pos[std::size_t(x)];
+        const std::size_t x = std::size_t(bare_index(S, B, c));
+        rows[std::size_t(B.par[x])].push_back(B.pos[x]);
+    }
+    const std::array<std::vector<int>, 2> columns = {dressed_columns(eig[0].V, eig[0].n, rows[0]), dressed_columns(eig[1].V, eig[1].n, rows[1])};
+    std::array<std::size_t, 2> next{0, 0};
+    for (int c = 0; c < nc; ++c) {
+        const int p = B.par[std::size_t(bare_index(S, B, c))];
         const auto& e = eig[std::size_t(p)];
-        int best = 0; double bw = -1;
-        for (int m = 0; m < e.n; ++m) { const double w = e.V[std::size_t(r0) * e.n + m] * e.V[std::size_t(r0) * e.n + m]; if (w > bw) { bw = w; best = m; } }
-        d.block.push_back(p); d.E.push_back(e.ev[std::size_t(best)]); d.weight.push_back(bw);
+        const int r0 = rows[std::size_t(p)][next[std::size_t(p)]], best = columns[std::size_t(p)][next[std::size_t(p)]++];
+        const double a0 = e.V[std::size_t(r0) * e.n + best];
+        d.block.push_back(p); d.E.push_back(e.ev[std::size_t(best)]); d.weight.push_back(a0 * a0);
         std::vector<double> v(std::size_t(e.n));
         for (int r = 0; r < e.n; ++r) v[std::size_t(r)] = e.V[std::size_t(r) * e.n + best];
         d.vec.push_back(std::move(v));

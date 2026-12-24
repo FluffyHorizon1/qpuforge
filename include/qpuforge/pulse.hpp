@@ -88,13 +88,11 @@ struct CZSystem {
         std::vector<double> V;
         const auto ev = sym_eigen_tri(hamiltonian(f1, fc, f2), D, V);
         Dressed out;
-        const int bare[4] = {index(0, 0, 0), index(0, 0, 1), index(1, 0, 0), index(1, 0, 1)};
-        for (int s = 0; s < 4; ++s) {
-            int best = 0; double bw = -1;
-            for (int m = 0; m < D; ++m) { const double w = V[std::size_t(bare[s]) * D + m] * V[std::size_t(bare[s]) * D + m]; if (w > bw) { bw = w; best = m; } }
-            out.E[std::size_t(s)] = ev[std::size_t(best)];
-            out.vec[std::size_t(s)].resize(std::size_t(D));
-            for (int r = 0; r < D; ++r) out.vec[std::size_t(s)][std::size_t(r)] = V[std::size_t(r) * D + best];
+        const auto col = dressed_columns(V, D, {index(0, 0, 0), index(0, 0, 1), index(1, 0, 0), index(1, 0, 1)});
+        for (std::size_t s = 0; s < 4; ++s) {
+            out.E[s] = ev[std::size_t(col[s])];
+            out.vec[s].resize(std::size_t(D));
+            for (int r = 0; r < D; ++r) out.vec[s][std::size_t(r)] = V[std::size_t(r) * D + col[s]];
         }
         out.zz = out.E[3] - out.E[2] - out.E[1] + out.E[0];
         return out;

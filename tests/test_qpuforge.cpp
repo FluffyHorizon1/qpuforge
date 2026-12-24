@@ -678,6 +678,32 @@ static void test_noise_model_chip() {
         CHECK(sampled(P, 0).empty() && sampled(Pquiet, 1).empty() && sampled(P, 1) == has_entries("run", "ro01", 0, 6),
               "assignment errors of a static run: no shots '%s', nothing measured '%s', sampled '%s'", sampled(P, 0).c_str(), sampled(Pquiet, 1).c_str(),
               sampled(P, 1).c_str());
+
+        // execute() makes the check itself when it writes a classical record: a caller that has not checked (run() and
+        // run_records() have) is refused in the name of execute. Without noise, or with the readout channel off, it asks
+        // for no assignment errors. The model without the vectors is run with noise only after the models that are one
+        // entry short have been refused: without the check that run would read through a null pointer, and a missing
+        // check would end the test program in place of failing a check.
+        const auto recorded = [&](const NoiseModel& model, bool with_noise) {
+            return refusal([&](const NoiseModel& mm) {
+                StateVector s(int(Pdyn.active.size()));
+                std::mt19937_64 rng(1);
+                std::vector<std::uint8_t> record(std::size_t(std::max(Pdyn.nclbits, 1)), 0);
+                execute(s, Pdyn, sim_index(Pdyn), mm, with_noise, rng, &record);
+            }, model);
+        };
+        NoiseModel short01 = nm, short10 = nm, ro_off = noro;
+        short01.ro01.pop_back();
+        short10.ro10.pop_back();
+        ro_off.disable("readout");
+        const std::string r_own = recorded(nm, true), r_01 = recorded(short01, true), r_10 = recorded(short10, true);
+        const bool checked = r_own.empty() && r_01 == has_entries("execute", "ro01", 5, 6) && r_10 == has_entries("execute", "ro10", 5, 6);
+        CHECK(checked, "execute with a record: own model '%s', ro01 one short '%s', ro10 one short '%s'", r_own.c_str(), r_01.c_str(), r_10.c_str());
+        const std::string r_quiet = recorded(noro, false), r_off = recorded(ro_off, true),
+                          r_missing = checked ? recorded(noro, true) : std::string("not run");
+        CHECK(r_quiet.empty() && r_off.empty() && r_missing == has_entries("execute", "ro01", 0, 6),
+              "execute with a record and no assignment errors: no noise '%s', readout off '%s', noise and readout on '%s'", r_quiet.c_str(),
+              r_off.c_str(), r_missing.c_str());
     }
 }
 

@@ -484,7 +484,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   not match the chip (T1_ns has 3 entries for 17 qubits)". A run without noise needs no vectors, and a channel that is
   switched off may leave its vectors empty (the frame builder needs `T1_ns` also while the leakage model is on). The
   command-line tool always forms the model from the chip it runs, so no result changes. Test group `noise_model_chip`
-  (14 checks).
+  (16 checks).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an

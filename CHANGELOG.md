@@ -488,7 +488,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   fewer (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and
   whether it fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement
   needs no SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work
-  limit keeps it to every k-th qubit as a seed. Thirteen checks in `compiler`.
+  limit keeps it to every k-th qubit as a seed. If none of those can be routed, which happens on a chip in pieces, the
+  others are tried up to the first that can. The gates are read once for the whole search, so the gates on one qubit, of
+  which a circuit can have millions, are not gone through again for every candidate. Nineteen checks in `compiler`.
 
   What moves: GHZ-n on a line of n qubits takes no SWAP; a GHZ state across the whole chip takes 3 SWAPs instead of 5 on
   the 17-qubit presets, 9 instead of 13 on Beta-1 and 11 instead of 19 on Gamma-1; QFT-6 takes 12 instead of 13 on the
@@ -511,7 +513,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `analyze` now names the pair in the warnings and does not count it as designed: circuits go around it, `compile()`
   throws where nothing leads around it, and a memory experiment that needs it is refused. On chips with tunable
   couplers nothing changes; there the coupler element carries the gate. No committed design has such a coupling. Three
-  checks in `compiler` (20 in the group).
+  checks in `compiler` (26 in the group).
+- Emulator: with more than 64 OpenMP threads `run()` could lose shots, crash or hang. It kept the counts in 64 maps, and
+  two threads whose numbers are 64 apart wrote into the same one: with 160 threads on four cores 3 of 12 runs of 600,000
+  shots reported fewer. Each trajectory now counts its own shots and adds them under a lock, so no storage is sized by a
+  number of threads. Up to 64 threads the results are the same as before. One check in `xeb`.
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -681,7 +687,13 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `"manual"` are unchanged. New in `compile_detail`: `chip_centre`; `greedy_layout(nl, gates, G, seed)`, the former
   `auto_layout` with the seed as a parameter (from `chip_centre(G)`, with the gates that `lower()` returns, it is the old
   default and can be passed as a manual layout); `bring_together`, the router's rule; `routed_swaps`; `auto_layout` is now
-  the search and has an optional `work_limit`; `layout_candidate_work`. `ChipGraph::connected(a, b)`.
+  the search and has an optional `work_limit`; `layout_candidate_work`; `interactions`, what the search keeps of the
+  gates. `ChipGraph::connected(a, b)`.
+- `emulator.hpp`. **Behaviour change:** where several outcomes of a circuit that is measured at its end are equally likely
+  (to one part in 10⁹), `RunResult::ideal_top` is the first of them as a bit string, and `p_ideal_top` is how often that
+  one was sampled. It was the one that a hash map listed first, so what `qpuforge run` prints for a GHZ state depended on
+  the standard library: 11111 for GHZ-5 with libstdc++, now 00000. `results/run_ghz5_{tunable,fixed}.txt` change in that
+  line and in the run time. One check in `xeb`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

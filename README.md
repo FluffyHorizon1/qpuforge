@@ -187,7 +187,8 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * Compiler: 48 random circuits (CX, CP, CCX, SWAP, arbitrary U) on 4 chip shapes reproduce the logical state to 1e-14 after
   routing and time-slice scheduling. The default layout takes the placement with the fewest SWAPs among the identity and
   the greedy placements from every physical qubit (from every k-th one where the search would take more than about a
-  second): on those circuits 7 to 14 % fewer than from the chip's centre alone, and none for GHZ-n on a line of n qubits.
+  second, and then from the others only if none of these can be routed): on those circuits 7 to 14 % fewer than from the
+  chip's centre alone, and none for GHZ-n on a line of n qubits.
 * Noise: T1, Ramsey T2 and thermal equilibrium exact vs analytic. Exchange matches the Rabi formula to 1e-9. Trajectories match
   the exact density matrix with every noise source on.
 * Benchmarks: GHZ metric = max over phase of ⟨GHZ_φ|ρ|GHZ_φ⟩. Sampled XEB matches the exact density-matrix XEB.

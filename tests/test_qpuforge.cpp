@@ -354,6 +354,57 @@ static void test_compiler() {
         try { k3 = compile(T, H).n_swaps; } catch (const std::runtime_error&) {}
         CHECK(k3 == 1, "three qubits on a line of four beside a pair: %d SWAPs, 1 expected (-1: refused)", k3);
     }
+    {   // The work limit thins out the seeds, and on a chip in pieces the ones that are left can all lie where the circuit does
+        // not fit. Then the others are tried up to the first that routes. A star of four qubits (0 to 3) and a line of six,
+        // GHZ-5: the centre is qubit 0, and neither its placement nor the identity can be routed.
+        const auto G = graph_of(10, {{0, 1}, {0, 2}, {0, 3}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}});
+        const auto low = lowered(ghz(5));
+        const double all = compile_detail::layout_candidate_work(5, low, G, -1) * G.n;
+        auto from = [&](int seed) { return compile_detail::greedy_layout(5, low, G, seed); };
+        auto swaps = [&](const std::vector<int>& l2p) { return compile_detail::routed_swaps(low, G, l2p); };
+        const auto best = compile_detail::auto_layout(5, low, G), first = compile_detail::auto_layout(5, low, G, 1.0),
+                   fifth = compile_detail::auto_layout(5, low, G, all / 4.5);
+        CHECK(compile_detail::chip_centre(G) == 0 && swaps(from(0)) == -1 && swaps(from(3)) == -1 && swaps({0, 1, 2, 3, 4}) == -1 && swaps(from(4)) == 3,
+              "star of four and line of six, GHZ-5: centre %d, SWAPs from it %ld, from qubit 3 %ld, from qubit 4 %ld", compile_detail::chip_centre(G), swaps(from(0)),
+              swaps(from(3)), swaps(from(4)));
+        CHECK(swaps(best) == 0 && best == from(7) && first == from(4) && fifth == from(5),
+              "star of four and line of six, GHZ-5: %ld SWAPs from all seeds, %ld with qubit 0 as the only seed, %ld with qubits 0 and 5 (-1: not routable)", swaps(best),
+              swaps(first), swaps(fifth));
+        // where no placement can be routed, the one from the centre is returned and compile() throws
+        bool threw = false;
+        try { (void)compile(ghz(7), G); } catch (const std::runtime_error&) { threw = true; }
+        const auto low7 = lowered(ghz(7));
+        CHECK(threw && compile_detail::auto_layout(7, low7, G, 1.0) == compile_detail::greedy_layout(7, low7, G, 0), "GHZ-7 on a star of four and a line of six: refused %d", int(threw));
+        // the same with the default limit: the 48 odd ones of 96 qubits are a line, 47 even ones another, qubit 94 is alone.
+        // A chain of 48 qubits, run 2,000 times, reaches the limit; every second qubit is a seed, and none of these routes.
+        std::set<std::pair<int, int>> pairs;
+        for (int q = 0; q + 2 < 96; ++q) if (q != 92) pairs.insert({q, q + 2});
+        const auto L = graph_of(96, pairs);
+        Circuit C; C.n = 48;
+        for (int k = 0; k < 2000; ++k) for (int q = 0; q + 1 < C.n; ++q) C.cx(q, q + 1);
+        const auto long_low = lowered(C);
+        const long k = compile_detail::routed_swaps(long_low, L, compile_detail::auto_layout(C.n, long_low, L));
+        const double work = compile_detail::layout_candidate_work(C.n, long_low, L, -1) * L.n;
+        CHECK(work > 2e9 && work < 4e9 && k >= 0, "a chain of 48 on the odd ones of 96 qubits: %ld SWAPs (-1: not routable), work of all seeds %.3g", k, work);
+    }
+    {   // Gates on one qubit change neither the placement nor the SWAP count. The search reads only what interactions() keeps
+        // of a circuit, and that is the same with a thousand of them on every qubit.
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const auto Q = qft(6);
+        Circuit padded; padded.n = 6;
+        for (int k = 0; k < 1000; ++k) for (int q = 0; q < 6; ++q) padded.u(q, gates::RX(0.1 + q));
+        for (const auto& g : Q.gates) { padded.gates.push_back(g); if (g.op != Op::MEASURE) padded.h(g.q[0]); }
+        const auto low = lowered(Q), padded_low = lowered(padded);
+        const auto I = compile_detail::interactions(6, low), J = compile_detail::interactions(6, padded_low);
+        long two = 0; double weight = 0;
+        for (const auto& g : low) two += g.q.size() == 2;
+        for (const double t : I.tot) weight += t;
+        CHECK(padded_low.size() > low.size() + 6000 && I.n2q == two && long(I.pairs.size()) == two && weight == 2.0 * double(two) && J.pairs == I.pairs && J.w == I.w && J.tot == I.tot,
+              "QFT-6 with %zu gates, padded with %zu: the search keeps %zu and %zu pairs, %ld two-qubit gates", low.size(), padded_low.size(), I.pairs.size(), J.pairs.size(), two);
+        const auto P = compile(Q, G), R = compile(padded, G);
+        CHECK(P.n_swaps == 10 && R.n_swaps == 10 && R.layout_initial == P.layout_initial, "QFT-6 on a 2x3 chip: %d SWAPs, padded %d", P.n_swaps, R.n_swaps);
+    }
     {   // a dead coupler: a fixed coupling without capacitance connects nothing. A line of five with a sixth qubit beside the
         // middle one, the last coupler of the line dead: in the order of the line GHZ-5 needs no SWAP but a CZ that never
         // ends. On a 2x3 chip the rest of the capacitance network leaves the pair a stray coupling, a CZ of 2 ms.
@@ -585,6 +636,47 @@ static void test_xeb() {
         }
         std::printf("  %2d cycles (avg of %d circuits): state fidelity %.4f   normalised XEB %.4f\n", cycles, inst, F, X);
     }
+    // (c) the most likely outcome run() names. Of equally likely ones it is the first as a bit string, whatever the hash map
+    // of the ideal distribution lists first; one that is more likely by more than one part in 1e9 is named.
+    {
+        RunOptions o; o.trajectories = 20; o.shots_per_traj = 50;
+        Circuit H3; H3.n = 3; for (int q = 0; q < 3; ++q) H3.h(q);
+        Circuit bells; bells.n = 4; for (int q : {0, 2}) { bells.h(q); bells.cx(q, q + 1); }
+        Circuit above; above.n = 1; above.u(0, gates::RY(PI / 2 + 1e-6));   // P(1) - P(0) = 1e-6
+        Circuit within; within.n = 1; within.u(0, gates::RY(PI / 2 + 1e-10));
+        Circuit one; one.n = 2; one.u(1, gates::X());
+        for (Circuit* C : {&H3, &bells, &above, &within, &one}) C->measure_all();
+        const std::vector<std::pair<Circuit, std::string>> cases = {{ghz(2), "00"}, {ghz(3), "000"}, {ghz(4), "0000"}, {ghz(5), "00000"}, {H3, "000"}, {bells, "0000"},
+                                                                   {above, "1"}, {within, "0"}, {one, "10"}};
+        std::string wrong;
+        for (const auto& [C, expected] : cases) {
+            const auto r = run(compile(C, G), nm, o);
+            const auto it = r.counts.find(expected);
+            const double seen = it == r.counts.end() ? 0.0 : double(it->second) / double(r.shots);
+            if (r.ideal_top != expected || r.p_ideal_top != seen || r.shots != 1000) wrong += " " + r.ideal_top + " for " + expected;
+        }
+        CHECK(wrong.empty(), "named as the most likely outcome:%s", wrong.c_str());
+    }
+#ifdef _OPENMP
+    // (d) the counts do not depend on the number of threads, also with more than 64. run() used to keep them in 64 maps, and
+    // two threads that shared one lost shots, crashed or hung in about one run of six on four cores. Left out where the
+    // caller asks for one thread (OMP_NUM_THREADS=1), as the coverage job does because its counters slow many threads down.
+    if (const int threads = omp_get_max_threads(); threads > 1) {
+        const auto P = compile(ghz(5), G);
+        RunOptions o; o.trajectories = 200; o.shots_per_traj = 8000;
+        omp_set_num_threads(1);
+        const auto one = run(P, nm, o);
+        omp_set_num_threads(160);
+        int differ = 0; long fewest = one.shots;
+        for (int k = 0; k < 20; ++k) {
+            const auto many = run(P, nm, o);
+            differ += many.counts != one.counts || many.shots != one.shots || many.xeb != one.xeb || many.fidelity != one.fidelity;
+            fewest = std::min(fewest, many.shots);
+        }
+        omp_set_num_threads(threads);
+        CHECK(one.shots == 1600000 && differ == 0, "160 threads: %d of 20 runs differ from the run with one thread, %ld to %ld shots", differ, fewest, one.shots);
+    }
+#endif
 }
 
 static void test_dynamic_circuits() {

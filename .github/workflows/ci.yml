@@ -318,7 +318,7 @@ jobs:
           #     (all `ctest -LE smoke`), and in the PR asan+ubsan jobs (`ctest -LE 'smoke|slow'`);
           #     none of them is labelled smoke or slow.
           #   cz_spectator_followups: the #85 spectator follow-ups (about 17 s in Release,
-          #     single-threaded pulse propagation); at -O0 --coverage its first section
+          #     g++ 14.2, 8 threads); at -O0 --coverage its first section
           #     alone took over 400 s locally, so it would hit the 600 s cap. The PR
           #     sanitizer jobs still run it (reduced mode).
           #   leak_prior: the leakage-prior group (about 1 min in Release on 4 threads,

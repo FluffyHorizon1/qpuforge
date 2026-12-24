@@ -82,10 +82,6 @@ consequences by carrying the measured operator back through the circuit along wi
 - something else is left (three or four detectors): it stays on the edge of its full signature, which stands for the same
   Pauli and so for the same correction. The model reports the probability of these consequences as `unmoved_mass`.
 
-A leakage prior in the detector error model has every consequence with its full signature, because it knows of no herald.
-`HeraldModel::cond_as_prior` keeps the consequences in that form for the herald-aware prior, which has to rescale the
-edges on which the prior put them.
-
 Edges whose conditional probability is below `min_prob` (5e-3) are left out: each would add less than π_c × 5e-3 to
 its edge's fault probability, and every re-weighted edge adds two terminals to the exact decoder's per-shot graph
 (`decode_scaled`). On Gamma-1 the pruning removes 3 to 4% of the conditional probability (at d = 5, 17.5 of 464.5 at ×1

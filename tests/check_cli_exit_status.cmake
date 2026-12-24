@@ -57,6 +57,8 @@ expect_status(2 qec "${MISSING}" --herald --herald-weights derived --leakage-rem
 expect_status(2 qec "${MISSING}" --leak-prior)                         # accepted, with or without heralds
 expect_status(2 qec "${MISSING}" --herald --leak-prior)
 expect_status(1 qec "${MISSING}" --leak-prior on)                      # a flag: it takes no value
+# derived herald weights in the impact veto's runs too (was 2: that section had no herald model)
+expect_status(0 qec "${CHIP}" --rounds 2 --shots 100 --herald --herald-weights derived --bursts --veto)
 # qec: value ranges (probabilities and the herald factor in [0, 1], the veto window >= 1, radii and rates >= 0)
 foreach(o --herald-fidelity --herald-false --herald-factor)
   expect_status(1 qec "${MISSING}" --herald ${o} 1.5)

@@ -130,14 +130,12 @@ qpuforge_cli_test(herald_factor_is_fixed_only "qpuforge qec: --herald-factor app
   qec ${CLI_CHIP} --herald --herald-weights derived --herald-factor 0.3)
 qpuforge_cli_test(dqlr_herald_needs_dqlr "qpuforge qec: --dqlr-herald needs --leakage-removal lrr\\+dqlr" qec ${CLI_CHIP} --herald --dqlr-herald)
 qpuforge_cli_test(bad_herald_weights "qpuforge qec: --herald-weights expects fixed or derived, got 'model'" qec ${CLI_CHIP} --herald --herald-weights model)
-# accepted: the leakage prior alone, with heralds (the run without heralds then has its own model), and on a chip
-# whose leakage is switched off (nothing to add)
-qpuforge_cli_test(leak_prior "leakage prior: [0-9.]+ excitations per shot; fault probability [0-9.]+ added on [0-9]+ edges"
+# accepted: the leakage prior alone, with heralds, with the impact section (whose burst profile is decoded without it:
+# the text says so), and on a chip whose leakage is switched off (nothing to add)
+qpuforge_cli_test(leak_prior "leakage prior: [0-9.]+ excitations per shot; [0-9.]+ expected faults per shot added on [1-9][0-9]* edges \\(0 new\\)"
   qec ${CLI_CHIP} --rounds 2 --shots 500 --leak-prior)
-qpuforge_cli_test(leak_prior_heralds "for a decoder without heralds(.|\n)*same syndromes decoded without heralds"
-  qec ${CLI_CHIP} --rounds 2 --shots 500 --herald --herald-weights derived --leak-prior)
-qpuforge_cli_test(leak_prior_stream "leakage prior: [0-9.]+ excitations per shot(.|\n)*same syndromes decoded without heralds \\(streaming union-find\\)"
-  qec ${CLI_CHIP} --rounds 4 --shots 500 --herald --leak-prior --decoder uf-stream --window 3 --commit 1)
+qpuforge_cli_test(leak_prior_bursts "burst profile is decoded without it(.|\n)*impact veto, memory-Z"
+  qec ${CLI_CHIP} --rounds 2 --shots 100 --herald --herald-weights derived --leak-prior --bursts --veto)
 qpuforge_cli_test(leak_prior_no_leakage "leakage prior: .*leakage is not simulated: nothing to add" qec ${CLI_CHIP} --rounds 2 --shots 500 --off leakage --leak-prior)
 qpuforge_cli_test(window_needs_stream "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --window 4)
 qpuforge_cli_test(commit_below_window "qpuforge qec: --commit \\(4\\) must be smaller than --window \\(4\\)"
@@ -254,6 +252,10 @@ set_tests_properties(cli_exit_status PROPERTIES LABELS unit)
 add_test(NAME cli_herald_stream COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:qpuforge_cli> -DCHIP=${CLI_CHIP}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_herald_stream.cmake)
 set_tests_properties(cli_herald_stream PROPERTIES LABELS unit)
+# `qec --leak-prior`: the prior must reach the decoder of the run with heralds and of its comparison, batch and streaming
+add_test(NAME cli_leak_prior_decoders COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:qpuforge_cli> -DCHIP=${CLI_CHIP} -DOUT=${CLI_OUT}_leaky.json
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_leak_prior.cmake)
+set_tests_properties(cli_leak_prior_decoders PROPERTIES LABELS unit)
 # usage on request (exit 0, stdout): the pass-regex tests cannot see the exit status, so a script checks it
 foreach(m long:cli_help short:cli_help_short word:cli_help_word command:cli_help_command)
   string(REPLACE ":" ";" mp ${m})

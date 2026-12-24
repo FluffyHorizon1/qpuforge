@@ -476,11 +476,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   noiseless value is 0; it was diluted by consequences that the assignment overrides, that Z among them. A consequence
   that would flip the heralded bit in a circuit without leakage is placed without that flip
   (`LeakChain::Consequence::replaced`; `HeraldModel::unmoved_mass` counts those that then have no graph edge and stay
-  where they were). `HeraldModel::cond_as_prior` keeps the placement without leakage for the herald-aware leakage
-  prior. The derived weights change, and with them the runs with derived weights in `results/decoder_study2.{txt,json}`
-  (being regenerated). `decoder_study2` also writes `model_unmoved_mass`. Test group `herald_weights` has 12 checks (4
-  new) and `dqlr_herald` 14 (7 new): the chain on a circuit with known answers, the heralded readout against the
-  sampler, and the chain summed over all readouts against `leak_faults`.
+  where they were). The derived weights change, and with them the runs with derived weights in
+  `results/decoder_study2.{txt,json}` (being regenerated). `decoder_study2` also writes `model_unmoved_mass`. Test
+  group `herald_weights` has 12 checks (4 new) and `dqlr_herald` 14 (7 new): the chain on a circuit with known answers,
+  the heralded readout against the sampler, and the chain summed over all readouts against `leak_faults`.
 - Parallel-window union-find (#83 follow-up): `--decoder uf-parallel` with a `--buffer` or `--gap` near `INT_MAX`
   overflowed the window arithmetic (undefined behaviour: first-layer windows that held no detector, or a layout loop
   that ran until memory ran out). The constructor now lays the windows out with commit, buffer and gap capped at the

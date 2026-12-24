@@ -1,0 +1,47 @@
+# CLI guard (not one of the validation checks): `qpuforge qec --leak-prior` must reach the decoder of both runs it prints
+# (with heralds, and "decoded without heralds"), also when that decoder is a streaming one. The committed example chip
+# leaks too little to tell, so this makes a copy with more leakage. With heralds that never fire (fidelity 0, false rate
+# 0) the two runs are the same decoding of the same syndromes; the prior must change their P_L, for the batch and for the
+# streaming union-find decoder, and the two decoders must differ (or the test could not tell them apart).
+# Usage: cmake -DEXE=<qpuforge> -DCHIP=<examples/alpha1.json> -DOUT=<a chip file to write> -P check_cli_leak_prior.cmake
+foreach(v EXE CHIP OUT)
+  if(NOT DEFINED ${v})
+    message(FATAL_ERROR "check_cli_leak_prior.cmake: -D${v}=... is required")
+  endif()
+endforeach()
+file(READ "${CHIP}" chip)
+if(chip MATCHES "\"leakage\"")
+  message(FATAL_ERROR "${CHIP} has a leakage section: this guard adds its own")
+endif()
+string(REGEX REPLACE "^[ \n]*{" "{ \"leakage\": {\"model\": true, \"reset_removes_leakage\": true, \"leak_1q\": 0.003}," chip "${chip}")
+file(WRITE "${OUT}" "${chip}")
+# P_L of the run and of its comparison without heralds
+function(run_qec out)
+  execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 6 --shots 4000 --seed 7 --herald --herald-fidelity 0 --herald-false 0 ${ARGN}
+                  RESULT_VARIABLE rc OUTPUT_VARIABLE text ERROR_VARIABLE err)
+  if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "qpuforge qec ${ARGN}: exit status ${rc}\n${err}")
+  endif()
+  if(NOT text MATCHES "\n +6 +[0-9]+ +[0-9.]+ +([0-9.]+) \\+- ")
+    message(FATAL_ERROR "no result row for 6 rounds in:\n${text}")
+  endif()
+  set(main "${CMAKE_MATCH_1}")
+  if(NOT text MATCHES "decoded without heralds[^:]*: P_L ([0-9.]+),")
+    message(FATAL_ERROR "no comparison without heralds in:\n${text}")
+  endif()
+  if(NOT main STREQUAL CMAKE_MATCH_1)
+    message(FATAL_ERROR "${ARGN}: heralds never fire, yet the run gives P_L ${main} and its comparison ${CMAKE_MATCH_1}: they used different models or decoders")
+  endif()
+  set(${out} "${main}" PARENT_SCOPE)
+endfunction()
+run_qec(batch --decoder uf)
+run_qec(batch_prior --decoder uf --leak-prior)
+run_qec(stream --decoder uf-stream --window 2 --commit 1)
+run_qec(stream_prior --decoder uf-stream --window 2 --commit 1 --leak-prior)
+message(STATUS "P_L: union-find ${batch}, with the prior ${batch_prior}; streaming ${stream}, with the prior ${stream_prior}")
+if(batch STREQUAL batch_prior OR stream STREQUAL stream_prior)
+  message(FATAL_ERROR "--leak-prior did not change a decoder's result")
+endif()
+if(batch_prior STREQUAL stream_prior)
+  message(FATAL_ERROR "batch and streaming union-find agree with the prior: this guard cannot tell them apart; change its window or seed")
+endif()

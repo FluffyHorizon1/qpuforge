@@ -1,0 +1,50 @@
+name: gen-outputs
+
+# Temporary: regenerates results/surgery_study.{txt,json} for PR #95 on a GitHub runner (no heavy run on a user
+# machine). Not to be merged. It builds the PR's code commit (CODE_SHA below), runs the study with the command in
+# results/PROVENANCE.md and prints each output as gzip + base64 between markers.
+on:
+  push:
+    branches: [scs-bot/surgery-outputs]
+
+permissions:
+  contents: read
+
+env:
+  CODE_SHA: 69c9c021197233a29892348f4beeab617f9469f4
+
+jobs:
+  study:
+    name: surgery study
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CODE_SHA }}
+          persist-credentials: false
+      - name: Install toolchain
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          for attempt in 1 2 3 4 5; do sudo apt-get -o Acquire::Retries=5 update && break; sleep $((attempt * 4)); done
+          sudo apt-get -o Acquire::Retries=5 install -y cmake ninja-build g++
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+          cmake --build build --parallel --target surgery_study
+          git rev-parse HEAD; git status --short | head; g++ --version | head -1; nproc
+      - name: Run surgery_study 100000
+        run: |
+          start=$(date +%s)
+          OMP_NUM_THREADS=4 ./build/surgery_study 100000 --out ../surgery_out > study_stdout.txt 2>&1
+          end=$(date +%s)
+          echo "runtime $((end - start)) s; finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          tail -3 study_stdout.txt
+          cmp results/cz_cache.json ../surgery_out/cz_cache.json && echo "cz_cache.json unchanged by the run"
+          for f in surgery_study.txt surgery_study.json; do
+            echo "=====BEGIN $f.gz.b64"
+            gzip -9 -n -c ../surgery_out/$f | base64 -w 100
+            echo "=====END $f.gz.b64"
+            md5sum ../surgery_out/$f
+          done

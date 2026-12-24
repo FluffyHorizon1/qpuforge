@@ -1145,8 +1145,8 @@ static void print_surgery_windows(const SurgerySetup& M, const StreamingUnionFin
     double share[2];
     for (std::size_t m = 0; m < 2; ++m) share[m] = StreamProfile::mean(r.window_cycles[m]) * r.n_windows / (M.prog.duration_ns * 1e-3 * cm[m].clock_mhz);
     std::printf("    decode times: cost models of a decoder with %d unit%s at %.0f MHz, nothing synthesised. Work per shot: %.0f %% (parallel growth) and %.0f %% (serial) of\n"
-                "    the program's duration%s\n", units, units == 1 ? "" : "s", cm[0].clock_mhz, 100 * share[0], 100 * share[1],
-                std::max(share[0], share[1]) > units ? "; above 100 % per unit the decoder falls behind" : "");
+                "    the program's duration%s\n", r.units.front(), r.units.front() == 1 ? "" : "s", cm[0].clock_mhz, 100 * share[0], 100 * share[1],
+                std::max(share[0], share[1]) > r.units.front() ? "; above 100 % per unit the decoder falls behind" : "");
 }
 
 // lattice surgery (surgery.hpp). No chip file: --chip picks the preset whose noise the patches get. Exit 3 when a
@@ -1243,7 +1243,7 @@ static int cmd_surgery(const Args& a) {
             if (dsel == "uf-parallel" && std::min({c, b, s}) < span)
                 throw std::runtime_error(why + "--commit (" + std::to_string(c) + "), --buffer (" + std::to_string(b) + ") and --seam (" + std::to_string(s) + ") must be at least " + std::to_string(span));
             S = std::make_unique<StreamingUnionFind>(dsel == "uf-parallel" ? surgery_stream_decoder(M, ParallelWindows{c, b, s})
-                                                                           : surgery_stream_decoder(M, w, c, a.has("--offset") ? int(a.integer("--offset", 0)) : surgery_stream_offset(M, c)));
+                                                                           : surgery_stream_decoder(M, w, c, a.has("--offset") ? int(a.integer("--offset", 0)) : surgery_stream_offset(M, w, c)));
         }
         const auto rs = run_surgery_decoders(M, shots, seed, modes, -1, copt);
         const auto& r = rs[0];

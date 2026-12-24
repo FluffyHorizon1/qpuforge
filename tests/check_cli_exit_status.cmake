@@ -128,6 +128,7 @@ expect_status(1 surgery --decoder uf-stream --commit 0 --shots 0)
 expect_status(1 surgery --decoder uf-stream --window 3 --commit 3 --shots 0)
 expect_status(1 surgery --decoder uf-stream --commit 2 --offset 2 --shots 0)
 expect_status(1 surgery --decoder uf-stream --units 1 --shots 0)           # sliding windows are one chain
+expect_status(1 surgery --decoder uf-stream --buffer 3 --shots 0)
 expect_status(1 surgery --decoder uf-parallel --window 6 --shots 0)
 expect_status(1 surgery --decoder uf-parallel --seam 0 --shots 0)
 expect_status(1 surgery --decoder uf-parallel --units 0 --shots 0)

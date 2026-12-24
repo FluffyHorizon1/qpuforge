@@ -5401,27 +5401,32 @@ static void test_surgery_stream() {
                 const auto soonest = [&](int o) { const auto f = surgery_stream_info(c.M, surgery_stream_decoder(c.M, commit + 2, commit, o)).final_round; return *std::min_element(f.begin(), f.end()); };
                 int best = c.M.exp.total_rounds;
                 for (int o = 0; o < commit; ++o) best = std::min(best, soonest(o));
-                const int o = surgery_stream_offset(c.M, commit);
+                const int o = surgery_stream_offset(c.M, commit + 2, commit);
                 ++layouts; later += soonest(o) != best; early += best < c.M.exp.total_rounds; idle += best == c.M.exp.total_rounds && o != 0;
             }
-        CHECK(layouts == 30 && later == 0 && early == 15 && idle == 0 && surgery_stream_offset(cases[0].M, 3) == 1 && surgery_stream_offset(cases[0].M, 5) == 0 && surgery_stream_offset(cases[3].M, 3) == 0 &&
-              refused([&] { surgery_stream_offset(cases[0].M, 0); }, "commit >= 1"),
+        CHECK(layouts == 30 && later == 0 && early == 15 && idle == 0 && surgery_stream_offset(cases[0].M, 6, 3) == 1 && surgery_stream_offset(cases[0].M, 7, 5) == 0 && surgery_stream_offset(cases[3].M, 6, 3) == 0 &&
+              refused([&] { surgery_stream_offset(cases[0].M, 2, 0); }, "1 <= commit < window") && refused([&] { surgery_stream_offset(cases[0].M, 3, 3); }, "1 <= commit < window"),
               "offset of the commit boundaries: in %ld of %ld layouts another one is final sooner (%ld with an outcome before the readout); %ld offsets without use", later, layouts, early, idle);
-        // by hand: one detector per round 0 .. 6 in a chain. Outcome 0 on the edge 1-2 and outcome 1 on the edge 2-3: the window
-        // that owns the earlier end commits an edge, so a boundary after round 1 settles outcome 0, the sooner one, with round 2.
-        // An outcome on the edge 5-6 needs the readout, whatever the offset
-        const auto chain = [](const std::map<int, int>& mask_after) {   // round r -> mask of the edge from r to r + 1
+        // by hand: one detector per round 0 .. 6 in a chain. Outcome 0 ends with the edge 2-3, outcome 1 with the edge 1-2 (the
+        // sooner one, though not the first in the list), outcome 2 with 3-4, and outcome 3 has no edge. The window that owns the
+        // earlier end commits an edge, so a boundary after round 1 settles outcome 1 with round 2
+        const auto chain = [](std::size_t outcomes, const std::map<int, int>& mask_after) {   // round r -> mask of the edge from r to r + 1
             SurgerySetup H;
-            H.exp.total_rounds = 6; H.exp.observables.resize(mask_after.size()); H.jdem.n_det = 7;
-            for (std::size_t k = 0; k < mask_after.size(); ++k) H.obs.push_back(int(k));
+            H.exp.total_rounds = 6; H.exp.observables.resize(outcomes); H.jdem.n_det = 7;
+            for (std::size_t k = 0; k < outcomes; ++k) H.obs.push_back(int(k));
             H.jdem.edges = {{0, -1, 0, 0.01}, {6, -1, 0, 0.01}};
-            for (int r = 0; r <= 6; ++r) { H.view.detector_round.push_back(r); if (r < 6) H.jdem.edges.push_back({r, r + 1, std::uint8_t(mask_after.count(r) ? mask_after.at(r) : 0), 0.01}); }
+            for (int r = 0; r <= 6; ++r) { H.view.detector_round.push_back(r); if (r < 6) H.jdem.edges.push_back({r + 1, r, std::uint8_t(mask_after.count(r) ? mask_after.at(r) : 0), 0.01}); }
             return H;
         };
-        const auto two = chain({{1, 1}, {2, 2}}), late = chain({{5, 1}});
-        const int o = surgery_stream_offset(two, 3), ol = surgery_stream_offset(late, 4);
-        const auto f = surgery_stream_info(two, surgery_stream_decoder(two, 4, 3, o)).final_round;
-        CHECK(o == 1 && f == (std::vector<int>{2, 5}) && ol == 0, "offset of a hand-made graph: %d, outcomes final with rounds %d and %d; %d for an outcome that needs the readout", o, f[0], f[1], ol);
+        const auto four = chain(4, {{1, 2}, {2, 1}, {3, 4}});
+        const int o = surgery_stream_offset(four, 4, 3);
+        const auto f = surgery_stream_info(four, surgery_stream_decoder(four, 4, 3, o)).final_round;
+        // an outcome that ends with the edge 4-5 is final with round 5, before the readout, if the window looks one round
+        // ahead; with two it needs the readout, whatever the offset
+        const auto near = chain(1, {{4, 1}});
+        const int o1 = surgery_stream_offset(near, 5, 4), o2 = surgery_stream_offset(near, 6, 4), f1 = surgery_stream_info(near, surgery_stream_decoder(near, 5, 4, o1)).final_round[0];
+        CHECK(o == 1 && f == (std::vector<int>{5, 2, 5, -1}) && o1 == 3 && f1 == 5 && o2 == 0, "offsets of hand-made graphs: %d, outcomes final with rounds %d %d %d %d; %d (round %d) and %d just before the readout",
+              o, f[0], f[1], f[2], f[3], o1, f1, o2);
     }
     // 5. shots: the same as run_surgery_decoders, one window = batch, short windows measurably worse, long ones not
     UFCostModel none; none.name = "takes no time"; none.empty = none.cleared = none.fixed = 0;

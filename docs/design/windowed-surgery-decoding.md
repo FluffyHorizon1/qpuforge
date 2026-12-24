@@ -140,7 +140,7 @@ qpuforge surgery --op zz --d 3 --pre 3 --post 3 --shots 200000 --seed 7300 --dec
 - The defaults follow the distance: windows of 2d rounds that commit d, or d/d/d in parallel. `--window`, `--commit`,
   `--buffer` and `--seam` change them. (`--seam` is the `gap` of `ParallelWindows`; `--gap` is the routing strip here.)
 - Without `--offset`, `surgery_stream_offset` puts a commit boundary right after the last edge that carries the merge
-  outcome. If every value needs the readout, as in the CNOT, the offset is 0.
+  outcome. If every value needs the readout with such windows, as in the CNOT, the offset is 0.
 - `--units` is the number of decoder units of the parallel layout. Sliding windows wait for one another, so a second
   unit would stay idle, and `uf-stream` does not take the option.
 - A layout must fit the longest edge of the graph (see **Buffer** above). If it does not, the command stops before the
@@ -302,8 +302,9 @@ Test group `surgery_stream` (24 checks, about 3 s), on bare coupling graphs with
   route with two bends; d = 3, 3 rounds before and after each merge of 3; the three graphs on |00⟩ have edges over two
   rounds) and eight layouts each, the commit regions partition the rounds, and the window that commits each edge, the
   rounds that carry each observable and the final rounds and times equal a computation from the rounds alone. The same
-  figures are worked out by hand on a small graph. `surgery_stream_offset` is worked out by
-  hand too, and compared with every other offset for commit regions of 1 to 5 rounds: none makes an outcome final sooner.
+  figures are worked out by hand on a small graph.
+- **Offset.** `surgery_stream_offset` is worked out by hand on two small graphs, and compared with every other offset on
+  the six operations, for commit regions of 1 to 5 rounds: none makes an outcome final sooner.
 - **Corrections.** On 7,200 random syndromes the committed edges clear the syndrome, the prediction is the XOR of
   their masks, and one window over the whole shot predicts what batch union-find predicts.
 - **Finality, by experiment.** Flipping random detectors after an outcome's final round never changes its prediction

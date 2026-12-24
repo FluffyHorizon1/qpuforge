@@ -261,15 +261,18 @@ set_tests_properties(cli_ok_surgery_decoders_all PROPERTIES FAIL_REGULAR_EXPRESS
 qpuforge_cli_test(ok_surgery_hints_unfiltered "correlated edge pairs; hints unfiltered.*decoder: correlated joint union-find \\(.*any observable wrong  0\\.[0-9]+"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder correlated-uf --hints unfiltered --cache ${CLI_OUT}_surgery_cz_cache.json)
 set_tests_properties(cli_ok_surgery_hints_unfiltered PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
-# joint union-find in windows, after joint-uf on the same shots: the layout and when the merge outcome is final. By default a
-# commit region ends with the last edge that carries it (round 4 here), so it is final after 8 rounds
-qpuforge_cli_test(ok_surgery_stream "decoder: joint union-find \\(.*decoder: joint union-find in sliding windows of 6 rounds committing 3, 1 round early \\(6/3\\+1\\): 3 windows.*against joint union-find on the same shots.* m_ZZ +8 of 9 rounds +6\\.03 .* Z_A +the readout +6\\.75 .*with 1 unit at 250 MHz"
+# joint union-find in windows, after joint-uf on the same shots. The expressions hold every kind of number that the command
+# prints: the layout, error rates of both decoders, differing, fixed and broken shots, the end of the merge, the rounds and
+# times, the shares of work. By default a commit region ends with the last edge that carries the outcome (round 4 here), so it
+# is final after 8 rounds
+qpuforge_cli_test(ok_surgery_stream "any observable wrong  0\\.02000 \\+- 0\\.00990\n    decoder: joint union-find in sliding windows of 6 rounds committing 3, 1 round early \\(6/3\\+1\\): 3 windows\n.*any observable wrong   0\\.02000 \\+- 0\\.00990\n    against joint union-find on the same shots: 0 .*merge over at 4\\.56\\).* m_ZZ +8 of 9 rounds +6\\.03 +6\\.09 +6\\.47 +6\\.46 +13\\.42\n +Z_A +the readout +6\\.75 +6\\.80 +7\\.13 .*with 1 unit at 250 MHz.* 2 % \\(parallel growth\\) and 15 % \\(serial\\)"
   surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-stream --cache ${CLI_OUT}_surgery_cz_cache.json)
 # (the same operation with one round before and after: --offset 0 is kept, where the default would be 5, and one window holds it)
 qpuforge_cli_test(ok_surgery_stream_whole "sliding windows of 9 rounds committing 8 \\(9/8\\): 1 window\n    \\(one window holds the whole operation: this is joint union-find;.* 0 predictions differ"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder uf-stream --window 9 --commit 8 --offset 0 --cache ${CLI_OUT}_surgery_cz_cache.json)
-qpuforge_cli_test(ok_surgery_parallel "parallel windows committing 2 rounds with 2 on both sides, seams of 3 rounds \\(par 2/2/3\\): 4 windows.* m_ZZ .*with 2 units at 250 MHz"
-  surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-parallel --commit 2 --buffer 2 --seam 3 --units 2 --cache ${CLI_OUT}_surgery_cz_cache.json)
+# (commit, buffer and seam differ from each other and from the default; one of these shots is decoded otherwise than by joint-uf)
+qpuforge_cli_test(ok_surgery_parallel "any observable wrong  0\\.02000 .*parallel windows committing 2 rounds with 4 on both sides, seams of 5 rounds \\(par 2/4/5\\): 4 windows\n.*logical error Z_A      0\\.02000 .*any observable wrong   0\\.02500 \\+- 0\\.01104\n.* 1 predictions differ; any wrong fixed in 0 shots, broken in 1\n.* m_ZZ +the readout +6\\.75 +6\\.88 +7\\.71 +7\\.63 +22\\.71\n +Z_A +the readout +6\\.75 +6\\.88 +7\\.71 +7\\.64 +22\\.71\n.*with 2 units at 250 MHz.* 3 % \\(parallel growth\\) and 19 % \\(serial\\)"
+  surgery --op zz --d 3 --input 00 --pre 3 --post 3 --shots 200 --seed 3 --decoder uf-parallel --commit 2 --buffer 4 --seam 5 --units 2 --cache ${CLI_OUT}_surgery_cz_cache.json)
 set_tests_properties(cli_ok_surgery_stream cli_ok_surgery_stream_whole cli_ok_surgery_parallel PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|uncleared")
 # this graph has an edge over two rounds. A layout too short for it stops before the shots, with this command's option names
 qpuforge_cli_test(surgery_seam_too_short "error: at d = 3 an edge of the operation's graph spans 2 rounds, so --commit \\(3\\), --buffer \\(3\\) and --seam \\(1\\) must be at least 2"

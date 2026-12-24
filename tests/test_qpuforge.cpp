@@ -22,6 +22,11 @@
 #include <sstream>
 
 using namespace qpuforge;
+// For LeakSanitizer (the asan+ubsan job with clang): LLVM's OpenMP runtime does not free what it holds for a team of
+// threads when a larger team follows, as in the check of run() with 160 threads. Any OpenMP program shows it. Only what
+// the runtime allocates for itself is left out; a leak of the library or of a test is still reported.
+extern "C" const char* __lsan_default_suppressions() { return "leak:___kmp_allocate\n"; }
+
 static int g_fail = 0, g_pass = 0;
 #define CHECK(cond, ...) do { if (cond) { ++g_pass; } else { ++g_fail; std::printf("  FAIL %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 

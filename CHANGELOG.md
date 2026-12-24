@@ -496,13 +496,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   with the fewest SWAPs, so it never takes more SWAPs than the centre placement or the identity. A circuit that fits one
   piece of a chip in two pieces now compiles (both of those layouts put it across the gap). The search counts SWAPs and
   nothing else, not the noise, the length of the schedule or the number of qubits to simulate: with fewer SWAPs the
-  schedule is usually shorter but can be longer, and the circuit can touch more physical qubits than before, or
-  fewer (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and
-  whether it fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement
-  needs no SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work
-  limit keeps it to every k-th qubit as a seed. If none of those can be routed, which happens on a chip in pieces, the
-  others are tried up to the first that can. The gates are read once for the whole search, so the gates on one qubit, of
-  which a circuit can have millions, are not gone through again for every candidate. Nineteen checks in `compiler`.
+  schedule is usually shorter but can be longer, much longer where one coupler of the chip is much weaker than the
+  others and the circuit now runs across it. The circuit can also touch more physical qubits than before, or fewer
+  (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and whether it
+  fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement needs no
+  SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work limit
+  keeps it to every k-th qubit as a seed. If none of those can be routed, which happens on a chip in pieces, the others
+  are tried up to the first that can. The gates are read once for the whole search, so the gates on one qubit, of which
+  a circuit can have millions, are not gone through again for every candidate. Nineteen checks in `compiler`.
 
   What moves: GHZ-n on a line of n qubits takes no SWAP; a GHZ state across the whole chip takes 3 SWAPs instead of 5 on
   the 17-qubit presets, 9 instead of 13 on Beta-1 and 11 instead of 19 on Gamma-1; QFT-6 takes 12 instead of 13 on the

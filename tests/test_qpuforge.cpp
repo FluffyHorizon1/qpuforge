@@ -183,6 +183,10 @@ static void test_zz_and_inverse_design() {
         CHECK(std::abs(p.zz_kHz - p.zz_pert_kHz) / std::abs(p.zz_pert_kHz) < 0.15, "ZZ exact vs perturbative");
         CHECK(std::abs(R.q[0].f01 - 5.4) < 1e-3 && std::abs(R.q[1].f01 - 4.8) < 1e-3, "inverse design f01 (%.4f, %.4f)", R.q[0].f01, R.q[1].f01);
         CHECK(std::abs(R.q[0].alpha + 0.22) < 2e-3, "inverse design alpha %.4f", R.q[0].alpha);
+        // each qubit keeps its name: the coupling pushes the upper one up and the lower one down by g^2 / (f0 - f1)
+        const double push = p.g_MHz * p.g_MHz * 1e-6 / (R.q[0].f01 - R.q[1].f01), d0 = R.q[0].f01_dressed - R.q[0].f01, d1 = R.q[1].f01_dressed - R.q[1].f01;
+        CHECK(std::abs(d0 / push - 1) < 0.1 && std::abs(d1 / push + 1) < 0.1, "dressed frequencies %.6f and %.6f GHz: moved by %.3f and %.3f times g^2/detuning",
+              R.q[0].f01_dressed, R.q[1].f01_dressed, d0 / push, d1 / push);
     }
     // ZZ scales as g^2
     GenSpec a; a.topology = "line"; a.rows = 1; a.cols = 2; a.g = 0.004; a.stagger = 0;
@@ -190,6 +194,75 @@ static void test_zz_and_inverse_design() {
     const double r = analyze(generate(b)).pairs[0].zz_kHz / analyze(generate(a)).pairs[0].zz_kHz;
     std::printf("  ZZ(2g)/ZZ(g) = %.3f (expect ~4)\n", r);
     CHECK(std::abs(r - 4) < 0.2, "ZZ ~ g^2");
+    // two qubits of exactly the same frequency: |01> and |10> mix half and half, and each stands for an eigenstate of its own
+    {
+        const double h = std::sqrt(0.5), u = std::sqrt(0.6), v = std::sqrt(0.3);
+        const auto even = dressed_columns({h, h, 0, -h, h, 0, 0, 0, 1}, 3, {2, 0, 1});
+        const std::vector<double> clash = {h, v, 0, u, v, 0, 0, 0, 1};   // both states prefer column 0, the second one with the larger weight
+        const auto both_first = dressed_columns(clash, 3, {0, 1}), other_order = dressed_columns(clash, 3, {1, 0});
+        CHECK(even[0] == 2 && even[1] + even[2] == 1 && both_first[0] == 1 && both_first[1] == 0 && other_order[0] == 0 && other_order[1] == 1,
+              "eigenvectors of three basis states: %d %d %d, of two: %d %d, in the other order: %d %d",
+              even[0], even[1], even[2], both_first[0], both_first[1], other_order[0], other_order[1]);
+        bool refused = false;
+        try { (void)dressed_columns({1.0}, 1, {0, 0}); } catch (const std::invalid_argument&) { refused = true; }
+        CHECK(refused, "two basis states on one eigenvector were accepted");
+        // a pair of equal transmons against one whose junctions differ by 1e-9 (2.6 Hz): the same ZZ, and dressed frequencies 2g apart
+        auto two = [](double dR) {
+            GenSpec e; e.topology = "line"; e.rows = 1; e.cols = 2; e.g = 0.005; e.f_hi = e.f_lo = 5.0; e.stagger = 0;
+            auto D = generate(e);
+            D.qubits[1].C_fF = D.qubits[0].C_fF; D.qubits[1].Rn_kOhm = D.qubits[0].Rn_kOhm * (1 + dR);
+            return analyze(D);
+        };
+        const auto E = two(0), N = two(1e-9);
+        const double split = std::abs(E.q[0].f01_dressed - E.q[1].f01_dressed) * 1e3;
+        std::printf("  two equal qubits, g %.3f MHz: ZZ %.4f kHz (2.6 Hz apart: %.4f kHz), dressed frequencies %.4f MHz apart\n", E.pairs[0].g_MHz, E.pairs[0].zz_kHz, N.pairs[0].zz_kHz, split);
+        CHECK(std::abs(E.q[0].f01 - E.q[1].f01) < 1e-12 && std::abs(N.q[0].f01 - N.q[1].f01) > 1e-9, "the qubits are %.2e and %.2e GHz apart, not 0 and 2.6e-9",
+              E.q[0].f01 - E.q[1].f01, N.q[0].f01 - N.q[1].f01);
+        CHECK(std::abs(E.pairs[0].zz_kHz - N.pairs[0].zz_kHz) < 1e-3 && std::abs(split - 2 * E.pairs[0].g_MHz) < 1e-3,
+              "equal qubits: ZZ %.4f kHz, 2.6 Hz apart %.4f kHz; dressed frequencies %.4f MHz apart", E.pairs[0].zz_kHz, N.pairs[0].zz_kHz, split);
+        // Frequency plans in which second neighbours have the same frequency: a line in the plain checkerboard plan, and a grid
+        // whose plan shifts every second row. Their direct coupling is weak, so is their ZZ, before and after the design is
+        // written to a file, which moves the last digits.
+        GenSpec c; c.topology = "line"; c.rows = 1; c.cols = 7; c.plan = 2;
+        GenSpec grid; grid.topology = "grid"; grid.rows = grid.cols = 3; grid.plan = 4; grid.g = 0.005;
+        for (const GenSpec& spec : {c, grid}) {
+            const auto D = generate(spec);
+            std::ostringstream text; design_to_json(D).dump(text);
+            const auto R0 = analyze(D), R1 = analyze(design_from_json(Json::parse(text.str())));
+            double moved = R0.pairs.size() == R1.pairs.size() ? 0 : 1e9, far = 0;
+            for (std::size_t k = 0; k < std::min(R0.pairs.size(), R1.pairs.size()); ++k) {
+                moved = std::max(moved, std::abs(R0.pairs[k].zz_idle_kHz - R1.pairs[k].zz_idle_kHz));
+                for (const auto* p : {&R0.pairs[k], &R1.pairs[k]}) if (!p->designed) far = std::max(far, std::abs(p->zz_idle_kHz));
+            }
+            CHECK(moved < 1e-3, "%s, plan %d: an idle ZZ moves by %.4f kHz when the design is written and read", spec.topology.c_str(), spec.plan, moved);
+            CHECK(far > 0 && far < 0.1, "%s, plan %d: idle ZZ %.4f kHz between qubits without a coupler", spec.topology.c_str(), spec.plan, far);
+        }
+        // The same with a coupler, where coupler_exchange_null parks it and in the pulse model. The coupler takes more weight from
+        // one of the two eigenstates, so both labels prefer the other one for a range of small differences too (0.4 MHz below).
+        auto levels = [](double f) { auto [ej, ec] = solve_EJ_EC(f, -0.22); return transmon_levels(ej, ec, 0.0, 4); };
+        auto parked = [&](double df) { return coupler_exchange_null(levels(5.2), levels(5.2 + df), 0.012, 0.120, 0.20); };
+        const auto same = parked(0);
+        double off = 0;
+        for (double df : {1e-9, 1e-5, 1e-4, 1e-2}) off = std::max(off, std::abs(parked(df).zz_kHz / same.zz_kHz - 1));
+        CHECK(same.ok && off < 0.01, "equal qubits with a parked coupler: ZZ %.2f kHz, up to %.2f %% off for qubits at most 10 MHz apart", same.zz_kHz, 100 * off);
+        const auto overlap = [](const std::vector<double>& x, const std::vector<double>& y) { return std::abs(std::inner_product(x.begin(), x.end(), y.begin(), 0.0)); };
+        auto pulse = [](double df) { return CZSystem::make(5.0, -0.22, 5.0 + df, -0.22, 8.5, -0.13, 0.1, 0.1, 0.006); };
+        const auto P = pulse(0), Q = pulse(1e-5);
+        const auto d = P.dressed(P.flux1_idle, P.fluxc_idle, P.flux2_idle);
+        CHECK(overlap(d.vec[1], d.vec[2]) < 1e-9 && std::abs(d.zz - Q.zz(Q.fluxc_idle)) < 1e-8, "equal qubits in the pulse model: overlap of |01> and |10> %.1e, ZZ %.4f kHz, 10 kHz apart %.4f kHz",
+              overlap(d.vec[1], d.vec[2]), d.zz * 1e6, Q.zz(Q.fluxc_idle) * 1e6);
+        SpectatorCZSystem S;   // the same pair beside a spectator that is not coupled to it: the pair's ZZ is the pulse model's
+        S.pair = P; S.spec.push_back(make_spectator(-1, 0, 5.0, -0.22, 5.6, -0.22, CouplerElement{}, 0.006)); S.spectator_coupling = 0;
+        const auto s = spectator_dressed(S, P.flux1_idle, P.fluxc_idle);
+        const double zz = s.E[6] - s.E[4] - s.E[2] + s.E[0];
+        CHECK(s.block[2] == s.block[4] && overlap(s.vec[2], s.vec[4]) < 1e-9 && std::abs(zz - d.zz) < 1e-8, "equal qubits beside a spectator: overlap %.1e, ZZ %.4f kHz, without it %.4f kHz",
+              overlap(s.vec[2], s.vec[4]), zz * 1e6, d.zz * 1e6);
+        double worst = 0;   // the weights the spectator model reports are those of the pair's own states
+        const std::size_t bare[4] = {std::size_t(P.index(0, 0, 0)), std::size_t(P.index(0, 0, 1)), std::size_t(P.index(1, 0, 0)), std::size_t(P.index(1, 0, 1))};
+        for (std::size_t k = 0; k < 4; ++k) worst = std::max(worst, std::abs(s.weight[2 * k] - d.vec[k][bare[k]] * d.vec[k][bare[k]]));
+        CHECK(worst < 1e-9, "a weight beside a spectator is %.1e off the pair's own", worst);
+        std::printf("  with a coupler: ZZ %.2f kHz where coupler_exchange_null parks it, %.2f kHz in the pulse model, %.2f kHz beside a spectator\n", same.zz_kHz, d.zz * 1e6, zz * 1e6);
+    }
 }
 
 static ChipDesign small_chip(int rows, int cols) {
@@ -494,6 +567,217 @@ static ChipDesign surface_chip(int d) {
     auto D = generate(s);
     D.t_readout_ns = 500; D.active_reset = true; D.reset_err = 0.003; D.t_reset_ns = 200;
     return D;
+}
+
+// A noise model that does not fit the chip is refused with the name of the vector or the map: the per-qubit vectors are
+// indexed by physical qubit, and the qubits of the pair maps index the table of simulated qubits, both without a further
+// check. What a run does not ask for (the channel is off) is not looked at.
+static void test_noise_model_chip() {
+    std::puts("[noise] a noise model that does not fit the chip is refused by name at every entry point; a channel that is off needs no data");
+    using Vector = std::vector<double> NoiseModel::*;
+    const auto D = small_chip(2, 3); const auto R = analyze(D); const auto G = chip_graph(D, R);
+    const auto nm = noise_model(D, R);                                                                    // 6 qubits
+    const auto Ds = small_chip(2, 2); const auto Rs = analyze(Ds); const auto nm_small = noise_model(Ds, Rs);   // 4
+    const auto Db = small_chip(3, 3); const auto Rb = analyze(Db); const auto nm_big = noise_model(Db, Rb);     // 9
+    const auto P = compile(ghz(4), G);
+    const auto Pdyn = compile(parse_qasm("OPENQASM 2.0; qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; reset q[0];"
+                                         " cx q[0],q[1]; measure q[1] -> c[1];"), G);
+    const auto Pquiet = compile(parse_qasm("OPENQASM 2.0; qreg q[2]; h q[0]; cx q[0],q[1];"), G);          // measures nothing
+    const auto sim = sim_index(P);
+    const auto Dq = surface_chip(3); const auto Rq = analyze(Dq); auto nmq = noise_model(Dq, Rq);          // 17 qubits
+    nmq.leakage = true;
+    NoiseModel nmq_long = nmq;                                                                             // 18 entries
+    for (auto* v : {&nmq_long.T1_ns, &nmq_long.Tphi_ns, &nmq_long.p_thermal, &nmq_long.P1_init, &nmq_long.ro01, &nmq_long.ro10}) v->push_back(v->back());
+    CHECK(nm.T1_ns.size() == 6 && nm_small.T1_ns.size() == 4 && nm_big.T1_ns.size() == 9 && nmq.T1_ns.size() == 17 && nmq_long.ro10.size() == 18 &&
+          Pdyn.dynamic && !P.dynamic && !P.measures.empty() && !Pquiet.dynamic && Pquiet.measures.empty(),
+          "fixtures: 6, 4, 9, 17 and 18 entries; a static, a dynamic and an unmeasured program");
+
+    struct Entry { const char* name; std::function<void(const NoiseModel&)> call; int n; };
+    bool noisy = true;   // the first four entries can run without noise
+    const std::vector<Entry> entries = {
+        {"execute", [&](const NoiseModel& m) { StateVector s(int(P.active.size())); std::mt19937_64 rng(1); execute(s, P, sim, m, noisy, rng); }, 6},
+        {"run", [&](const NoiseModel& m) { RunOptions o; o.noisy = noisy; o.trajectories = 2; o.shots_per_traj = 1; (void)run(P, m, o); }, 6},
+        {"run", [&](const NoiseModel& m) { RunOptions o; o.noisy = noisy; o.trajectories = 2; (void)run(Pdyn, m, o); }, 6},
+        {"run_records", [&](const NoiseModel& m) { (void)run_records(Pdyn, m, 2, 1, noisy); }, 6},
+        {"run_ghz_fidelity", [&](const NoiseModel& m) { RunOptions o; o.trajectories = 2; (void)run_ghz_fidelity(P, m, {0, 1, 2, 3}, o); }, 6},
+        {"run_density_fidelity", [&](const NoiseModel& m) { (void)run_density_fidelity(P, m); }, 6},
+        {"build_frame_program", [&](const NoiseModel& m) { (void)prepare_memory(Dq, Rq, m, 2, 'Z', false); }, 17},
+    };
+    const int all = int(entries.size());
+    const auto own = [&](const Entry& e) -> const NoiseModel& { return e.n == 6 ? nm : nmq; };
+    // the text of the refusal; "" when the call returns
+    const auto refusal = [](const std::function<void(const NoiseModel&)>& call, const NoiseModel& m) -> std::string {
+        try { call(m); } catch (const std::invalid_argument& e) { return e.what(); }
+        return "";
+    };
+    const auto text = [](const char* who, const std::string& what) { return std::string(who) + ": the noise model does not match the chip (" + what + ")"; };
+    const auto has_entries = [&](const char* who, const char* vector, int have, int n) {
+        return text(who, std::string(vector) + " has " + std::to_string(have) + " entries for " + std::to_string(n) + " qubits");
+    };
+    const auto release = [](NoiseModel& m, Vector v) { std::vector<double>().swap(m.*v); };   // no storage left: a read of it crashes
+    // compares one answer with the expected one and prints it when they differ
+    const auto differs = [](const char* what, const std::string& got, const std::string& want) {
+        if (got != want) std::printf("  %s: '%s', expected '%s'\n", what, got.c_str(), want.c_str());
+        return got != want ? 1 : 0;
+    };
+
+    // 1. the chip's own model is accepted; the model of a smaller and of a larger chip is refused
+    int accepted = 0, few = 0, many = 0;
+    for (const auto& e : entries) {
+        accepted += refusal(e.call, own(e)).empty();
+        few += refusal(e.call, nm_small) == has_entries(e.name, "T1_ns", 4, e.n);
+        many += refusal(e.call, e.n == 6 ? nm_big : nmq_long) == has_entries(e.name, "T1_ns", e.n == 6 ? 9 : 18, e.n);
+    }
+    std::printf("  %d entry points: own model accepted %d, model of a smaller chip refused %d, too many entries refused %d\n", all, accepted, few, many);
+    std::printf("  e.g. %s\n", refusal(entries[0].call, nm_small).c_str());
+    CHECK(accepted == all, "the chip's own model is refused somewhere (%d of %d accepted)", accepted, all);
+    CHECK(few == all && many == all, "4 entries refused by %d of %d, too many entries by %d of %d", few, all, many, all);
+
+    // 2. one vector at a time, the others the chip's own: one entry short is refused by name where the entry point asks for
+    //    the vector (asked[k] for entries[k]); where it does not ask, the vector may be missing
+    struct Asked { const char* name; Vector v; const char* asked; };
+    const Asked table[] = {{"T1_ns", &NoiseModel::T1_ns, "1111111"},     {"p_thermal", &NoiseModel::p_thermal, "1111111"},
+                           {"Tphi_ns", &NoiseModel::Tphi_ns, "1111111"}, {"P1_init", &NoiseModel::P1_init, "0111110"},
+                           {"ro01", &NoiseModel::ro01, "0111001"},       {"ro10", &NoiseModel::ro10, "0111001"}};
+    int cases = 0, wrong = 0;
+    for (const auto& c : table)
+        for (std::size_t k = 0; k < entries.size(); ++k, ++cases) {
+            const auto& e = entries[k];
+            NoiseModel m = own(e);
+            const bool asked = c.asked[k] == '1';
+            if (asked) (m.*c.v).pop_back(); else release(m, c.v);
+            wrong += differs(c.name, refusal(e.call, m), asked ? has_entries(e.name, c.name, e.n - 1, e.n) : "");
+        }
+    CHECK(cases == 42 && wrong == 0, "one vector at a time: %d of %d cases wrong", wrong, cases);
+
+    // 3. pair maps with a qubit that the chip does not have, the vectors the chip's own. The emulator walks both maps in
+    //    every run, so a run without noise and a model with these channels off are refused as well.
+    wrong = cases = 0;
+    for (const bool with_noise : {true, false})
+        for (const bool on : {true, false})
+            for (const auto& e : entries) {
+                if (e.n != 6) continue;
+                noisy = with_noise;
+                NoiseModel zz = nm, ex = nm;
+                zz.zz_GHz[{2, 11}] = 1e-6;
+                ex.exchange[{-1, 3}] = {1e-3, 5.0, 5.1};
+                zz.zz = zz.exchange_on = ex.zz = ex.exchange_on = on;
+                wrong += differs(e.name, refusal(e.call, zz), text(e.name, "zz_GHz names qubit 11 of 6"));
+                wrong += differs(e.name, refusal(e.call, ex), text(e.name, "exchange names qubit -1 of 6"));
+                cases += 2;
+            }
+    noisy = true;
+    CHECK(cases == 48 && wrong == 0, "pair maps out of range, with and without noise, channels on and off: %d of %d cases wrong", wrong, cases);
+    {
+        // the frame builder asks for a pair map only while its channel is on, and for leak_cz only with the leakage model;
+        // qubits 0 and 2 (a check and one of its data qubits) share a CZ
+        const auto& frame = entries.back();
+        const auto on_off = [&](NoiseModel m, bool NoiseModel::*channel, const std::string& want) {
+            m.*channel = true;
+            const int bad = differs("channel on", refusal(frame.call, m), text(frame.name, want));
+            m.*channel = false;
+            return bad + differs("channel off", refusal(frame.call, m), "");
+        };
+        NoiseModel zz = nmq, ex = nmq, low = nmq, high = nmq, leaks = nmq, other = nmq, valid = nmq;
+        zz.zz_GHz[{-1, 3}] = 1e-6;
+        ex.exchange[{5, 17}] = {1e-3, 5.0, 5.1};
+        low.leak_cz[{-1, 2}] = {2, 1e-3};
+        high.leak_cz[{0, 17}] = {0, 1e-3};
+        leaks.leak_cz[{0, 2}] = {99, 1e-3};
+        other.leak_cz[{0, 2}] = {5, 1e-3};
+        valid.leak_cz[{0, 2}] = {2, 1e-3};
+        CHECK(on_off(zz, &NoiseModel::zz, "zz_GHz names qubit -1 of 17") == 0, "frame program, zz_GHz");
+        CHECK(on_off(ex, &NoiseModel::exchange_on, "exchange names qubit 17 of 17") == 0, "frame program, exchange");
+        CHECK(on_off(low, &NoiseModel::leakage, "leak_cz names qubit -1 of 17") == 0 &&
+              on_off(high, &NoiseModel::leakage, "leak_cz names qubit 17 of 17") == 0, "frame program, the pair of leak_cz");
+        CHECK(on_off(leaks, &NoiseModel::leakage, "leak_cz names qubit 99 for the pair 0-2") == 0 &&
+              on_off(other, &NoiseModel::leakage, "leak_cz names qubit 5 for the pair 0-2") == 0 && refusal(frame.call, valid).empty(),
+              "frame program, the qubit that leaks is one of the pair");
+    }
+
+    // 4. what is not asked for may be missing
+    {
+        // a run without noise needs no vectors, and the frame builder then does not look at the pair maps either
+        noisy = false;
+        int quiet = 0;
+        for (std::size_t k = 0; k < 4; ++k) quiet += refusal(entries[k].call, NoiseModel{}).empty();
+        noisy = true;
+        const auto memory = prepare_memory(Dq, Rq, nmq, 2, 'Z', false);
+        NoiseModel maps;
+        maps.leakage = true;
+        maps.zz_GHz[{-1, 3}] = 1e-6; maps.exchange[{5, 17}] = {1e-3, 5.0, 5.1}; maps.leak_cz[{0, 2}] = {99, 1e-3};
+        quiet += refusal([&](const NoiseModel& m) { (void)build_frame_program(memory.prog, m, false); }, maps).empty();
+        CHECK(quiet == 5, "a run without noise asks for what it does not use (%d of 5 accepted)", quiet);
+
+        // one channel off and its vectors missing, the others on. The frame builder also takes T1_ns for the seepage rate.
+        struct Off { const char* channel; std::vector<Vector> v; };
+        const Off offs[] = {{"T1", {&NoiseModel::T1_ns, &NoiseModel::p_thermal}}, {"Tphi", {&NoiseModel::Tphi_ns}},
+                            {"thermal", {&NoiseModel::p_thermal, &NoiseModel::P1_init}}, {"readout", {&NoiseModel::ro01, &NoiseModel::ro10}}};
+        wrong = 0;
+        for (std::size_t c = 0; c < 4; ++c)
+            for (const auto& e : entries) {
+                NoiseModel m = own(e);
+                m.disable(offs[c].channel);
+                for (const Vector v : offs[c].v) release(m, v);
+                wrong += differs(offs[c].channel, refusal(e.call, m), c == 0 && e.n == 17 ? has_entries(e.name, "T1_ns", 0, 17) : "");
+            }
+        CHECK(wrong == 0, "one channel off, its vectors missing: %d of %d cases wrong", wrong, 4 * all);
+        const auto& frame = entries.back();
+        NoiseModel m = nmq;
+        m.T1 = m.leakage = false;
+        release(m, &NoiseModel::T1_ns);
+        wrong = differs("T1 and leakage off", refusal(frame.call, m), "");
+        m.T1 = true;
+        wrong += differs("T1 on, leakage off", refusal(frame.call, m), has_entries(frame.name, "T1_ns", 0, 17));
+        m.T1 = false;
+        release(m, &NoiseModel::p_thermal);
+        wrong += differs("T1 and leakage off, thermal on", refusal(frame.call, m), has_entries(frame.name, "p_thermal", 0, 17));
+        CHECK(wrong == 0, "frame program with leakage off, T1 off and on");
+        int none = 0;
+        for (const auto& e : entries) {
+            NoiseModel off = own(e);
+            off.disable("all");
+            for (const auto& c : table) release(off, c.v);
+            none += refusal(e.call, off).empty();
+        }
+        CHECK(none == all, "every channel off, no vectors (%d of %d accepted)", none, all);
+
+        // a static run asks for the assignment errors only when it samples measured bits
+        NoiseModel noro = nm;
+        release(noro, &NoiseModel::ro01); release(noro, &NoiseModel::ro10);
+        const auto sampled = [&](const Compiled& prog, int shots) {
+            return refusal([&](const NoiseModel& model) { RunOptions o; o.trajectories = 2; o.shots_per_traj = shots; (void)run(prog, model, o); }, noro);
+        };
+        CHECK(sampled(P, 0).empty() && sampled(Pquiet, 1).empty() && sampled(P, 1) == has_entries("run", "ro01", 0, 6),
+              "assignment errors of a static run: no shots '%s', nothing measured '%s', sampled '%s'", sampled(P, 0).c_str(), sampled(Pquiet, 1).c_str(),
+              sampled(P, 1).c_str());
+
+        // execute() makes the check itself when it writes a classical record: a caller that has not checked (run() and
+        // run_records() have) is refused in the name of execute. Without noise, or with the readout channel off, it asks
+        // for no assignment errors. The model without the vectors is run with noise only after the models that are one
+        // entry short have been refused: without the check that run would read through a null pointer, and a missing
+        // check would end the test program in place of failing a check.
+        const auto recorded = [&](const NoiseModel& model, bool with_noise) {
+            return refusal([&](const NoiseModel& mm) {
+                StateVector s(int(Pdyn.active.size()));
+                std::mt19937_64 rng(1);
+                std::vector<std::uint8_t> record(std::size_t(std::max(Pdyn.nclbits, 1)), 0);
+                execute(s, Pdyn, sim_index(Pdyn), mm, with_noise, rng, &record);
+            }, model);
+        };
+        NoiseModel short01 = nm, short10 = nm, ro_off = noro;
+        short01.ro01.pop_back();
+        short10.ro10.pop_back();
+        ro_off.disable("readout");
+        const std::string r_own = recorded(nm, true), r_01 = recorded(short01, true), r_10 = recorded(short10, true);
+        const bool checked = r_own.empty() && r_01 == has_entries("execute", "ro01", 5, 6) && r_10 == has_entries("execute", "ro10", 5, 6);
+        CHECK(checked, "execute with a record: own model '%s', ro01 one short '%s', ro10 one short '%s'", r_own.c_str(), r_01.c_str(), r_10.c_str());
+        const std::string r_quiet = recorded(noro, false), r_off = recorded(ro_off, true),
+                          r_missing = checked ? recorded(noro, true) : std::string("not run");
+        CHECK(r_quiet.empty() && r_off.empty() && r_missing == has_entries("execute", "ro01", 0, 6),
+              "execute with a record and no assignment errors: no noise '%s', readout off '%s', noise and readout on '%s'", r_quiet.c_str(),
+              r_off.c_str(), r_missing.c_str());
+    }
 }
 
 static void test_qec_circuits() {
@@ -4864,6 +5148,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"decoherence", test_decoherence},
     {"exchange", test_exchange},
     {"trajectories_vs_exact", test_trajectories_vs_exact},
+    {"noise_model_chip", test_noise_model_chip},
     {"ghz_metric", test_ghz_metric},
     {"xeb", test_xeb},
     {"dynamic_circuits", test_dynamic_circuits},

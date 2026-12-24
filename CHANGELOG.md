@@ -606,6 +606,20 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - CLI: `hwgate --out`, `cz --out`, the `synth-chip` data file and the `gds --cells` write-back fail with "cannot write"
   (exit 2) when the file cannot be opened or written, as `gds::write` does. `save_design` (`qpuforge new`) and
   `write_layout_svg` (`qpuforge layout`) throw likewise. All of them used to report "wrote" for a missing directory.
+- Measurement records: a classical bit keeps the last measurement written to it, in the order of the circuit. `run()`
+  gave the OR of the final measurements of a bit, and in a circuit that resets or reuses a qubit the last one in time
+  won, which can be another one. `run_records()` returns the final measurements too; in a circuit that neither resets
+  nor reuses a qubit its records were all 0. `run()` counts any number of classical bits (those from 64 on were lost or
+  mixed up with the first ones). A measurement into a classical bit that the circuit does not have is refused. An error
+  inside a trajectory of `run_records()` or `run_ghz_fidelity()` reaches the caller; it ended the program. Group
+  `dynamic_circuits` (85 checks, 3 before).
+- `qpuforge run` of a circuit that resets a qubit, or uses one again after its measurement, printed "state fidelity
+  nan" and called the ideal output distribution uniform. It now says that there is no state fidelity and that each
+  trajectory gives one shot. `qpuforge budget` printed a table of "nan" for such a circuit and now refuses it (exit 2),
+  as does `run_density_fidelity()`, which compared with the state after one random set of outcomes.
+  `run_ghz_fidelity()` ignored `RunOptions::noisy`.
+- `qpuforge run` and `budget`: `ghz:N`, `qft:N` and `bv:N` wider than the chip are refused before the circuit is built
+  (`qft:30000` has 450 million gates). Guards `cli_run_reused_qubit`, `cli_budget_reused_qubit`, `cli_circuit_too_wide`.
 - Review and study programs (`alpha1_v11_review`, `beta1_review`, `gamma1_review`, `decoder_study`, `decoder_sweeps`,
   `decoder_study2`, `surgery_study`, `flux_distortion_study`): `provenance.source_commit` and `provenance.source_tree_dirty` now describe the tree the program was
   built from. They were compile definitions (`QPUFORGE_GIT_SHA`, `QPUFORGE_GIT_DIRTY`; no longer read) computed when
@@ -638,12 +652,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   round. A `//` comment in a file whose lines end with CR alone ends with its line; it took the rest of the file with
   it. A byte-order mark before the header is skipped. `u2` and `u3` with very large angles give a unitary matrix: the
   sum φ + λ in one of its entries was rounded (from about 1e12 on by more than 1e-5) or overflowed.
-- `run()`, and with it `qpuforge run` and `budget`, counts the outcomes of at most 64 classical bits and now refuses a
-  circuit with more, whose bits from 64 on were lost or mixed up with the first ones. `simulate_logical()` and
-  `run_ghz_fidelity()` have the limit of 28 qubits that `run()` has, and `random_xeb()` refuses an edge that does not
-  join two qubits of the circuit. `simulate_logical()` skipped the native operations of compiled programs and resets,
-  and ignored that a qubit had been measured. It now refuses native operations, a reset after a gate on the qubit, and a
-  qubit that is used again after its measurement.
+- `simulate_logical()` and `run_ghz_fidelity()` have the limit of 28 qubits that `run()` has, and `random_xeb()` refuses
+  an edge that does not join two qubits of the circuit. `simulate_logical()` skipped the native operations of compiled
+  programs and resets, and ignored that a qubit had been measured. It now refuses native operations, a reset after a
+  gate on the qubit, and a qubit that is used again after its measurement.
 - `qft(n)` for n > 31 and `bernstein_vazirani(n, secret)` for n > 64 no longer build wrong gates.
 - `qpuforge qec --decoder uf-stream --herald` decoded with the batch union-find decoder in two places. The
   "decoded without heralds" comparison copied the options before the streaming decoder was attached. And
@@ -844,10 +856,18 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   matrix that is not finite, or with a matrix that is not unitary to 1e-3, and for a measurement into a classical bit
   outside the circuit. `compile_detail::lower` (so `compile()`), `simulate_logical` and `tableau_records` call it.
   `parse_qasm` refuses what it cannot read in full (see Fixed) and has a second parameter, the largest number of gates
-  (default ten million). `run()` refuses a circuit with more than 64 classical bits, `simulate_logical()` and
-  `run_ghz_fidelity()` more than 28 qubits. The former also refuses a circuit that resets a qubit after a gate on it or
-  uses one again after its measurement, the latter a logical qubit that the program does not have, and `edge_layers`
-  (so `random_xeb`) an edge that does not join two qubits of the circuit.
+  (default ten million). `simulate_logical()` and `run_ghz_fidelity()` refuse more than 28 qubits. The former also
+  refuses a circuit that resets a qubit after a gate on it or uses one again after its measurement, the latter a logical
+  qubit that the program does not have, and `edge_layers` (so `random_xeb`) an edge that does not join two qubits of the
+  circuit.
+- `compiler.hpp`: `Compiled::measures` and the list `meas` that `compile_detail::lower` fills hold one measurement per
+  classical bit, the last one written to it. An earlier one has classical bit -1 in the gates that `lower` returns. In a
+  dynamic program it keeps its `MEASURE` op with that bit, and `build_frame_program` gives it a bit of its own after
+  those of the circuit (`FrameProgram::nclbits` is then larger than `Compiled::nclbits`). `emulator.hpp`:
+  `RunResult::dynamic` is new, and `ideal_top` is empty for a dynamic program. `run_density_fidelity` throws
+  `std::runtime_error` for a circuit that resets a qubit or uses one again after its measurement; `compile`, `run`,
+  `run_records` and `build_frame_program` throw it for a classical bit out of range. `emu_detail::record_to_bits`
+  replaces `key_to_bits`.
 - `FrameRunOptions::stream` together with heralds used in the decoder: the shots with a herald are decoded by the
   streaming decoder (they were decoded by the batch one). The streaming decoder must then be built from the setup's
   own detector error model; `run_memory_frame` throws otherwise.

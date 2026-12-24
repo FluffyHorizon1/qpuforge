@@ -68,7 +68,7 @@ A leakage prior in the detector error model (`qpuforge qec --leak-prior`, off by
 causes, as edge probabilities, so that a shot without a herald is decoded with them in mind too. At ten times Gamma-1's
 leakage and with exact matching it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by
 15.2% at d = 5 when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of
-derived herald weights the figures are 2.7%, not resolved, 4.2% and 10.4%. At the chip's own leakage no change is
+derived herald weights the figures are 2.7%, not resolved, 4.2% and 10.5%. At the chip's own leakage no change is
 resolved at d = 3 and 5; d = 7 was not decoded there. Study: `examples/leak_prior_study.cpp` ->
 `results/leak_prior_study.{txt,json}`.
 
@@ -537,6 +537,13 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     the decoder is rebuilt. `apply_leakage_prior(M, &heralds)` keeps only what silent readouts leave of it, for a
     decoder that uses those heralds; other uses of such a setup are refused. With derived weights a herald on top of a
     prior replaces what the weights hold for its readout; the fixed factors multiply the weights as before.
+  - A consequence that would flip the bit of a readout at which the qubit is leaked does not flip it, because that
+    readout is an assignment. The prior and the herald model take the edge of what is left from one rule
+    (`frame_detail::LeakedReadout`), so a herald finds the prior's part on the edges that it re-weights.
+    `LeakagePrior::moved_mass` and `unmoved_mass` count these consequences. With leaking data qubits and DQLR that
+    transfers the leakage they are 11% of the prior. There the prior saves 8% of the failures without heralds (d = 5,
+    ten times the leakage); with these consequences on the edge that they have without leakage it had no resolved gain.
+    With a plain reset, where the qubit is read leaked again and again, both models leave them on that edge.
   - `leakage_defects` and `expected_defects`: the detection events that leakage causes, followed one excitation at a
     time, and those that an edge model predicts. `frame_detail::leak_faults`, `leak_events`.
   - `ShotRecord::leaked`: the leakage excitations of every shot, so that a comparison on the same shots can be split
@@ -544,7 +551,8 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   - `qpuforge qec --leak-prior`: the prior in the runs with and without heralds and in the impact veto. The burst
     profile and the state-vector check are decoded without it.
   - `examples/leak_prior_study.cpp`, `results/leak_prior_study.{txt,json}`, `docs/design/leakage-prior.md`.
-  - Tests: group `leak_prior` (39 checks, label `qec`), CLI guards `cli_leak_prior*`, new terms in the thread-count
+  - Tests: group `leak_prior` (75 checks, label `qec`; among them, for every heralded bit, that the prior and the herald
+    model have each consequence on the same edge), CLI guards `cli_leak_prior*`, new terms in the thread-count
     determinism digest.
 - `qec.hpp`, herald weights derived from the leakage model (docs/design/derived-herald-weights.md):
   - `HeraldSpec::derived`; `HeraldModel` (`MemorySetup::herald_model`), `build_herald_model`, `prepare_herald_model`.
@@ -1093,8 +1101,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `record`; calls written before compile unchanged and give the same results.
 - `qec.hpp` adds `LeakagePrior`, `LeakageDefects`, `build_leakage_prior`, `apply_leakage_prior`, `require_prior_use`,
   `leakage_defects`, `expected_defects` and, in `frame_detail`, `LeakFaults` / `leak_faults`, `LeakEvents` /
-  `leak_events`, `LeakStep`, `replay_leak_steps` and `SignedWeight`. `MemorySetup` has a new member `leak_prior` (empty
-  by default), `ShotRecord` a new member `leaked` and a member function `resize`.
+  `leak_events`, `LeakStep`, `replay_leak_steps`, `SignedWeight` and `LeakedReadout`. `leak_chain` takes an optional
+  last argument that keeps only the consequences whose flip a leaked readout replaces. `MemorySetup` has a new member
+  `leak_prior` (empty by default), `ShotRecord` a new member `leaked` and a member function `resize`.
 - `herald_footprints` takes the fault list that its signatures belong to, as its third argument (it listed the
   program's Pauli faults itself).
 - `run_memory_frame` with heralds and a streaming decoder compares that decoder's edges, their weights and logical bits

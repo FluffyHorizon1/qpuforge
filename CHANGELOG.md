@@ -468,6 +468,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- Parallel-window union-find (#83 follow-up): `--decoder uf-parallel` with a `--buffer` or `--gap` near `INT_MAX`
+  overflowed the window arithmetic (undefined behaviour: first-layer windows that held no detector, or a layout loop
+  that ran until memory ran out). The constructor now lays the windows out with commit, buffer and gap capped at the
+  shot's R + 1 rounds, which gives the same windows, and the CLI refuses `--buffer` or `--gap` above 1,000,000.
+- Parallel-window union-find: the seam-connectivity check refused any seam with a detector that reaches no boundary,
+  including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
+  correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
+  defect could be left. Graphs with measurement errors only are still refused.
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -535,6 +543,19 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
   PATH, the GPU job now fails with an error instead of emitting a notice and exiting 0. The only skip left is the missing
   CUDA device. Every `actions/checkout` step in `gpu.yml` and `ci.yml` now sets `persist-credentials: false`.
+- `qpuforge qec --decoder uf-parallel`: commit, buffer and gap default to the chip's code distance (they were 3 rounds
+  each), as in the papers the layout follows. Shorter buffers cost failures at d = 7: 27 and 21 with buffers of 2 and
+  4 rounds, against 19 with 7 and 18 for batch union-find (`results/parallel_window_study.txt` §1, 10,000 shots). The
+  sliding window (`uf-stream`) keeps its defaults.
+- `StreamingUnionFind` (sliding window): the constructor refuses window - commit below the longest edge span (it
+  assumed one round). Every graph built in this repository spans one round, so nothing that ran before is refused.
+  `StreamScratch::residual` counts the detectors a decode left uncleared.
+- Tests: `parallel_windows` builds each test chip's device report once per distance (the group ran in 91 s with the
+  new checks, now 25 s), and adds checks of the window graphs against the documented time-boundary rules, of tied and
+  queued releases in the list schedule, of graphs with measurement errors only, of `INT_MAX` commit, buffer and gap,
+  and of heralds and the pre-decoder through the parallel layout. `cli_herald_stream` also runs
+  `--decoder uf-parallel`: its run and its comparison without heralds must use the parallel-window decoder, not batch
+  union-find.
 - **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
   jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
   check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the

@@ -1,6 +1,6 @@
 loaded cell geometry from designs/alpha1-v11/layout_cells.json
 
-Alpha-1 v1.1 (AF-17) — layout: 5.8 x 5.8 mm, 11662 etch polygons, 41 junction regions, 75 bump pads -> /tmp/claude-0/-home-user/a8a4cb10-31eb-5817-b046-9e2692d52262/scratchpad/fab-review/af17.gds
+Alpha-1 v1.1 (AF-17) — layout: 5.8 x 5.8 mm, 11662 etch polygons, 41 junction regions, 75 bump pads -> fab-review/af17.gds
   DRC: placement/island-spacing checks clean (0 problems); merged-etch width/space (4/4 um, projection metric): 0 width + 0 space violations
   metal connectivity clean: 205 components; islands merged 0, on the plane 0; shorted lines reaching the plane 58/58 (qubit flux lines 17/17); floating ground fragments 0; junctions landing island-to-plane 41/41; ground straps 122 (landed 122; crossing 47 lines, 41 coupler/bus strips); small fragments removed 0
   extracted circuit (fine mesh) vs targets:

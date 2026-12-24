@@ -57,7 +57,7 @@ Nothing in the PR sees this:
 
 So the claims 'SQUIDs land island-to-plane', 'flux lines shorted into the plane' and 'flux T1 limit 22.4x / 9.7x the design T1' are not supported electrically.
 
-**Evidence.** Probe sources are in /tmp/claude-0/-home-user/a8a4cb10-31eb-5817-b046-9e2692d52262/scratchpad/fab-review/.
+**Evidence.** Probe sources are in fab-review/.
 
 probe1 on the assembled masks (from the committed cells):
 - AF-17: 'SQUID ground on the plane itself (no strap): 0 / 17; flux short in the SQUID-ground fragment: 17 / 17'.
@@ -137,7 +137,7 @@ Commit 5369c1e removed the `lines` criterion from all three reviews (the flux li
 fill_spec.py and the BETA/GAMMA templates do handle this correctly ("reported, not gated", "**not met**").
 
 **Evidence.** Code: `git show 5369c1e -- examples/` shows `crit("lines", ...)` deleted in alpha1_v11_review.cpp, beta1_review.cpp and gamma1_review.cpp. beta1_review.cpp now reads: "The control-line T1 budget (layout.control_lines) is reported, not gated: the flux line misses it on the Beta-1 cells."
-Independent fine-mesh run (MeshOptions{1.5,50,1.6}) of line_budget with probe /tmp/claude-0/-home-user/a8a4cb10-31eb-5817-b046-9e2692d52262/scratchpad/fab-review/tests-docs/lc.cpp, log line_budget_fine.log:
+Independent fine-mesh run (MeshOptions{1.5,50,1.6}) of line_budget with probe fab-review/tests-docs/lc.cpp, log line_budget_fine.log:
 - BF-49: "T1 limits >= 1.56 ms (XY), 1.32 ms (flux): 11.4x (Q10) and 9.7x (Q10) the design T1 (budget 10x: NOT met)"
 - GF-97: "... 9.7x (Q43) ... NOT met"
 - Qubits below 10x: 17 of 49 (BF-49) and 36 of 97 (GF-97).
@@ -182,7 +182,7 @@ Tens of pH of shared bridge inductance couple all of these circuits galvanically
 
 The rule `a >= 0 && b >= 0 && a != b && (a == plane || b == plane)` accepts any non-plane net at the island end. That includes an XY line, a bus, another qubit, or a second junction on the same island. The test comment (tests/test_qpuforge.cpp:1920: "every SQUID from its island to the plane") and the CHANGELOG (line 40: layout_presets requires "one junction per qubit and coupler") claim more than is checked. The only count check (test line 1922) compares the total number of jj rectangles with qubits+couplings. No negative test pins the new island-to-plane rule either. The current mask is correct: a probe finds every junction on its own island and exactly one per Q/C island, 41/41 and 129/129. Only the gate is weaker than documented.
 
-**Evidence.** Mutation runs on copies of include/ in /tmp/claude-0/-home-user/a8a4cb10-31eb-5817-b046-9e2692d52262/scratchpad/fab-review/tests-docs/:
+**Evidence.** Mutation runs on copies of include/ in fab-review/tests-docs/:
 (a) `combo` mutant: each qubit SQUID drawn from the XY line's bump pad to ground instead of stub to tongue, and the XY line drawn back in the cut-out. The real `test_qpuforge layout_presets` gives "21 checks passed, 0 failed", exit 0, with "junctions landing island-to-plane 41/41 ... 129/129 ... 265/265" (test_combo_layout_presets.log).
 (b) `jj_dup` mutant: Q0 gets two SQUIDs and Q1 none. jj_owner.cpp reports "Q/C islands with exactly one junction: 39 of 41", yet the layout_presets mask/connectivity assertions (probe presets_mask.cpp, a copy of test lines 1915-1923) PASS.
 (c) `jj_old_rule` mutant: the 0.4 rule `a != b` restored. PASS (mutants_af17.log).

@@ -471,6 +471,10 @@ static Circuit make_circuit(const CircuitSpec& spec, const ChipDesign& D, const 
     native_layout = false;
     if (spec.kind.empty()) return load_qasm(spec.file);
     const int n = spec.n;
+    // one that cannot fit is refused before it is built (compile() would refuse it after)
+    const long long need = spec.kind == "xeb" ? 0 : (long long)n + (spec.kind == "bv");
+    if (need > (long long)D.qubits.size())
+        throw std::runtime_error("circuit needs " + std::to_string(need) + " qubits, chip has " + std::to_string(D.qubits.size()));
     if (spec.kind == "ghz") return ghz(n);
     if (spec.kind == "qft") return qft(n);
     if (spec.kind == "bv") {   // fixed pseudo-random secret, never all-zero
@@ -656,9 +660,12 @@ static int cmd_run(const Args& a) {
                 r.depth, r.duration_ns, r.n_cz, r.n_pulses, P.n_virtual_rz, r.n_swaps, r.n_sim);
     std::printf("  layout (logical->physical):");
     for (std::size_t l = 0; l < P.layout_initial.size(); ++l) std::printf(" %zu->Q%d", l, D.qubits[P.layout_initial[l]].id);
-    std::printf("\n  state fidelity  %.4f +- %.4f   (%d trajectories)\n", r.fidelity, r.fidelity_sem, o.trajectories);
-    if (r.shots) {
-        if (std::abs(r.xeb_ideal) > 0.05) {
+    if (r.dynamic) std::printf("\n  no state fidelity: the circuit resets a qubit or uses one again after its measurement\n");
+    else std::printf("\n  state fidelity  %.4f +- %.4f   (%d trajectories)\n", r.fidelity, r.fidelity_sem, o.trajectories);
+    if (r.shots && r.nclbits > 0) {
+        if (r.dynamic) {
+            std::printf("  %ld shots, one per trajectory\n", r.shots);
+        } else if (std::abs(r.xeb_ideal) > 0.05) {
             std::printf("  P(ideal most-likely outcome %s) = %.4f over %ld shots\n", r.ideal_top.c_str(), r.p_ideal_top, r.shots);
             std::printf("  linear XEB %.4f (normalised %.4f; ideal-circuit value %.3f)\n", r.xeb, r.xeb_norm, r.xeb_ideal);
         } else {
@@ -684,6 +691,7 @@ static int cmd_budget(const Args& a) {
     const auto C = make_circuit(spec, D, R, native);
     CompileOptions co; if (native) co.layout = "trivial";
     const auto P = compile(C, G, co);
+    if (P.dynamic) throw std::runtime_error("budget: no state fidelity to split up: the circuit resets a qubit or uses one again after its measurement");
     auto o = run_opts(a); o.shots_per_traj = 0;
     const auto base = noise_model(D, R);
     const auto all = run(P, base, o);

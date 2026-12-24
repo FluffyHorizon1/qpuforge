@@ -160,13 +160,16 @@ Circuit files are read as a subset of OpenQASM 2.0: `include "qelib1.inc"`, `qre
 parameters are numbers and `pi` with `+ - * / ^` and parentheses. `barrier` and `id` have no effect: the compiler
 schedules every gate as early as it can, and `id` takes no time. `gate`, `opaque`, `if`, other gates and other include
 files are refused, and so is a statement that cannot be read in full. `run` and `budget` simulate at most 28 qubits,
-counting those that routing passes through, and take at most 64 classical bits.
+counting those that routing passes through.
 
 Unknown options are errors: each command accepts only the options its usage lists (`qpuforge` without arguments), and an
 unknown, misspelt or repeated option, a missing value or a malformed number stops it before it reads any file. Exit
 status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC- and connectivity-clean), 3 `hwgate`: gate not passed,
 `surgery`: a noiseless check failed.
 `qpuforge --help` (or `-h`, `help`) prints the usage and `qpuforge <command> --help` prints one command's usage, on stdout, exit 0.
+
+For a circuit that resets a qubit, or uses one again after its measurement, `run` prints the outcomes, one shot per
+trajectory (`--traj` sets their number, `--shots` has no effect), and no state fidelity, and `budget` refuses it.
 
 ## Physics and emulation model
 
@@ -183,7 +186,7 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 | Inverse design | Targets (f01, α, g, χ) → C_shunt, R_n, C_c, resonator coupling | Iterated against the full capacitance-matrix model |
 | Compiler | Layout, SWAP routing, 1q merging, {RZ, SX, X, CZ, measure, reset} | ≤ 2 physical pulses per 1q gate; per-qubit ASAP timelines cut into exact time slices |
 | Processor | Every slice: native ops → control Pauli errors → ZZ conditional phases → resonant exchange → amplitude damping (T1 + thermal) → dephasing | Quantum trajectories, or exact density matrix (≤ 10 qubits) |
-| Dynamic circuits | Mid-circuit measurement (collapse + assignment error), reset (+ reset error) | Classical record per shot |
+| Dynamic circuits | Mid-circuit measurement (collapse + assignment error), reset (+ reset error) | Classical record per shot (a bit keeps its last measurement); no state fidelity |
 | Error correction | Rotated surface code of any odd d; memory experiment in either basis; detector error model; decoder | Pauli-frame Monte Carlo with state-aware decoherence and coherent-ZZ windows; DEM from single-fault enumeration; exact minimum-weight matching at any number of defects |
 | Correlated errors | Logical-error floor from high-energy impacts | Chip-wide excess decay / dephasing with exponential recovery, sampled at a ladder of severities and integrated over the burst |
 | Hardware gate | Roadmap criteria from a measured-data file; model versus measurement | Measured parameters replace predicted ones; gate errors are split into decoherence, leakage and control parts; the memory experiment is re-simulated |
@@ -203,7 +206,8 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * Noise: T1, Ramsey T2 and thermal equilibrium exact vs analytic. Exchange matches the Rabi formula to 1e-9. Trajectories match
   the exact density matrix with every noise source on.
 * Benchmarks: GHZ metric = max over phase of ⟨GHZ_φ|ρ|GHZ_φ⟩. Sampled XEB matches the exact density-matrix XEB.
-* Dynamic circuits: measure/reset/Bell semantics exact; reset error rate statistically correct.
+* Dynamic circuits: measure/reset/Bell semantics exact; reset error rate statistically correct. A classical bit written
+  twice keeps the later measurement in the order of the circuit, in the counts and in the records.
 * Surface code (d = 3, 5, 7): stabilisers commute, logicals anticommute, CZ schedule conflict-free. Noiseless memory
   experiments give zero detection events.
 * Circuit distance: every single fault is corrected at d = 3 (6,434 faults). At d = 5 every single fault (12,975) and 20,000

@@ -2760,6 +2760,23 @@ static void check_leaked_readout(const char* name, const MemorySetup& M, long sh
     }
     CHECK(wrong == 0 && replaced > 0 && H.unmoved_mass < 0.05 * H.kept_mass, "leaked readout, %s: %ld consequences would flip the leaked bit, %ld marked wrongly; %.1f of %.1f left on the edge without leakage",
           name, replaced, wrong, H.unmoved_mass, H.kept_mass);
+    // a detector is the parity of its bits: a bit listed twice more leaves the experiment, and so the model, as it was
+    {
+        auto E2 = M.exp;
+        const std::size_t nd = E2.detectors.size();
+        long added = 0;
+        for (std::size_t c = 0; c < H.cond.size(); ++c) {
+            if (H.cond[c].empty()) continue;
+            auto& det = E2.detectors[dets_of[c].empty() || (c & 1) ? c % nd : std::size_t(dets_of[c][0])];   // one that has the bit, or any
+            det.push_back(int(c)); det.push_back(int(c)); ++added;
+        }
+        const auto H2 = build_herald_model(M.frame, E2, M.is_data, *M.decoder, 8, 1e-3, 0.0);
+        long differ = 0;
+        for (std::size_t c = 0; c < H.cond.size(); ++c) differ += H2.cond[c] != H.cond[c];
+        const bool same = differ == 0 && H2.prior == H.prior && H2.unmoved_mass == H.unmoved_mass && H2.dropped_mass == H.dropped_mass && H2.kept_mass == H.kept_mass;
+        CHECK(added > 50 && same, "leaked readout, %s: %ld bits listed twice more in a detector change the model for %ld bits (unmoved %.3f against %.3f)",
+              name, added, differ, H2.unmoved_mass, H.unmoved_mass);
+    }
     HeraldSpec sure; sure.on = true; sure.fidelity = 1; sure.false_rate = 0;
     std::vector<std::uint8_t> x(nq), z(nq), L(nq), flips(ncl);
     std::vector<int> heralded;

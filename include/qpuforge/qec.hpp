@@ -1798,7 +1798,11 @@ inline HeraldModel build_herald_model(const FrameProgram& F, const MemoryExperim
     for (std::size_t i = 0; i < sig.size(); ++i) edge_of[i] = edge_for(sig[i].dets, sig[i].obs);
     std::vector<std::vector<int>> dets_of(LC.cons.size());       // what each classical bit feeds
     std::vector<char> in_obs(LC.cons.size(), 0);
-    for (std::size_t d = 0; d < E.detectors.size(); ++d) for (int c : E.detectors[d]) dets_of[std::size_t(c)].push_back(int(d));
+    // a detector is the parity of its bits: a bit that it lists an even number of times does not feed it
+    for (std::size_t d = 0; d < E.detectors.size(); ++d) for (int c : E.detectors[d]) {
+        auto& of = dets_of[std::size_t(c)];
+        if (!of.empty() && of.back() == int(d)) of.pop_back(); else of.push_back(int(d));
+    }
     for (int c : E.observable) in_obs[std::size_t(c)] ^= 1;
     H.prior = LC.prior; H.worst_unexplained = LC.worst_unexplained; H.requests = long(sig.size());
     H.cond.assign(LC.cons.size(), {});
@@ -2730,8 +2734,12 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                         hacc.clear();
                         // with a leakage prior the weights already hold leakage there with probability rho (the prior
                         // Z_c, or what silent readouts leave of it): the herald replaces it, (1 - 2 pi q) / (1 - 2 rho q).
-                        // (The prior knows of no leaked readout and has a consequence that this one moved on its old edge:
-                        // there the replacement is off by rho q, small against pi q.)
+                        // The prior knows of no leaked readout: a consequence that the readout's assignment moved
+                        // (build_herald_model) is still on the edge of its full signature there, at rho q, and cannot
+                        // be taken off it, since weights are only ever lowered. So the edge it moved to gets what the
+                        // herald adds to the prior's belief, about (pi - rho) q, and not pi q on top of what the old
+                        // edge keeps. Both edges are then off by rho q, small against pi q; a herald without
+                        // information (pi = rho) changes nothing; and the consequence is not counted twice.
                         for (int c : heralded) {
                             const double pi = h_post[std::size_t(c)];
                             if (pi <= 0) continue;

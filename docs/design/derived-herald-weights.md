@@ -74,7 +74,8 @@ circuit without leakage does not flip it. This matters most for the DQLR transfe
 removal pulse returns the data qubit randomised just before the round of the heralded readout, and in a circuit without
 leakage a Pauli on it can flip the bit of the measure qubit that now holds the leakage. The backward pass finds these
 consequences by carrying the measured operator back through the circuit along with the excitation. For each of them
-`build_herald_model` takes the flip out by toggling the detectors of bit c in the signature:
+`build_herald_model` takes the flip out by toggling the detectors of bit c in the signature. A detector is the parity
+of its bits, so these are the detectors that list bit c an odd number of times. Then:
 
 - nothing is left: flipping bit c was its only effect, and it is skipped;
 - a decoder-graph edge is left: the consequence goes on that edge;
@@ -183,7 +184,8 @@ reset, 20,000 shots, checks:
   in the sampler. Given one excitation, each of the bit's two detectors fires in the model, averaged over these readouts,
   within 0.2 of the sampled frequency (see "Independent faults on a graph" under Limits). The consequences that lose
   their flip of the heralded bit are exactly those that flip it when they are propagated forward through the circuit
-  without leakage;
+  without leakage. Listing bits twice more in detectors, which leaves every parity as it was, leaves the model as it
+  was;
 - that the 8-round look-back leaves less than 0.05 of a herald unexplained, and that the conditional probability on
   consequences without a graph edge is below 2% of the probability kept;
 - that on the same syndromes the derived weights give at most 1.02 times the failures of the fixed factors and fewer

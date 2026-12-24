@@ -7,6 +7,7 @@
 #include "circuit.hpp"
 #include <deque>
 #include <map>
+#include <set>
 
 namespace qpuforge {
 
@@ -57,7 +58,7 @@ struct Compiled {
     bool dynamic{false};                              // mid-circuit measurement / reset present: MEASURE & RESET are scheduled ops
     std::vector<int> layout_initial, layout_final;   // logical -> physical
     std::vector<Moment> moments;
-    std::vector<std::pair<int, int>> measures;       // (physical qubit, classical bit)
+    std::vector<std::pair<int, int>> measures;       // (physical qubit, classical bit) of a program that is not dynamic, one per bit
     std::vector<int> active;                          // physical qubits that must be simulated (sorted)
     int n_swaps{0}, n_cz{0}, n_pulses{0}, n_virtual_rz{0}, n_measure{0}, n_reset{0};
     double duration_ns{0};
@@ -100,6 +101,9 @@ inline bool is_identity(const M2& U) { return phase_distance(U, gates::I()) < 1e
 
 // Lower to {U, CX, CZ, MEASURE, RESET}. A circuit is "dynamic" if anything acts on a qubit after it was
 // measured, or it contains RESET; otherwise all measurements are terminal and are sampled at the end.
+// A classical bit keeps the last measurement written to it, in the order of the circuit. An earlier one into the same bit
+// still acts on its qubit but is not recorded: it gets classical bit -1, because the schedule can run it after the later
+// one (on another qubit). `meas` receives the recorded ones as (qubit, classical bit).
 inline std::vector<Gate> lower(const Circuit& C, std::vector<std::pair<int, int>>& meas, bool& dynamic) {
     check_circuit(C);
     std::vector<Gate> out;
@@ -126,12 +130,15 @@ inline std::vector<Gate> lower(const Circuit& C, std::vector<std::pair<int, int>
             U(b, gates::T()); U(c, gates::T()); U(c, gates::H()); CX(a, b); U(a, gates::T()); U(b, gates::Tdg()); CX(a, b);
             break;
         }
-        case Op::MEASURE: meas.push_back({g.q[0], g.cbit}); measured[g.q[0]] = 1; out.push_back(g); break;
+        case Op::MEASURE: measured[g.q[0]] = 1; out.push_back(g); break;
         case Op::RESET: out.push_back(g); break;
         case Op::BARRIER: break;
         default: throw std::runtime_error("lower: unexpected native op in logical circuit");
         }
     }
+    std::set<int> written;
+    for (auto g = out.rbegin(); g != out.rend(); ++g) if (g->op == Op::MEASURE && !written.insert(g->cbit).second) g->cbit = -1;
+    for (const auto& g : out) if (g.op == Op::MEASURE && g.cbit >= 0) meas.push_back({g.q[0], g.cbit});
     return out;
 }
 // 0.2-compatible overload (discards the dynamic-circuit flag)

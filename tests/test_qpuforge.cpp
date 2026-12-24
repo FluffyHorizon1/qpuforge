@@ -740,17 +740,16 @@ measure q -> c;
         pair.measure(1, 1);
         const auto bell = simulate_logical(pair);
         CHECK(std::abs(std::norm(bell.amps()[0]) - 0.5) < 1e-12 && std::abs(std::norm(bell.amps()[3]) - 0.5) < 1e-12, "a Bell pair after resets, with barriers between its measurements: %.3f, %.3f", std::norm(bell.amps()[0]), std::norm(bell.amps()[3]));
-        // run() counts the outcomes of at most 64 classical bits: the highest one is right, one more is refused
+        // run() counts the outcomes of any number of classical bits: the highest one of 64 and of 65
         const auto nm = noise_model(D, analyze(D));
         const auto outcome = [&](int bits, const std::string& more = "") {   // with more after the measurement of the last bit
             RunOptions o; o.noisy = false; o.trajectories = 1;
             const auto R1 = run(compile(parse_qasm("qreg q[1]; creg c[" + std::to_string(bits) + "]; x q[0]; measure q[0] -> c[" + std::to_string(bits - 1) + "];" + more), G), nm, o);
             return R1.counts.size() == 1 ? R1.counts.begin()->first : std::string("?");
         };
-        const auto over = refusal([&] { (void)outcome(65); });
-        const std::string last = outcome(64), both = outcome(64, "measure q[0] -> c[0];");   // the second circuit measures in mid-circuit
-        CHECK(last == "1" + std::string(63, '0') && both == "1" + std::string(62, '0') + "1" && over.find("at most 64 classical bits, the circuit has 65") != std::string::npos,
-              "64 bits: %s and %s; 65 bits: '%s'", last.c_str(), both.c_str(), over.c_str());
+        const std::string last = outcome(64), next = outcome(65), both = outcome(65, "measure q[0] -> c[0];");   // the third circuit measures in mid-circuit
+        CHECK(last == "1" + std::string(63, '0') && next == "1" + std::string(64, '0') && both == "1" + std::string(63, '0') + "1",
+              "64 bits: %s, 65 bits: %s and %s", last.c_str(), next.c_str(), both.c_str());
         // more qubits than a statevector takes, and an edge that is not in the circuit
         Compiled P29; P29.n_phys = 3; P29.layout_final = {0, 1, 2}; P29.active.assign(29, 0);
         const auto wide = refusal([] { (void)simulate_logical(ghz(29)); });
@@ -1014,6 +1013,159 @@ static void test_dynamic_circuits() {
     const double p1 = double(r2.counts.count("1") ? r2.counts.at("1") : 0) / r2.shots, sem = std::sqrt(0.05 * 0.95 / r2.shots);
     std::printf("  reset error: measured %.4f, expected %.4f +- %.4f\n", p1, 0.05, sem);
     CHECK(std::abs(p1 - 0.05) < 4 * sem, "reset error rate");
+    CHECK(r.dynamic && r.ideal_top.empty() && r.p_ideal_top == 0 && std::isnan(r.fidelity) && std::isnan(r.xeb) && std::isnan(r.xeb_ideal),
+          "no ideal outcome, fidelity or XEB for a circuit that resets a qubit and uses it again");
+
+    // What the classical bits hold in the end, without noise: a bit keeps the last measurement written to it in the order
+    // of the circuit. All outcomes of a line are equally likely, and the first is what run() calls the ideal one.
+    const auto load = [&](const std::string& body) { return compile(parse_qasm("OPENQASM 2.0; " + body), G); };
+    const std::string zeros(64, '0');
+    struct Case { const char* what; std::string qasm; std::vector<std::string> bits; bool dynamic; };
+    const std::vector<Case> cases = {
+        {"final measurements", "qreg q[2]; creg c[2]; x q[0]; measure q -> c;", {"01"}, false},
+        {"final measurements of a Bell pair", "qreg q[2]; creg c[2]; h q[0]; cx q[0],q[1]; measure q -> c;", {"00", "11"}, false},
+        {"three equal qubits", "qreg q[3]; creg c[3]; h q; measure q -> c;", {"000", "001", "010", "011", "100", "101", "110", "111"}, false},
+        {"some bits written, not in order", "qreg q[3]; creg c[5]; x q[0]; h q[2]; measure q[0] -> c[3]; measure q[2] -> c[0];", {"01000", "01001"}, false},
+        {"two different qubits, bits crossed", "qreg q[2]; creg c[2]; x q[0]; h q[1]; cx q[1],q[0]; measure q[0] -> c[1]; measure q[1] -> c[0];", {"01", "10"}, false},
+        {"a bit written twice, last a 0", "qreg q[2]; creg c[1]; x q[0]; measure q[0] -> c[0]; measure q[1] -> c[0];", {"0"}, false},
+        {"a bit written twice, last a 1", "qreg q[2]; creg c[1]; x q[0]; measure q[1] -> c[0]; measure q[0] -> c[0];", {"1"}, false},
+        {"70 classical bits", "qreg q[2]; creg c[70]; x q[0]; measure q[0] -> c[69]; measure q[1] -> c[5];", {"100000" + zeros}, false},
+        {"70 classical bits, qubit used again", "qreg q[2]; creg c[70]; x q[0]; measure q[0] -> c[69]; reset q[0]; measure q[0] -> c[5];", {"100000" + zeros}, true},
+        {"a bit written twice by one qubit", "qreg q[1]; creg c[1]; x q[0]; measure q[0] -> c[0]; reset q[0]; measure q[0] -> c[0];", {"0"}, true},
+        // the last measurement runs first: q[1] is free from the start, q[0] has a pulse before its measurement
+        {"a bit written twice, last one earlier in time", "qreg q[2]; creg c[1]; x q[0]; measure q[0] -> c[0]; measure q[1] -> c[0]; reset q[0];", {"0"}, true},
+        // without the first measurement the two h would undo each other
+        {"an earlier measurement still acts on its qubit", "qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[0];", {"0", "1"}, true},
+    };
+    for (const auto& k : cases) {
+        const auto Pk = load(k.qasm);
+        RunOptions ok; ok.trajectories = 300; ok.shots_per_traj = 300; ok.noisy = false;
+        const auto rk = run(Pk, nm, ok);
+        std::vector<std::string> counted, recorded;
+        for (const auto& kv : rk.counts) counted.push_back(kv.first);
+        std::set<std::string> seen;
+        for (const auto& rec : run_records(Pk, nm, 300, 7, false)) seen.insert(emu_detail::record_to_bits(rec, Pk.nclbits));
+        recorded.assign(seen.begin(), seen.end());
+        CHECK(Pk.dynamic == k.dynamic && rk.dynamic == k.dynamic, "%s: dynamic %d", k.what, int(Pk.dynamic));
+        CHECK(counted == k.bits, "run(), %s: %zu outcomes, first %s", k.what, counted.size(), counted.empty() ? "-" : counted[0].c_str());
+        CHECK(recorded == k.bits, "run_records(), %s: %zu outcomes, first %s", k.what, recorded.size(), recorded.empty() ? "-" : recorded[0].c_str());
+        CHECK(rk.ideal_top == (k.dynamic ? "" : k.bits[0]), "%s: ideal outcome '%s'", k.what, rk.ideal_top.c_str());
+        // 2^m times the sum over the ideal distribution squared, less one: m counts the bits that are written
+        if (!k.dynamic) {
+            const double m = double(Pk.measures.size()), want = std::pow(2.0, m) / double(k.bits.size()) - 1;
+            CHECK(std::abs(rk.xeb_ideal - want) < 1e-9, "%s: ideal XEB %.6f, expected %.6f", k.what, rk.xeb_ideal, want);
+        }
+    }
+    {   // outcomes that are not equally likely: P(1) = p = sin^2(0.9) = 0.614
+        RunOptions ou; ou.noisy = false;
+        const auto ru = run(load("qreg q[1]; creg c[1]; ry(1.8) q[0]; measure q[0] -> c[0];"), nm, ou);
+        const double p = std::pow(std::sin(0.9), 2), want = 2 * (p * p + (1 - p) * (1 - p)) - 1;
+        CHECK(ru.ideal_top == "1" && std::abs(ru.xeb_ideal - want) < 1e-9, "ideal outcome '%s', ideal XEB %.6f, expected '1' and %.6f", ru.ideal_top.c_str(), ru.xeb_ideal, want);
+    }
+    {   // one recorded measurement per classical bit, in the order of the circuit: the random draws of the readout errors follow it
+        std::vector<int> bits;
+        for (const auto& m : load("qreg q[3]; creg c[2]; measure q[0] -> c[1]; measure q[1] -> c[1]; measure q[2] -> c[0];").measures) bits.push_back(m.second);
+        CHECK(bits == (std::vector<int>{1, 0}), "%zu recorded measurements", bits.size());
+    }
+    {   // a qubit is measured where the routing has left it: with q[0] at the end of the line one of the two CX needs a SWAP
+        CompileOptions line; line.layout = "manual"; line.manual_layout = {0, 1, 2};
+        for (const char* end : {"", " reset q;"}) {
+            const auto Ps = compile(parse_qasm(std::string("OPENQASM 2.0; qreg q[3]; creg c[3]; cx q[0],q[1]; cx q[0],q[2]; x q[1]; measure q -> c;") + end), G, line);
+            RunOptions os; os.trajectories = 5; os.shots_per_traj = 5; os.noisy = false;
+            const auto rs = run(Ps, nm, os);
+            CHECK(Ps.n_swaps == 1 && rs.counts.size() == 1 && rs.counts.begin()->first == "010" && emu_detail::record_to_bits(run_records(Ps, nm, 1, 1, false)[0], 3) == "010",
+                  "after %d SWAPs%s: %s", Ps.n_swaps, end, rs.counts.begin()->first.c_str());
+        }
+    }
+    {   // the assignment error acts once on each recorded measurement, final ones included, unless readout noise is off
+        auto flip = nm; flip.only("readout");
+        std::fill(flip.ro01.begin(), flip.ro01.end(), 1.0); std::fill(flip.ro10.begin(), flip.ro10.end(), 1.0);
+        for (const char* q : {"qreg q[2]; creg c[2]; x q[0]; measure q -> c;", "qreg q[2]; creg c[2]; x q[0]; measure q -> c; reset q[0];",
+                              "qreg q[2]; creg c[2]; x q[0]; measure q[1] -> c[0]; measure q -> c;"}) {
+            const auto Pf = load(q);
+            RunOptions of; of.trajectories = 20;
+            const auto rf = run(Pf, flip, of);
+            int wrong = 0;
+            for (const auto& rec : run_records(Pf, flip, 20, 3)) wrong += emu_detail::record_to_bits(rec, 2) != "10";
+            CHECK(rf.counts.size() == 1 && rf.counts.begin()->first == "10" && wrong == 0, "every measurement reported inverted: %s, %d records wrong",
+                  rf.counts.begin()->first.c_str(), wrong);
+            auto quiet = flip; quiet.readout = false;
+            const auto rq = run(Pf, quiet, of);
+            CHECK(rq.counts.size() == 1 && rq.counts.begin()->first == "01" && emu_detail::record_to_bits(run_records(Pf, quiet, 1, 3)[0], 2) == "01", "readout noise off: %s",
+                  rq.counts.begin()->first.c_str());
+        }
+        // the error is that of the physical qubit, for the outcome it has: here only a 1 on Q2 is read wrongly
+        std::fill(flip.ro01.begin(), flip.ro01.end(), 0.0); std::fill(flip.ro10.begin(), flip.ro10.end(), 0.0);
+        flip.ro10[2] = 1;
+        CompileOptions on2; on2.layout = "manual"; on2.manual_layout = {2, 1};
+        for (const char* end : {"", " reset q;"}) {
+            const auto Pf = compile(parse_qasm(std::string("OPENQASM 2.0; qreg q[2]; creg c[2]; x q; measure q -> c;") + end), G, on2);
+            RunOptions of; of.trajectories = 5;
+            const auto rf = run(Pf, flip, of);
+            CHECK(rf.counts.size() == 1 && rf.counts.begin()->first == "10" && emu_detail::record_to_bits(run_records(Pf, flip, 1, 3)[0], 2) == "10", "a 1 on Q2 reads 0%s: %s",
+                  end, rf.counts.begin()->first.c_str());
+        }
+    }
+    {   // the probability of the ideal outcome is its share of the counts
+        const auto Pt = load("qreg q[2]; creg c[4]; h q[0]; cx q[0],q[1]; measure q[0] -> c[3]; measure q[1] -> c[1];");
+        const auto rt = run(Pt, nm, RunOptions{});
+        const long top = rt.counts.count("0000") ? rt.counts.at("0000") : 0;
+        CHECK(rt.ideal_top == "0000" && top > 0 && rt.p_ideal_top == double(top) / rt.shots, "P(%s) = %.4f, counted %ld of %ld", rt.ideal_top.c_str(), rt.p_ideal_top, top, rt.shots);
+    }
+    {   // Pauli frames: a measurement that is not recorded gets a classical bit of its own, after those of the circuit
+        const auto Pf = load("qreg q[1]; creg c[1]; x q[0]; measure q[0] -> c[0]; reset q[0]; measure q[0] -> c[0]; reset q[0]; measure q[0] -> c[0];");
+        const auto F = build_frame_program(Pf, nm);
+        std::vector<int> bits;
+        for (const auto& m : F.moments) for (const auto& op : m.ops) if (op.op == Op::MEASURE) bits.push_back(op.cbit);
+        CHECK(Pf.nclbits == 1 && F.nclbits == 3 && bits == (std::vector<int>{1, 2, 0}), "frame program: %d classical bits, %zu measurements", F.nclbits, bits.size());
+    }
+
+    // Functions that compare with the one ideal final state refuse a circuit that resets a qubit or uses one again
+    const auto refused = [](const std::function<void()>& f) { try { f(); } catch (const std::runtime_error&) { return true; } return false; };
+    CHECK(refused([&] { run_density_fidelity(P, nm); }), "run_density_fidelity of a circuit that resets a qubit and uses it again");
+    {   // an error in a trajectory reaches the caller, here for an operation that the emulator does not know
+        auto Pb = load("qreg q[1]; creg c[1]; reset q[0]; h q[0]; measure q[0] -> c[0];");
+        Pb.moments[0].ops[0].op = Op::U;
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 4, 1); }), "run() and run_records() of a program with an operation that is not native");
+    }
+    {   // a barrier does not use a measured qubit again (by hand: parse_qasm keeps no qubits with a barrier)
+        Circuit late; late.n = 2; late.h(0); late.measure(0, 0); late.gates.push_back({Op::BARRIER, {0, 1}, {}, 0, -1, "barrier"}); late.measure(1, 1);
+        CHECK(!compile(late, G).dynamic, "a barrier after a measurement counts as a use of the qubit");
+    }
+
+    // A measurement into a classical bit that does not exist is refused, in a circuit and in a program changed by hand
+    for (int c : {-1, 1}) {
+        Circuit out; out.n = 1; out.nclbits = 1; out.gates.push_back({Op::MEASURE, {0}, {}, 0, c, "measure"});
+        CHECK(refused([&] { compile(out, G); }), "compile() accepts a measurement into classical bit %d of 1", c);
+    }
+    for (const char* q : {"measure q[0] -> c[0];", "measure q[0] -> c[0]; reset q[0];"}) {
+        auto Pb = load(std::string("qreg q[1]; creg c[1]; ") + q);
+        Pb.nclbits = 0;
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 1, 1); }) && refused([&] { build_frame_program(Pb, nm); }),
+              "a program without classical bits runs '%s'", q);
+    }
+    {
+        auto Pb = load("qreg q[1]; creg c[1]; measure q[0] -> c[0];");
+        Pb.measures[0].second = -1;
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 1, 1); }), "a final measurement into classical bit -1");
+    }
+
+    // GHZ fidelity without noise: no gate errors and a start in |000>, whatever the model says about thermal excitation
+    const auto P3 = compile(ghz(3), G);
+    RunOptions o3; o3.trajectories = 400; o3.shots_per_traj = 25;
+    const double noisy = run_ghz_fidelity(P3, nm, {0, 1, 2}, o3).fidelity;
+    long counted = 0;
+    const auto r3 = run(P3, nm, o3);
+    for (const auto& kv : r3.counts) counted += kv.second;
+    CHECK(r3.shots == 10000 && counted == 10000, "400 trajectories of 25 shots: %ld shots, %ld counted", r3.shots, counted);
+    o3.noisy = false;
+    auto hot = nm; std::fill(hot.P1_init.begin(), hot.P1_init.end(), 1.0);
+    const double ideal = run_ghz_fidelity(P3, hot, {0, 1, 2}, o3).fidelity;
+    CHECK(noisy < 0.999 && std::abs(ideal - 1) < 1e-9, "GHZ-3 fidelity %.6f with noise, %.9f without", noisy, ideal);
+    // |+> or |-> after a measurement, each with probability 1/2: every trajectory has fidelity 1, their average 1/2 (the
+    // mean of 400 signs is within 4 standard deviations of 0)
+    const double mixed = run_ghz_fidelity(load("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; h q[0];"), nm, {0}, o3).fidelity;
+    CHECK(std::abs(mixed - 0.5) < 0.5 * 4 / 20, "fidelity %.4f of an equal mixture of |+> and |->, expected 0.5", mixed);
 }
 
 static void test_surface_geometry() {

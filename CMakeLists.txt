@@ -122,6 +122,12 @@ qpuforge_cli_test(bad_circuit_file "error: qasm: h takes 1 qubit, got 2 in 'h q\
 qpuforge_cli_test(repeated_option "qpuforge run: option '--traj' given more than once" run ${CLI_CHIP} ghz:3 --traj 2 --traj 3)
 qpuforge_cli_test(extra_argument "qpuforge analyze: unexpected argument 'extra.json'" analyze ${CLI_CHIP} extra.json)
 qpuforge_cli_test(missing_argument "qpuforge run: missing <circuit>" run ${CLI_CHIP})
+# (tests/data/reuse_qubit.qasm resets a qubit after its measurement and uses it again)
+qpuforge_cli_test(run_reused_qubit "no state fidelity: the circuit resets a qubit or uses one again after its measurement\n  40 shots, one per trajectory\n  top outcomes:"
+  run ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/reuse_qubit.qasm --traj 40)
+qpuforge_cli_test(budget_reused_qubit "error: budget: no state fidelity to split up: the circuit resets a qubit or uses one again after its measurement"
+  budget ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/reuse_qubit.qasm --traj 40)
+qpuforge_cli_test(circuit_too_wide "error: circuit needs 2147483648 qubits, chip has 17" run ${CLI_CHIP} bv:2147483647)
 qpuforge_cli_test(preset_takes_only_distance "qpuforge new: --name cannot be combined with --preset" new ${CLI_OUT}.json --preset alpha1 --name X)
 qpuforge_cli_test(burst_options_need_bursts "qpuforge qec: --burst-rate needs --bursts" qec ${CLI_CHIP} --burst-rate 1)
 qpuforge_cli_test(veto_needs_bursts "qpuforge qec: --veto needs --bursts" qec ${CLI_CHIP} --veto)

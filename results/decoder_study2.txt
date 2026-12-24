@@ -7,7 +7,7 @@ s = sqrt(failures of A + failures of B).
    leakage-removing reset; fixed = footprint rule, factor 0.4). The three runs of a point (none, fixed, derived) decode the same
    syndromes: the share of shots with identical syndromes is printed with the paired comparison
    d=3, CZ leakage x1 : 0.016 leakage events and 0.13 heralds per shot (12% leaked); true heralds per shot 0.0149 sampled, 0.0152 from the model;
-       model: 997 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
+       model: 996 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 1111 without heralds, 1177 fixed (+6%), 1092 derived (-2%); eps 8.019e-04 / 8.500e-04 / 7.880e-04
                    paired (identical syndromes on 100.00% of shots): fixed - none +66 +/- 13.0 (z +5.1; both 1059, only fixed 118, only none 52);
                    derived - none -19 +/- 6.2 (z -3.0; both 1082, only derived 10, only none 29);
@@ -18,16 +18,16 @@ s = sqrt(failures of A + failures of B).
                    derived - fixed -81 +/- 12.2 (z -6.6; both 1079, only derived 34, only fixed 115)
    d=3, CZ leakage x10: 0.161 leakage events and 0.26 heralds per shot (57% leaked); true heralds per shot 0.1489 sampled, 0.1490 from the model;
        model: 885 (bit, edge) entries, at most 0.017 of a herald unexplained by the 8-round look-back
-       exact     : failures of 100000: 1835 without heralds, 1609 fixed (-12%), 1521 derived (-17%); eps 1.334e-03 / 1.167e-03 / 1.102e-03
+       exact     : failures of 100000: 1835 without heralds, 1609 fixed (-12%), 1522 derived (-17%); eps 1.334e-03 / 1.167e-03 / 1.103e-03
                    paired (identical syndromes on 100.00% of shots): fixed - none -226 +/- 26.2 (z -8.6; both 1378, only fixed 231, only none 457);
-                   derived - none -314 +/- 26.2 (z -12.0; both 1335, only derived 186, only none 500);
-                   derived - fixed -88 +/- 14.4 (z -6.1; both 1461, only derived 60, only fixed 148)
+                   derived - none -313 +/- 26.2 (z -11.9; both 1335, only derived 187, only none 500);
+                   derived - fixed -87 +/- 14.5 (z -6.0; both 1461, only derived 61, only fixed 148)
        union-find: failures of 100000: 1951 without heralds, 1634 fixed (-16%), 1543 derived (-21%); eps 1.419e-03 / 1.185e-03 / 1.118e-03
                    paired (identical syndromes on 100.00% of shots): fixed - none -317 +/- 28.1 (z -11.3; both 1398, only fixed 236, only none 553);
-                   derived - none -408 +/- 28.1 (z -14.5; both 1352, only derived 191, only none 599);
-                   derived - fixed -91 +/- 14.4 (z -6.3; both 1485, only derived 58, only fixed 149)
+                   derived - none -408 +/- 28.2 (z -14.5; both 1350, only derived 193, only none 601);
+                   derived - fixed -91 +/- 14.5 (z -6.3; both 1484, only derived 59, only fixed 150)
    d=5, CZ leakage x1 : 0.058 leakage events and 0.39 heralds per shot (14% leaked); true heralds per shot 0.0529 sampled, 0.0522 from the model;
-       model: 3760 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
+       model: 3754 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 225 without heralds, 226 fixed (+0%), 207 derived (-8%); eps 1.611e-04 / 1.618e-04 / 1.481e-04
                    paired (identical syndromes on 100.00% of shots): fixed - none +1 +/- 7.0 (z +0.1; both 201, only fixed 25, only none 24);
                    derived - none -18 +/- 5.7 (z -3.2; both 200, only derived 7, only none 25);
@@ -37,7 +37,7 @@ s = sqrt(failures of A + failures of B).
                    derived - none -19 +/- 5.6 (z -3.4; both 219, only derived 6, only none 25);
                    derived - fixed -22 +/- 6.0 (z -3.7; both 218, only derived 7, only fixed 29)
        example, round 7, Z-type measure qubit (bit 177): P(leaked at readout) 2.36e-04, so a herald is true with probability 0.183; 12 edges, the likeliest:
-           its measurement edge P(fault | leaked) 0.976: p 9.5e-03 -> 0.185, weight 4.65 -> 1.49 (fixed rule: 0.00)
+           its measurement edge P(fault | leaked) 1.000: p 9.5e-03 -> 0.189, weight 4.65 -> 1.46 (fixed rule: 0.00)
            another edge         P(fault | leaked) 0.245: p 4.1e-03 -> 0.049, weight 5.50 -> 2.98 (fixed rule: 2.20)
            another edge         P(fault | leaked) 0.125: p 1.4e-03 -> 0.024, weight 6.54 -> 3.69 (fixed rule: 2.61)
            another edge         P(fault | leaked) 0.078: p 2.1e-03 -> 0.016, weight 6.17 -> 4.10 (fixed rule: 2.47)
@@ -46,10 +46,10 @@ s = sqrt(failures of A + failures of B).
            another edge         P(fault | leaked) 0.387: p 3.8e-03 -> 0.068, weight 5.56 -> 2.62 (fixed rule: 2.23)
            another edge         P(fault | leaked) 0.278: p 1.5e-03 -> 0.047, weight 6.52 -> 3.00 (fixed rule: 2.61)
            another edge         P(fault | leaked) 0.170: p 1.4e-03 -> 0.029, weight 6.58 -> 3.49 (fixed rule: 2.63)
-           another edge         P(fault | leaked) 0.063: p 3.6e-03 -> 0.014, weight 5.63 -> 4.25 (fixed rule: 2.25)
+           another edge         P(fault | leaked) 0.063: p 3.6e-03 -> 0.014, weight 5.63 -> 4.26 (fixed rule: 2.25)
            another edge         P(fault | leaked) 0.014: p 9.4e-03 -> 0.012, weight 4.65 -> 4.43 (fixed rule: 4.65)
    d=5, CZ leakage x10: 0.555 leakage events and 0.85 heralds per shot (61% leaked); true heralds per shot 0.5131 sampled, 0.5128 from the model;
-       model: 3385 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back
+       model: 3383 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back
        exact     : failures of 100000: 603 without heralds, 416 fixed (-31%), 386 derived (-36%); eps 4.331e-04 / 2.983e-04 / 2.767e-04
                    paired (identical syndromes on 100.00% of shots): fixed - none -187 +/- 17.3 (z -10.8; both 360, only fixed 56, only none 243);
                    derived - none -217 +/- 17.7 (z -12.2; both 337, only derived 49, only none 266);
@@ -59,7 +59,7 @@ s = sqrt(failures of A + failures of B).
                    derived - none -214 +/- 18.4 (z -11.6; both 361, only derived 63, only none 277);
                    derived - fixed -21 +/- 9.6 (z -2.2; both 388, only derived 36, only fixed 57)
        example, round 7, Z-type measure qubit (bit 177): P(leaked at readout) 2.33e-03, so a herald is true with probability 0.689; 12 edges, the likeliest:
-           its measurement edge P(fault | leaked) 0.978: p 9.5e-03 -> 0.671, weight 4.65 -> 0.71 (applied) (fixed rule: 0.00)
+           its measurement edge P(fault | leaked) 1.000: p 9.5e-03 -> 0.685, weight 4.65 -> 0.78 (applied) (fixed rule: 0.00)
            another edge         P(fault | leaked) 0.248: p 4.1e-03 -> 0.173, weight 5.50 -> 1.56 (fixed rule: 2.20)
            another edge         P(fault | leaked) 0.127: p 1.4e-03 -> 0.088, weight 6.54 -> 2.33 (fixed rule: 2.61)
            another edge         P(fault | leaked) 0.078: p 2.1e-03 -> 0.056, weight 6.17 -> 2.83 (fixed rule: 2.47)
@@ -68,10 +68,10 @@ s = sqrt(failures of A + failures of B).
            another edge         P(fault | leaked) 0.388: p 3.8e-03 -> 0.259, weight 5.56 -> 1.05 (fixed rule: 2.23)
            another edge         P(fault | leaked) 0.278: p 1.5e-03 -> 0.185, weight 6.52 -> 1.48 (fixed rule: 2.61)
            another edge         P(fault | leaked) 0.169: p 1.4e-03 -> 0.113, weight 6.58 -> 2.06 (fixed rule: 2.63)
-           another edge         P(fault | leaked) 0.062: p 3.6e-03 -> 0.044, weight 5.63 -> 3.07 (fixed rule: 2.25)
+           another edge         P(fault | leaked) 0.061: p 3.6e-03 -> 0.044, weight 5.63 -> 3.08 (fixed rule: 2.25)
            another edge         P(fault | leaked) 0.013: p 9.4e-03 -> 0.018, weight 4.65 -> 4.02 (fixed rule: 4.65)
    d=7, CZ leakage x1 : 0.121 leakage events and 0.79 heralds per shot (14% leaked); true heralds per shot 0.1106 sampled, 0.1109 from the model;
-       model: 8214 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
+       model: 8201 (bit, edge) entries, at most 0.020 of a herald unexplained by the 8-round look-back
        exact     : failures of 200000: 72 without heralds, 65 fixed (-10%), 65 derived (-10%); eps 2.572e-05 / 2.322e-05 / 2.322e-05
                    paired (identical syndromes on 100.00% of shots): fixed - none -7 +/- 3.6 (z -1.9; both 62, only fixed 3, only none 10);
                    derived - none -7 +/- 3.3 (z -2.1; both 63, only derived 2, only none 9);
@@ -81,15 +81,15 @@ s = sqrt(failures of A + failures of B).
                    derived - none -11 +/- 3.6 (z -3.1; both 64, only derived 1, only none 12);
                    derived - fixed +0 +/- 2.4 (z +0.0; both 62, only derived 3, only fixed 3)
    d=7, CZ leakage x10: 1.183 leakage events and 1.76 heralds per shot (62% leaked); true heralds per shot 1.0908 sampled, 1.0910 from the model;
-       model: 7442 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back
-       exact     : failures of 200000: 375 without heralds, 227 fixed (-39%), 199 derived (-47%); eps 1.342e-04 / 8.116e-05 / 7.114e-05
+       model: 7436 (bit, edge) entries, at most 0.018 of a herald unexplained by the 8-round look-back
+       exact     : failures of 200000: 375 without heralds, 227 fixed (-39%), 198 derived (-47%); eps 1.342e-04 / 8.116e-05 / 7.078e-05
                    paired (identical syndromes on 100.00% of shots): fixed - none -148 +/- 14.8 (z -10.0; both 192, only fixed 35, only none 183);
-                   derived - none -176 +/- 15.4 (z -11.4; both 168, only derived 31, only none 207);
-                   derived - fixed -28 +/- 8.2 (z -3.4; both 179, only derived 20, only fixed 48)
-       union-find: failures of 200000: 380 without heralds, 235 fixed (-38%), 209 derived (-45%); eps 1.360e-04 / 8.402e-05 / 7.472e-05
+                   derived - none -177 +/- 15.5 (z -11.4; both 167, only derived 31, only none 208);
+                   derived - fixed -29 +/- 8.3 (z -3.5; both 178, only derived 20, only fixed 49)
+       union-find: failures of 200000: 380 without heralds, 235 fixed (-38%), 210 derived (-45%); eps 1.360e-04 / 8.402e-05 / 7.507e-05
                    paired (identical syndromes on 100.00% of shots): fixed - none -145 +/- 15.5 (z -9.4; both 188, only fixed 47, only none 192);
-                   derived - none -171 +/- 15.8 (z -10.8; both 170, only derived 39, only none 210);
-                   derived - fixed -26 +/- 8.2 (z -3.2; both 188, only derived 21, only fixed 47)
+                   derived - none -170 +/- 15.7 (z -10.8; both 171, only derived 39, only none 209);
+                   derived - fixed -25 +/- 8.2 (z -3.1; both 189, only derived 21, only fixed 46)
 
 2. Data-qubit leakage heralding (derived weights)
    schemes: LRR = leakage-removing reset alone (Gamma-1); +DQLR = data-qubit leakage removal that dumps the leakage; +DQLR-herald = the
@@ -114,21 +114,21 @@ s = sqrt(failures of A + failures of B).
      x1  +DQLR-herald: round 768 ns, leaked data 7.6e-06 meas 1.0e-04, 0.39 heralds per shot (14% leaked; true 0.0532 sampled, 0.0535 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 272 without heralds (eps 1.948e-04), 257 with (eps 1.840e-04): -6%
-                     paired (identical syndromes on 100.00% of shots): with - without -15 +/- 4.6 (z -3.3; both 254, only with 3, only without 18)
-         union-find: failures of 100000: 288 without heralds (eps 2.063e-04), 274 with (eps 1.962e-04): -5%
-                     paired (identical syndromes on 100.00% of shots): with - without -14 +/- 4.7 (z -3.0; both 270, only with 4, only without 18)
+                     paired (identical syndromes on 100.00% of shots): with - without -15 +/- 4.8 (z -3.1; both 253, only with 4, only without 19)
+         union-find: failures of 100000: 288 without heralds (eps 2.063e-04), 275 with (eps 1.969e-04): -5%
+                     paired (identical syndromes on 100.00% of shots): with - without -13 +/- 4.8 (z -2.7; both 270, only with 5, only without 18)
          exact     : identical syndromes on 99.6% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +5 +/- 3.0 (z +1.7; both 265, only +DQLR-herald 7, only +DQLR 2); +DQLR - LRR +37 +/- 22.3 (z +1.7, unpaired)
                      with heralds:    +DQLR-herald - +DQLR +0 +/- 2.4 (z +0.0; both 254, only +DQLR-herald 3, only +DQLR 3); +DQLR - LRR +33 +/- 21.9 (z +1.5, unpaired)
          union-find: identical syndromes on 99.6% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +2 +/- 3.2 (z +0.6; both 282, only +DQLR-herald 6, only +DQLR 4); +DQLR - LRR +44 +/- 23.0 (z +1.9, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR -3 +/- 3.0 (z -1.0; both 271, only +DQLR-herald 3, only +DQLR 6); +DQLR - LRR +45 +/- 22.6 (z +2.0, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR -2 +/- 2.8 (z -0.7; both 272, only +DQLR-herald 3, only +DQLR 5); +DQLR - LRR +45 +/- 22.6 (z +2.0, unpaired)
      x10 LRR         : round 738 ns, leaked data 3.7e-04 meas 9.5e-04, 0.85 heralds per shot (60% leaked; true 0.5108 sampled, 0.5128 model);
                         at most 0.018 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 594 without heralds (eps 4.266e-04), 418 with (eps 2.997e-04): -30%
                      paired (identical syndromes on 100.00% of shots): with - without -176 +/- 18.0 (z -9.8; both 344, only with 74, only without 250)
-         union-find: failures of 100000: 631 without heralds (eps 4.534e-04), 437 with (eps 3.134e-04): -31%
-                     paired (identical syndromes on 100.00% of shots): with - without -194 +/- 18.3 (z -10.6; both 367, only with 70, only without 264)
+         union-find: failures of 100000: 631 without heralds (eps 4.534e-04), 436 with (eps 3.127e-04): -31%
+                     paired (identical syndromes on 100.00% of shots): with - without -195 +/- 18.3 (z -10.7; both 366, only with 70, only without 265)
      x10 +DQLR       : round 768 ns, leaked data 5.3e-05 meas 8.9e-04, 0.83 heralds per shot (60% leaked; true 0.4976 sampled, 0.4956 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 632 without heralds (eps 4.541e-04), 405 with (eps 2.904e-04): -36%
@@ -137,23 +137,23 @@ s = sqrt(failures of A + failures of B).
                      paired (identical syndromes on 100.00% of shots): with - without -241 +/- 18.2 (z -13.2; both 393, only with 46, only without 287)
      x10 +DQLR-herald: round 768 ns, leaked data 6.3e-05 meas 9.8e-04, 0.86 heralds per shot (61% leaked; true 0.5256 sampled, 0.5236 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 676 without heralds (eps 4.859e-04), 434 with (eps 3.113e-04): -36%
-                     paired (identical syndromes on 100.00% of shots): with - without -242 +/- 18.9 (z -12.8; both 377, only with 57, only without 299)
-         union-find: failures of 100000: 714 without heralds (eps 5.134e-04), 466 with (eps 3.343e-04): -35%
-                     paired (identical syndromes on 100.00% of shots): with - without -248 +/- 19.6 (z -12.6; both 397, only with 69, only without 317)
+         exact     : failures of 100000: 676 without heralds (eps 4.859e-04), 436 with (eps 3.127e-04): -36%
+                     paired (identical syndromes on 100.00% of shots): with - without -240 +/- 18.8 (z -12.8; both 380, only with 56, only without 296)
+         union-find: failures of 100000: 714 without heralds (eps 5.134e-04), 470 with (eps 3.372e-04): -34%
+                     paired (identical syndromes on 100.00% of shots): with - without -244 +/- 19.5 (z -12.5; both 401, only with 69, only without 313)
          exact     : identical syndromes on 97.1% of shots for +DQLR-herald and +DQLR, 0.11% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +44 +/- 10.2 (z +4.3; both 602, only +DQLR-herald 74, only +DQLR 30); +DQLR - LRR +38 +/- 35.0 (z +1.1, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +29 +/- 9.5 (z +3.0; both 374, only +DQLR-herald 60, only +DQLR 31); +DQLR - LRR -13 +/- 28.7 (z -0.5, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +31 +/- 9.5 (z +3.2; both 375, only +DQLR-herald 61, only +DQLR 30); +DQLR - LRR -13 +/- 28.7 (z -0.5, unpaired)
          union-find: identical syndromes on 97.1% of shots for +DQLR-herald and +DQLR, 0.11% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +34 +/- 10.2 (z +3.3; both 645, only +DQLR-herald 69, only +DQLR 35); +DQLR - LRR +49 +/- 36.2 (z +1.4, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +27 +/- 9.9 (z +2.7; both 403, only +DQLR-herald 63, only +DQLR 36); +DQLR - LRR +2 +/- 29.6 (z +0.1, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +31 +/- 9.9 (z +3.1; both 405, only +DQLR-herald 65, only +DQLR 34); +DQLR - LRR +3 +/- 29.6 (z +0.1, unpaired)
    d=5, stress: the data qubit is the leaking partner of every CZ
      x1  LRR         : round 738 ns, leaked data 6.0e-04 meas 5.8e-05, 0.37 heralds per shot (8% leaked; true 0.0311 sampled, 0.0314 model);
                         at most 0.232 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 302 without heralds (eps 2.163e-04), 282 with (eps 2.020e-04): -7%
                      paired (identical syndromes on 100.00% of shots): with - without -20 +/- 6.5 (z -3.1; both 271, only with 11, only without 31)
-         union-find: failures of 100000: 304 without heralds (eps 2.178e-04), 294 with (eps 2.106e-04): -3%
-                     paired (identical syndromes on 100.00% of shots): with - without -10 +/- 6.6 (z -1.5; both 277, only with 17, only without 27)
+         union-find: failures of 100000: 304 without heralds (eps 2.178e-04), 291 with (eps 2.084e-04): -4%
+                     paired (identical syndromes on 100.00% of shots): with - without -13 +/- 6.6 (z -2.0; both 276, only with 15, only without 28)
      x1  +DQLR       : round 768 ns, leaked data 8.7e-05 meas 6.0e-06, 0.34 heralds per shot (1% leaked; true 0.0036 sampled, 0.0037 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 254 without heralds (eps 1.819e-04), 253 with (eps 1.811e-04): -0%
@@ -162,40 +162,40 @@ s = sqrt(failures of A + failures of B).
                      paired (identical syndromes on 100.00% of shots): with - without -1 +/- 1.0 (z -1.0; both 271, only with 0, only without 1)
      x1  +DQLR-herald: round 768 ns, leaked data 1.0e-04 meas 1.6e-04, 0.38 heralds per shot (13% leaked; true 0.0491 sampled, 0.0490 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 314 without heralds (eps 2.249e-04), 281 with (eps 2.012e-04): -11%
-                     paired (identical syndromes on 100.00% of shots): with - without -33 +/- 7.9 (z -4.2; both 266, only with 15, only without 48)
-         union-find: failures of 100000: 332 without heralds (eps 2.379e-04), 298 with (eps 2.134e-04): -10%
-                     paired (identical syndromes on 100.00% of shots): with - without -34 +/- 7.6 (z -4.5; both 286, only with 12, only without 46)
+         exact     : failures of 100000: 314 without heralds (eps 2.249e-04), 280 with (eps 2.005e-04): -11%
+                     paired (identical syndromes on 100.00% of shots): with - without -34 +/- 8.0 (z -4.2; both 265, only with 15, only without 49)
+         union-find: failures of 100000: 332 without heralds (eps 2.379e-04), 299 with (eps 2.142e-04): -10%
+                     paired (identical syndromes on 100.00% of shots): with - without -33 +/- 7.7 (z -4.3; both 286, only with 13, only without 46)
          exact     : identical syndromes on 95.4% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +60 +/- 9.5 (z +6.3; both 239, only +DQLR-herald 75, only +DQLR 15); +DQLR - LRR -48 +/- 23.6 (z -2.0, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +28 +/- 8.1 (z +3.4; both 234, only +DQLR-herald 47, only +DQLR 19); +DQLR - LRR -29 +/- 23.1 (z -1.3, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +27 +/- 8.1 (z +3.3; both 234, only +DQLR-herald 46, only +DQLR 19); +DQLR - LRR -29 +/- 23.1 (z -1.3, unpaired)
          union-find: identical syndromes on 95.4% of shots for +DQLR-herald and +DQLR, 0.25% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +60 +/- 9.5 (z +6.3; both 257, only +DQLR-herald 75, only +DQLR 15); +DQLR - LRR -32 +/- 24.0 (z -1.3, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +27 +/- 7.8 (z +3.5; both 254, only +DQLR-herald 44, only +DQLR 17); +DQLR - LRR -23 +/- 23.8 (z -1.0, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +28 +/- 7.9 (z +3.6; both 254, only +DQLR-herald 45, only +DQLR 17); +DQLR - LRR -20 +/- 23.7 (z -0.8, unpaired)
      x10 LRR         : round 738 ns, leaked data 5.9e-03 meas 5.7e-04, 0.64 heralds per shot (47% leaked; true 0.3030 sampled, 0.3049 model);
                         at most 0.238 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 1734 without heralds (eps 1.259e-03), 1239 with (eps 8.953e-04): -29%
-                     paired (identical syndromes on 100.00% of shots): with - without -495 +/- 28.8 (z -17.2; both 1071, only with 168, only without 663)
-         union-find: failures of 100000: 1712 without heralds (eps 1.243e-03), 1267 with (eps 9.158e-04): -26%
-                     paired (identical syndromes on 100.00% of shots): with - without -445 +/- 28.5 (z -15.6; both 1083, only with 184, only without 629)
+         exact     : failures of 100000: 1734 without heralds (eps 1.259e-03), 1240 with (eps 8.961e-04): -28%
+                     paired (identical syndromes on 100.00% of shots): with - without -494 +/- 29.1 (z -17.0; both 1063, only with 177, only without 671)
+         union-find: failures of 100000: 1712 without heralds (eps 1.243e-03), 1272 with (eps 9.195e-04): -26%
+                     paired (identical syndromes on 100.00% of shots): with - without -440 +/- 28.8 (z -15.3; both 1078, only with 194, only without 634)
      x10 +DQLR       : round 768 ns, leaked data 8.7e-04 meas 5.2e-05, 0.37 heralds per shot (9% leaked; true 0.0314 sampled, 0.0313 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 458 without heralds (eps 3.285e-04), 458 with (eps 3.285e-04): +0%
-                     paired (identical syndromes on 100.00% of shots): with - without +0 +/- 4.5 (z +0.0; both 448, only with 10, only without 10)
-         union-find: failures of 100000: 484 without heralds (eps 3.473e-04), 483 with (eps 3.466e-04): -0%
-                     paired (identical syndromes on 100.00% of shots): with - without -1 +/- 4.6 (z -0.2; both 473, only with 10, only without 11)
+         exact     : failures of 100000: 458 without heralds (eps 3.285e-04), 459 with (eps 3.293e-04): +0%
+                     paired (identical syndromes on 100.00% of shots): with - without +1 +/- 4.4 (z +0.2; both 449, only with 10, only without 9)
+         union-find: failures of 100000: 484 without heralds (eps 3.473e-04), 484 with (eps 3.473e-04): +0%
+                     paired (identical syndromes on 100.00% of shots): with - without +0 +/- 4.5 (z +0.0; both 474, only with 10, only without 10)
      x10 +DQLR-herald: round 768 ns, leaked data 1.0e-03 meas 1.6e-03, 0.82 heralds per shot (59% leaked; true 0.4811 sampled, 0.4784 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 1124 without heralds (eps 8.114e-04), 609 with (eps 4.375e-04): -46%
-                     paired (identical syndromes on 100.00% of shots): with - without -515 +/- 27.7 (z -18.6; both 482, only with 127, only without 642)
-         union-find: failures of 100000: 1165 without heralds (eps 8.413e-04), 637 with (eps 4.577e-04): -45%
-                     paired (identical syndromes on 100.00% of shots): with - without -528 +/- 28.4 (z -18.6; both 498, only with 139, only without 667)
+         exact     : failures of 100000: 1124 without heralds (eps 8.114e-04), 611 with (eps 4.389e-04): -46%
+                     paired (identical syndromes on 100.00% of shots): with - without -513 +/- 27.8 (z -18.4; both 480, only with 131, only without 644)
+         union-find: failures of 100000: 1165 without heralds (eps 8.413e-04), 639 with (eps 4.592e-04): -45%
+                     paired (identical syndromes on 100.00% of shots): with - without -526 +/- 28.5 (z -18.5; both 496, only with 143, only without 669)
          exact     : identical syndromes on 62.5% of shots for +DQLR-herald and +DQLR, 0.10% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +666 +/- 32.3 (z +20.6; both 269, only +DQLR-herald 855, only +DQLR 189); +DQLR - LRR -1276 +/- 46.8 (z -27.3, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +151 +/- 24.2 (z +6.2; both 241, only +DQLR-herald 368, only +DQLR 217); +DQLR - LRR -781 +/- 41.2 (z -19.0, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +152 +/- 24.3 (z +6.3; both 240, only +DQLR-herald 371, only +DQLR 219); +DQLR - LRR -781 +/- 41.2 (z -18.9, unpaired)
          union-find: identical syndromes on 62.5% of shots for +DQLR-herald and +DQLR, 0.10% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +681 +/- 33.0 (z +20.7; both 281, only +DQLR-herald 884, only +DQLR 203); +DQLR - LRR -1228 +/- 46.9 (z -26.2, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +154 +/- 24.9 (z +6.2; both 249, only +DQLR-herald 388, only +DQLR 234); +DQLR - LRR -784 +/- 41.8 (z -18.7, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +155 +/- 25.0 (z +6.2; both 249, only +DQLR-herald 390, only +DQLR 235); +DQLR - LRR -788 +/- 41.9 (z -18.8, unpaired)
    d=7, Gamma-1 as designed (the measure qubit is the leaking partner of every CZ; data qubits leak by transport only)
      x1  LRR         : round 746 ns, leaked data 4.6e-05 meas 1.0e-04, 0.78 heralds per shot (14% leaked; true 0.1103 sampled, 0.1109 model);
                         at most 0.020 of a herald unexplained by the 8-round look-back
@@ -222,11 +222,11 @@ s = sqrt(failures of A + failures of B).
                      paired (identical syndromes on 100.00% of shots): with - without -67 +/- 10.2 (z -6.5; both 51, only with 19, only without 86)
      x10 +DQLR-herald: round 776 ns, leaked data 7.0e-05 meas 1.0e-03, 1.78 heralds per shot (62% leaked; true 1.1103 sampled, 1.1140 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 168 without heralds (eps 1.202e-04), 96 with (eps 6.863e-05): -43%
-                     paired (identical syndromes on 100.00% of shots): with - without -72 +/- 10.8 (z -6.7; both 74, only with 22, only without 94)
+         exact     : failures of 100000: 168 without heralds (eps 1.202e-04), 95 with (eps 6.792e-05): -43%
+                     paired (identical syndromes on 100.00% of shots): with - without -73 +/- 10.8 (z -6.7; both 73, only with 22, only without 95)
          exact     : identical syndromes on 93.6% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +31 +/- 7.9 (z +3.9; both 121, only +DQLR-herald 47, only +DQLR 16); +DQLR - LRR -45 +/- 17.9 (z -2.5, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +26 +/- 6.3 (z +4.1; both 63, only +DQLR-herald 33, only +DQLR 7); +DQLR - LRR -24 +/- 12.8 (z -1.9, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +25 +/- 6.2 (z +4.0; both 63, only +DQLR-herald 32, only +DQLR 7); +DQLR - LRR -24 +/- 12.8 (z -1.9, unpaired)
    d=7, stress: the data qubit is the leaking partner of every CZ
      x1  LRR         : round 746 ns, leaked data 6.4e-04 meas 6.4e-05, 0.74 heralds per shot (9% leaked; true 0.0672 sampled, 0.0682 model);
                         at most 0.232 of a herald unexplained by the 8-round look-back
@@ -238,15 +238,15 @@ s = sqrt(failures of A + failures of B).
                      paired (identical syndromes on 100.00% of shots): with - without +0 +/- 0.0 (z +0.0; both 45, only with 0, only without 0)
      x1  +DQLR-herald: round 776 ns, leaked data 1.1e-04 meas 1.7e-04, 0.77 heralds per shot (13% leaked; true 0.1028 sampled, 0.1040 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 52 without heralds (eps 3.716e-05), 39 with (eps 2.787e-05): -25%
-                     paired (identical syndromes on 100.00% of shots): with - without -13 +/- 3.9 (z -3.4; both 38, only with 1, only without 14)
+         exact     : failures of 100000: 52 without heralds (eps 3.716e-05), 40 with (eps 2.858e-05): -23%
+                     paired (identical syndromes on 100.00% of shots): with - without -12 +/- 3.7 (z -3.2; both 39, only with 1, only without 13)
          exact     : identical syndromes on 90.4% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +7 +/- 5.6 (z +1.3; both 33, only +DQLR-herald 19, only +DQLR 12); +DQLR - LRR -38 +/- 11.3 (z -3.4, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR -6 +/- 4.5 (z -1.3; both 32, only +DQLR-herald 7, only +DQLR 13); +DQLR - LRR -25 +/- 10.7 (z -2.3, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR -5 +/- 4.6 (z -1.1; both 32, only +DQLR-herald 8, only +DQLR 13); +DQLR - LRR -25 +/- 10.7 (z -2.3, unpaired)
      x10 LRR         : round 746 ns, leaked data 6.2e-03 meas 6.2e-04, 1.33 heralds per shot (49% leaked; true 0.6573 sampled, 0.6641 model);
                         at most 0.238 of a herald unexplained by the 8-round look-back
-         exact     : failures of 100000: 851 without heralds (eps 6.127e-04), 545 with (eps 3.913e-04): -36%
-                     paired (identical syndromes on 100.00% of shots): with - without -306 +/- 22.1 (z -13.8; both 453, only with 92, only without 398)
+         exact     : failures of 100000: 851 without heralds (eps 6.127e-04), 553 with (eps 3.970e-04): -35%
+                     paired (identical syndromes on 100.00% of shots): with - without -298 +/- 22.3 (z -13.4; both 453, only with 100, only without 398)
      x10 +DQLR       : round 776 ns, leaked data 9.4e-04 meas 5.8e-05, 0.74 heralds per shot (9% leaked; true 0.0699 sampled, 0.0704 model);
                         at most 0.001 of a herald unexplained by the 8-round look-back
          exact     : failures of 100000: 94 without heralds (eps 6.720e-05), 94 with (eps 6.720e-05): +0%
@@ -257,7 +257,7 @@ s = sqrt(failures of A + failures of B).
                      paired (identical syndromes on 100.00% of shots): with - without -210 +/- 17.3 (z -12.2; both 102, only with 44, only without 254)
          exact     : identical syndromes on 36.6% of shots for +DQLR-herald and +DQLR, 0.00% for +DQLR and LRR
                      without heralds: +DQLR-herald - +DQLR +262 +/- 20.2 (z +12.9; both 20, only +DQLR-herald 336, only +DQLR 74); +DQLR - LRR -757 +/- 30.7 (z -24.6, unpaired)
-                     with heralds:    +DQLR-herald - +DQLR +52 +/- 14.2 (z +3.7; both 19, only +DQLR-herald 127, only +DQLR 75); +DQLR - LRR -451 +/- 25.3 (z -17.8, unpaired)
+                     with heralds:    +DQLR-herald - +DQLR +52 +/- 14.1 (z +3.7; both 20, only +DQLR-herald 126, only +DQLR 74); +DQLR - LRR -459 +/- 25.4 (z -18.0, unpaired)
 
 3. Operation counts of the streaming union-find decoder, 50 rounds, memory-Z, 50000 shots (seed 601, the seed of decoder_study section 5;
    CZ model version 4: the syndromes are that section's only if it was made with the same version)
@@ -469,4 +469,4 @@ s = sqrt(failures of A + failures of B).
          P+pre cycles per committed round: 5.4 / 20.8 / 44.2 / 127.8 (mean = 3% of the round; 0.000% of windows over their budget)
                latency in rounds, mean / 99.9th / max: one shot 0.30 / 2.7 / 7.7; continuous stream 0.30 / 2.7 / 7.7, its last quarter 0.30 / 2.6 / 7.0
 
-study complete in 5902 s
+study complete in 5627 s

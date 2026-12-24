@@ -30,13 +30,18 @@ jobs:
     if: github.event_name != 'schedule'
     name: ${{ matrix.compiler }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # ctest runs one test at a time here. On main 21dd8fe (run 51565838671) the clang job
+    # 159372164332 passed tests 1-182 and hit the 60-minute cap 2m35s into gate_lines_measure,
+    # with no test failure. 90 minutes leaves room for a slow runner.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         compiler: [gcc, clang]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -100,6 +105,8 @@ jobs:
         compiler: [gcc, clang]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -170,6 +177,8 @@ jobs:
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -240,6 +249,8 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -300,11 +311,25 @@ jobs:
           #   parallel_windows: the Phase Gamma group (about 47 s in Release). On
           #     adac29f the coverage job's Test step timed it out at the 600 s cap
           #     (run 49171007403, job 151261605454). Same exclusion as streaming_uf.
+          #   coverage_slow_tail: the six slowest tests still in the coverage run. The job's
+          #     ctest ran one test at a time on CI even with -j$(nproc) (see the Test step), so
+          #     on a slow runner the Test step alone took ~57 min and the 60-minute job cap
+          #     cancelled it (#94 ecdcb2f run 49994058923, #97 7090098). On #94 these six took
+          #     1415 s of the 3429 s of test time: coupler_and_flux 336 s, designs_v04 268 s,
+          #     leakage_frame 213 s, flux_line 206 s, flux_predistortion 198 s, stream_ops 194 s.
+          #     They still run in the gcc, clang and werror jobs and in sanitizers-nightly
+          #     (all `ctest -LE smoke`), and in the PR asan+ubsan jobs (`ctest -LE 'smoke|slow'`);
+          #     none of them is labelled smoke or slow.
           #   cz_spectator_followups: the #85 spectator follow-ups (about 17 s in Release,
-          #     single-threaded pulse propagation); at -O0 --coverage its first section
+          #     g++ 14.2, 8 threads); at -O0 --coverage its first section
           #     alone took over 400 s locally, so it would hit the 600 s cap. The PR
           #     sanitizer jobs still run it (reduced mode).
-          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups)$"
+          #   cz_simultaneous: two CZs in one register (q36 item 5), heavier than
+          #     cz_spectator_followups in Release. Same exclusion, same reduced mode.
+          #   leak_prior: the leakage-prior group (about 1 min in Release on 4 threads,
+          #     about 160 CPU seconds, the same kind of Monte Carlo as herald_weights and
+          #     dqlr_herald), excluded with them. The sanitizer jobs run it.
+          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups|cz_simultaneous|leak_prior|coupler_and_flux|designs_v04|leakage_frame|flux_line|flux_predistortion|stream_ops)$"
         run: |
           # Per-test TIMEOUT properties beat `ctest --timeout`, so rewrite them to the
           # 600 s cap. parallel_windows is in COVERAGE_EXCLUDE: it exceeded this cap at -O0.
@@ -322,8 +347,17 @@ jobs:
           PY
           echo "excluded: label smoke|slow; -E $COVERAGE_EXCLUDE"
           ctest -N -LE 'smoke|slow' -E "$COVERAGE_EXCLUDE" | tail -1
-          ctest -LE 'smoke|slow' -E "$COVERAGE_EXCLUDE" \
-            -j"$(nproc)" --output-on-failure --timeout 600
+          # Why ctest ran one test at a time on #94, #95, #96 and #97 although this line passed
+          # -j$(nproc): GNU nproc honours OMP_NUM_THREADS, and this step sets OMP_NUM_THREADS=1,
+          # so $(nproc) is 1 (nproc --all gives the CPU count). The job stays serial on purpose:
+          # the coverage_slow_tail exclusions were sized for one test at a time, and running
+          # several coverage-instrumented tests at once has not been tried on CI. nproc --all
+          # would make it parallel; that is a separate change. The budget assumes one test at a
+          # time (see coverage_slow_tail).
+          jobs="$(nproc)"
+          echo "ctest parallel jobs requested: $jobs"
+          CTEST_PARALLEL_LEVEL="$jobs" ctest --parallel "$jobs" -LE 'smoke|slow' -E "$COVERAGE_EXCLUDE" \
+            --output-on-failure --timeout 600
 
       - name: Collect coverage
         if: always()
@@ -351,13 +385,14 @@ jobs:
             lcov --summary build/coverage.info --rc branch_coverage=1 --ignore-errors "$IGNORE"
             echo '```'
             echo
-            echo "Report only: gcc --coverage -O0, OMP_NUM_THREADS=1, ctest -j$(nproc), 600 s per-test cap."
+            echo "Report only: gcc --coverage -O0, OMP_NUM_THREADS=1, ctest --parallel 1 (one test at a time: nproc honours OMP_NUM_THREADS=1), 600 s per-test cap."
             echo
             echo "Excluded from coverage:"
             echo "- ctest labels \`smoke\` and \`slow\` (same as the PR sanitizer jobs; \`slow\` from #69)"
             echo "- gate_lines fixture cluster: gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1"
             echo "- fill-proof strip gates: gate_ground_strip, gate_strip_measure"
-            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows, cz_spectator_followups"
+            echo "- coverage_slow_tail (slowest tests left in the coverage run; still run in gcc, clang, werror, the PR asan+ubsan jobs and sanitizers-nightly): coupler_and_flux, designs_v04, leakage_frame, flux_line, flux_predistortion, stream_ops"
+            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows, cz_spectator_followups, cz_simultaneous, leak_prior"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
@@ -393,6 +428,8 @@ jobs:
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -454,6 +491,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install toolchain
         run: |
           # The ubuntu-24.04 image ships a packages.microsoft.com source that

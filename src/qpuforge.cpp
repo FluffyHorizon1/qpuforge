@@ -53,6 +53,7 @@ static const UsageBlock kUsageCommands[] = {
      "                [--leakage-removal lrr|dqlr|lrr+dqlr|none]\n"
      "                [--cache file] [--herald [--herald-fidelity F] [--herald-false P] [--herald-factor X]\n"
      "                [--herald-rule footprint|detector] [--herald-weights fixed|derived] [--dqlr-herald]]\n"
+     "                [--leak-prior]\n"
      "                [--bursts [--burst-rate Hz] [--burst-tau-ms T] [--burst-t1-us T]\n"
      "                [--burst-tphi-us T] [--veto [--veto-window R] [--veto-radius L] [--veto-false P] [--impact-p P]\n"
      "                [--burst-radius L]]]\n"
@@ -61,12 +62,15 @@ static const UsageBlock kUsageCommands[] = {
      "                injected per shot and detected by a sliding-window veto (residual floor, discard fraction);\n"
      "                --decoder legacy reproduces the pre-v0.4 decoder (greedy above 22 defects) on the same syndromes;\n"
      "                --decoder uf-stream: union-find over a sliding window of --window rounds (6), committing --commit (3);\n"
-     "                --decoder uf-parallel: parallel windows, each committing --commit rounds (3) with --buffer rounds (3)\n"
-     "                on both sides, and seams of --gap rounds (3) between them, decoded once their neighbours are done;\n"
+     "                --decoder uf-parallel: parallel windows, each committing --commit rounds with --buffer rounds on both\n"
+     "                sides, and seams of --gap rounds between them, decoded once their neighbours are done (each the code\n"
+     "                distance by default);\n"
      "                --herald: 3-state readout heralds leaked measure qubits; decoded with and without them, both by\n"
      "                the chosen decoder; --herald-weights derived takes the edge weights from the leakage model\n"
      "                instead of the fixed factors; --dqlr-herald (with --leakage-removal lrr+dqlr): the removal pulse\n"
-     "                leaves a data qubit's leakage on its measure qubit, whose next readout heralds it\n"},
+     "                leaves a data qubit's leakage on its measure qubit, whose next readout heralds it;\n"
+     "                --leak-prior adds the faults that leakage causes to the decoder's error model, for the runs with\n"
+     "                and without heralds and for the veto (the burst profile and --statevector are decoded without it)\n"},
     {"synth-chip",
      "  qpuforge synth-chip <chip.json> <data.json> [--seed S] [--shots N] [--rounds 5,15,25] [--z-only]\n"
      "                [--hidden-dephasing-us T] [--cache file]   virtual chip -> characterisation file (to test the chain)\n"},
@@ -83,15 +87,24 @@ static const UsageBlock kUsageCommands[] = {
     {"surgery",
      "  qpuforge surgery [--op zz|xx|cnot] [--d 3,5] [--input 00|01|++|+-|..] [--readout Z|X] [--chip beta1|alpha1_v11]\n"
      "                [--shots N] [--seed S] [--merge-rounds R] [--pre R] [--post R] [--samples N] [--cache file]\n"
-     "                [--gap G] [--decoder separate|joint|uf|joint-uf|correlated|all]\n"
+     "                [--gap G] [--shift S | --bus DEPTH] [--decoder separate|joint|uf|joint-uf|correlated|correlated-uf|all]\n"
+     "                [--hints filtered|unfiltered]\n"
      "                (--readout: cnot only; --pre 0 merges from the first round; --merge-rounds 0 = d rounds;\n"
-     "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches)\n"
+     "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches;\n"
+     "                 --shift (zz, xx): patch B moved sideways by S (even) so that the route bends twice, through a\n"
+     "                 band --gap deep (>= 3); --bus (zz, xx): the patches side by side (zz) or stacked (xx), --gap\n"
+     "                 apart, merged through a bus DEPTH deep (>= 3) along them)\n"
      "                lattice surgery: logical ZZ / XX measurement between two patches or the three-patch CNOT;\n"
      "                noiseless tableau check of detectors and observables, then logical error per operation\n"
      "                (Pauli-frame Monte Carlo); --shots 0 runs the check only\n"
      "                --decoder: separate = one exact matching per observable (default); joint = one matching for all\n"
-     "                observables; uf, joint-uf = union-find; correlated = two passes using both detector types;\n"
-     "                all = every decoder on the same shots, with decode times\n"},
+     "                observables; uf, joint-uf = union-find; correlated = two passes using both detector types\n"
+     "                (union-find, then matching); correlated-uf = the same two passes, both union-find;\n"
+     "                all = every decoder on the same shots, with decode times\n"
+     "                --hints (two-pass decoders): which of the edges named by an edge of the first correction are made\n"
+     "                cheaper. filtered (default) = those with a fired detector at an end (all, where none has one), never\n"
+     "                two of them into the boundary or into one detector that did not fire, weighed against each other;\n"
+     "                unfiltered = every named edge, each on its own, as in results/surgery_study.txt\n"},
     {"materials",
      "  qpuforge materials apply <chip.json> <sidecar.json> --out <new-chip.json> [--loss-tangent]\n"
      "                writes a copy of the chip with the sidecar's accepted values and a materials_source block\n"
@@ -463,6 +476,10 @@ static Circuit make_circuit(const CircuitSpec& spec, const ChipDesign& D, const 
     native_layout = false;
     if (spec.kind.empty()) return load_qasm(spec.file);
     const int n = spec.n;
+    // one that cannot fit is refused before it is built (compile() would refuse it after)
+    const long long need = spec.kind == "xeb" ? 0 : (long long)n + (spec.kind == "bv");
+    if (need > (long long)D.qubits.size())
+        throw std::runtime_error("circuit needs " + std::to_string(need) + " qubits, chip has " + std::to_string(D.qubits.size()));
     if (spec.kind == "ghz") return ghz(n);
     if (spec.kind == "qft") return qft(n);
     if (spec.kind == "bv") {   // fixed pseudo-random secret, never all-zero
@@ -648,9 +665,12 @@ static int cmd_run(const Args& a) {
                 r.depth, r.duration_ns, r.n_cz, r.n_pulses, P.n_virtual_rz, r.n_swaps, r.n_sim);
     std::printf("  layout (logical->physical):");
     for (std::size_t l = 0; l < P.layout_initial.size(); ++l) std::printf(" %zu->Q%d", l, D.qubits[P.layout_initial[l]].id);
-    std::printf("\n  state fidelity  %.4f +- %.4f   (%d trajectories)\n", r.fidelity, r.fidelity_sem, o.trajectories);
-    if (r.shots) {
-        if (std::abs(r.xeb_ideal) > 0.05) {
+    if (r.dynamic) std::printf("\n  no state fidelity: the circuit resets a qubit or uses one again after its measurement\n");
+    else std::printf("\n  state fidelity  %.4f +- %.4f   (%d trajectories)\n", r.fidelity, r.fidelity_sem, o.trajectories);
+    if (r.shots && r.nclbits > 0) {
+        if (r.dynamic) {
+            std::printf("  %ld shots, one per trajectory\n", r.shots);
+        } else if (std::abs(r.xeb_ideal) > 0.05) {
             std::printf("  P(ideal most-likely outcome %s) = %.4f over %ld shots\n", r.ideal_top.c_str(), r.p_ideal_top, r.shots);
             std::printf("  linear XEB %.4f (normalised %.4f; ideal-circuit value %.3f)\n", r.xeb, r.xeb_norm, r.xeb_ideal);
         } else {
@@ -676,6 +696,7 @@ static int cmd_budget(const Args& a) {
     const auto C = make_circuit(spec, D, R, native);
     CompileOptions co; if (native) co.layout = "trivial";
     const auto P = compile(C, G, co);
+    if (P.dynamic) throw std::runtime_error("budget: no state fidelity to split up: the circuit resets a qubit or uses one again after its measurement");
     auto o = run_opts(a); o.shots_per_traj = 0;
     const auto base = noise_model(D, R);
     const auto all = run(P, base, o);
@@ -870,7 +891,7 @@ static int cmd_qec(const Args& a) {
             std::printf("  window %lld rounds, committing %lld per step\n", a.integer("--window", 6), a.integer("--commit", 3));
         if (dsel == "uf-parallel")
             std::printf("  first-layer windows commit %lld rounds with %lld-round buffers on both sides; seams of %lld rounds\n",
-                        a.integer("--commit", 3), a.integer("--buffer", 3), a.integer("--gap", 3));
+                        a.integer("--commit", D.surface_d), a.integer("--buffer", D.surface_d), a.integer("--gap", D.surface_d));
     }
     const bool herald = a.flag("--herald");
     if (herald) {
@@ -892,6 +913,17 @@ static int cmd_qec(const Args& a) {
         if (D.leakage.dqlr_transfer)
             std::printf("  DQLR with heralding: a data qubit's leakage is moved onto its measure qubit and heralded by that qubit's next readout\n");
     }
+    const bool leak_prior = a.flag("--leak-prior");
+    if (leak_prior) std::printf("leakage prior: the decoder's error model holds the faults that leakage causes%s\n", nm.leakage ? "" : " (leakage is not simulated: nothing to add)");
+    // The setup of the memory runs and of the veto. The prior is the blind one, for the runs with heralds too. With derived
+    // weights a herald replaces what the weights hold for its readout; the fixed factors multiply them. On Gamma-1 the
+    // herald-aware prior was no better; on another chip it can be (docs/design/leakage-prior.md).
+    auto make_setup = [&](int r, char basis) {
+        auto M = prepare_memory(D, R, nm, r, basis);
+        if (herald && fro.herald.derived) prepare_herald_model(M);
+        if (leak_prior) apply_leakage_prior(M);
+        return M;
+    };
     double best_T1 = 0, best_T2 = 0;
     for (const auto& q : R.q) { best_T1 = std::max(best_T1, q.T1_us); best_T2 = std::max(best_T2, q.T2_us); }
     for (char basis : bases) {
@@ -899,8 +931,7 @@ static int cmd_qec(const Args& a) {
         std::printf("  rounds   round_ns   detection   P_L                eps/round   defects/shot (max)   decode us/shot\n");
         std::vector<MemoryResult> all;
         for (int r : rounds) {
-            auto M = prepare_memory(D, R, nm, r, basis);
-            if (fro.herald.on && fro.herald.derived) prepare_herald_model(M);
+            const auto M = make_setup(r, basis);
             FrameRunOptions fr = fro;
             std::unique_ptr<StreamingUnionFind> stream;
             if (a.text("--decoder", "exact") == "uf-stream") {
@@ -908,7 +939,7 @@ static int cmd_qec(const Args& a) {
                                                               int(a.integer("--window", 6)), int(a.integer("--commit", 3)));
                 fr.stream = stream.get();
             } else if (a.text("--decoder", "exact") == "uf-parallel") {
-                const ParallelWindows pw{int(a.integer("--commit", 3)), int(a.integer("--buffer", 3)), int(a.integer("--gap", 3))};
+                const ParallelWindows pw{int(a.integer("--commit", D.surface_d)), int(a.integer("--buffer", D.surface_d)), int(a.integer("--gap", D.surface_d))};
                 stream = std::make_unique<StreamingUnionFind>(int(M.exp.detectors.size()), M.dem.edges, M.exp.detector_round, pw);
                 fr.stream = stream.get();
             }
@@ -918,6 +949,13 @@ static int cmd_qec(const Args& a) {
                         res.eps_per_round, res.mean_defects, res.max_defects, res.decode_us_per_shot);
             if (M.frame.leakage) std::printf("   leaked: data %.1e meas %.1e", res.leak_frac_data, res.leak_frac_meas);
             std::printf("\n");
+            if (!M.leak_prior.empty()) {
+                double held = 0; int n = 0;
+                for (double v : M.leak_prior.held) { held += v; n += v > 0; }
+                std::printf("          leakage prior: %.4f excitations per shot; %.4f expected faults per shot added on %d edges (%d new)", M.leak_prior.events, held, n, M.leak_prior.new_edges);
+                if (M.leak_prior.dropped_mass > 0) std::printf("; %.4f on faults with no edge", M.leak_prior.dropped_mass);
+                std::printf("\n");
+            }
             if (herald) {
                 // the comparison run: the same options (so the same decoder, streaming included), heralds ignored
                 FrameRunOptions blind = fr; blind.herald.use_in_decoder = false;
@@ -928,8 +966,12 @@ static int cmd_qec(const Args& a) {
             }
             if (res.ignored_exchange_pairs) std::printf("    ! %d near-degenerate exchange pair(s) not modelled by the Pauli-frame simulator\n", res.ignored_exchange_pairs);
             if (sv_shots > 0 && r == rounds.front()) {
-                const auto sv = run_memory_statevector(M, nm, sv_shots, seed);
-                std::printf("          exact statevector (%d shots): detection %.4f, P_L %.4f +- %.4f\n", sv_shots, sv.detection_rate, sv.p_logical, sv.p_logical_sem);
+                // the state-vector emulator has qubits only, no leakage: decoded without the leakage prior
+                std::unique_ptr<MemorySetup> M_pauli;
+                if (!M.leak_prior.empty()) M_pauli = std::make_unique<MemorySetup>(prepare_memory(D, R, nm, r, basis));
+                const auto sv = run_memory_statevector(M_pauli ? *M_pauli : M, nm, sv_shots, seed);
+                std::printf("          exact statevector (%d shots%s): detection %.4f, P_L %.4f +- %.4f\n", sv_shots, M_pauli ? ", decoded without the leakage prior" : "", sv.detection_rate,
+                            sv.p_logical, sv.p_logical_sem);
             }
         }
         const double eps = fit_eps_per_round(all);
@@ -949,6 +991,7 @@ static int cmd_qec(const Args& a) {
             const auto b = burst_floor(D, R, nm, B, br, shots, seed + 5, basis);
             std::printf("\n  high-energy impacts, memory-%c (%.2g per s, recovery %.3g ms, peak excess T1 %.3g us, T_phi %.3g us; %d rounds per shot)\n",
                         basis, B.rate_hz, B.tau_ms, B.t1_peak_us, B.tphi_peak_us, br);
+            if (herald || leak_prior || a.text("--decoder", "exact") != "exact") std::printf("    decoded by exact matching, without heralds and without a leakage prior\n");
             std::printf("    severity   eps/round   defects/shot\n");
             std::printf("    %8s   %.5f     %.1f   (quiet chip)\n", "0", b.eps0, b.mean_defects0);
             for (const auto& pt : b.curve) std::printf("    %8.1e   %.5f     %.1f%s\n", pt.s, pt.eps, pt.mean_defects, pt.saturated ? "   (randomised within the run)" : "");
@@ -964,7 +1007,7 @@ static int cmd_qec(const Args& a) {
             ImpactSpec I; I.burst = B; I.burst.radius = a.real("--burst-radius", 0);
             I.p_shot = a.real("--impact-p", 0.05);
             for (char basis : bases) {
-                const auto M = prepare_memory(D, R, nm, br, basis);
+                const auto M = make_setup(br, basis);
                 const auto cal = calibrate_veto(M, shots, seed + 91, target, V, fro);
                 V.on = true; V.threshold = cal.threshold;
                 FrameRunOptions inj = fro; inj.impact = I;
@@ -975,6 +1018,7 @@ static int cmd_qec(const Args& a) {
                 const auto rv = run_memory_frame(M, shots, seed + 93, vet);
                 std::printf("\n  impact veto, memory-%c (%d rounds): window %d rounds x radius %.1f, threshold %d events (false-veto rate %.1e on %ld burst-free shots, target %.1e)\n",
                             basis, br, V.window_rounds, V.radius, V.threshold, cal.false_rate, cal.shots, target);
+                if (a.text("--decoder", "exact") == "uf-stream" || a.text("--decoder", "exact") == "uf-parallel") std::printf("    decoded by batch union-find\n");
                 std::printf("    impacts injected in %.1f%% of shots (onset uniform in the shot, %s): %ld impacts, %ld caught (%.0f%%)\n",
                             100 * I.p_shot, I.burst.radius > 0 ? "local" : "chip-wide", rv.impacts, rv.impacts_vetoed,
                             100.0 * double(rv.impacts_vetoed) / double(std::max(rv.impacts, 1L)));
@@ -982,8 +1026,8 @@ static int cmd_qec(const Args& a) {
                             rc.eps_per_round, ri.eps_per_round, rv.eps_kept, 100.0 * double(rv.discarded) / double(rv.shots), 100.0 * double(rc.discarded) / double(rc.shots));
                 std::printf("    failures in impacted shots: %ld without the veto, %ld left after it\n", ri.errors_impacted, rv.errors_impacted_kept);
                 const auto bv = burst_floor_veto(D, R, nm, B, br, shots, seed + 5, V, basis, fro.method);
-                std::printf("    over the burst profile (chip-wide severity ladder): floor %.2e per round without the veto, %.2e with shot-by-shot discard (%.2f ms discarded per impact)\n",
-                            bv.floor_per_round, bv.floor_per_round_veto, bv.discarded_ms);
+                std::printf("    over the burst profile (chip-wide severity ladder%s): floor %.2e per round without the veto, %.2e with shot-by-shot discard (%.2f ms discarded per impact)\n",
+                            herald || leak_prior ? "; without heralds and without a leakage prior" : "", bv.floor_per_round, bv.floor_per_round_veto, bv.discarded_ms);
                 std::printf("    latched veto (discard for a hold time after the onset):");
                 for (const auto& L : bv.latched) std::printf("  %.0f tau: %.1e (dead %.1e)", L.hold_tau, L.floor_per_round, L.dead_time_frac);
                 std::printf("\n");
@@ -1065,6 +1109,11 @@ static int cmd_surgery(const Args& a) {
     rr.post = int(a.integer("--post", 1));
     const int gap = int(a.integer("--gap", 1));
     if (gap % 2 == 0) throw UsageError("--gap expects an odd strip length from 1 to 15, got " + std::to_string(gap));   // 1..15: the option table
+    const int shift = int(a.integer("--shift", 0)), bus = int(a.integer("--bus", 0));
+    if (shift % 2) throw UsageError("--shift expects an even shift from 0 to 30, got " + std::to_string(shift));        // 0..30: the option table
+    if (bus == 1 || bus == 2) throw UsageError("--bus expects a depth from 3 to 15 (0: none), got " + std::to_string(bus));
+    if (shift && bus) throw UsageError("--shift and --bus exclude each other");
+    if (op == "cnot" && (shift || bus)) throw UsageError("--shift and --bus apply to --op zz and xx only");
     const std::string dsel = a.text("--decoder", "separate");   // checked
     std::vector<SurgeryDecoder> modes;
     if (dsel == "separate" || dsel == "all") modes.push_back(SurgeryDecoder::Separate);
@@ -1072,11 +1121,16 @@ static int cmd_surgery(const Args& a) {
     if (dsel == "uf" || dsel == "all") modes.push_back(SurgeryDecoder::SeparateUF);
     if (dsel == "joint-uf" || dsel == "all") modes.push_back(SurgeryDecoder::JointUF);
     if (dsel == "correlated" || dsel == "all") modes.push_back(SurgeryDecoder::Correlated);
-    const bool correlated = dsel == "correlated" || dsel == "all";
+    if (dsel == "correlated-uf" || dsel == "all") modes.push_back(SurgeryDecoder::CorrelatedUF);
+    const bool correlated = dsel == "correlated" || dsel == "correlated-uf" || dsel == "all";   // the two-pass decoders need their tables
+    const std::string hsel = a.text("--hints");           // filtered or unfiltered (checked)
+    if (!hsel.empty() && !correlated)
+        throw UsageError("--hints applies to the two-pass decoders only (--decoder correlated, correlated-uf or all)");
+    const CorrelatedOptions copt = hsel == "unfiltered" ? CorrelatedOptions::unfiltered() : CorrelatedOptions{};
     // the inputs and the readout basis: a combination the protocol cannot run is a usage error, before any file is read
     // (the library checks them when it builds the experiment; the smallest distance is enough, the rules do not depend on it)
     try {
-        (void)surgery_experiment(op, 3, input, ro.empty() ? char(0) : ro[0], rr, gap);
+        (void)surgery_experiment(op, 3, input, ro.empty() ? char(0) : ro[0], rr, gap, shift, bus);
     } catch (const std::exception& e) {
         std::string msg = e.what();
         if (msg.rfind("surgery: ", 0) == 0) msg = msg.substr(9);
@@ -1084,7 +1138,7 @@ static int cmd_surgery(const Args& a) {
     }
     int bad = 0;
     for (int d : ds) {
-        const auto E = surgery_experiment(op, d, input, ro.empty() ? char(0) : ro[0], rr, gap);
+        const auto E = surgery_experiment(op, d, input, ro.empty() ? char(0) : ro[0], rr, gap, shift, bus);
         const auto c = check_surgery_noiseless(E, samples, seed);
         int nz = 0; for (char t : E.detector_type) nz += t == 'Z';
         std::printf("\n%s: %d qubits, %d rounds (", E.sched.name.c_str(), E.circuit.n, E.total_rounds);
@@ -1102,7 +1156,7 @@ static int cmd_surgery(const Args& a) {
         if (D.coupler.physical) calibrate_chip_cz(D, R, false, a.text("--cache"));
         const auto nm = noise_model(D, R);
         const auto M = prepare_surgery(D, R, nm, E, basis, correlated);
-        const auto rs = run_surgery_decoders(M, shots, seed, modes);
+        const auto rs = run_surgery_decoders(M, shots, seed, modes, -1, copt);
         const auto& r = rs[0];
         std::printf("  %s, Pauli-frame Monte Carlo, %ld shots, %c-type detectors (%d), duration %.2f us\n", D.name.c_str(), shots, basis, r.n_detectors, r.total_ns / 1e3);
         if (M.timing.joining > 0)
@@ -1112,8 +1166,11 @@ static int cmd_surgery(const Args& a) {
                     r.detection_rate, r.mean_defects, r.max_defects, M.n_faults, r.hyperedge_faults, r.hyperedge_p, r.undetectable_logical);
         if (dsel != "separate" && dsel != "uf")
             std::printf("    joint graph: %zu edges, %d with mechanisms of different observable masks (minority p %.1e)\n", M.jdem.edges.size(), M.jdem.mixed_edges, M.jdem.minority_p);
-        if (correlated)
-            std::printf("    correlated decoding: %zu detectors of the other type, %d correlated edge pairs\n", M.other_detectors.size(), M.correlated_pairs);
+        if (correlated) {   // the hints that the run's two-pass decoders report, not the ones asked for
+            const CorrelatedOptions& used = std::find_if(rs.begin(), rs.end(), [](const SurgeryResult& q) { return surgery_decoder_two_pass(q.decoder); })->correlated;
+            std::printf("    correlated decoding: %zu detectors of the other type, %d correlated edge pairs; hints %s\n", M.other_detectors.size(),
+                        correlation_pairs(used.weights == HintWeights::Relative ? M.correlated_relative : M.correlated), used.every_hint() ? "unfiltered" : "filtered");
+        }
         for (const auto& q : rs) {
             std::printf("    decoder: %s (%.2f us per shot)\n", surgery_decoder_name(q.decoder), q.decode_ns / 1e3);
             for (std::size_t k = 0; k < q.names.size(); ++k)
@@ -1158,11 +1215,11 @@ static const std::vector<Command>& commands() {
          with_materials({int_list("--rounds", 1), integer("--shots", 1, std::numeric_limits<long>::max()), seed("--seed"),
           choice("--basis", "Z|X|both|z|x"), integer("--statevector", 0), choice_list("--off", kNoiseSources),
           choice("--decoder", "exact|uf|union-find|uf-stream|uf-parallel|legacy|greedy"), integer("--window", 2), integer("--commit", 1),
-          integer("--buffer", 1), integer("--gap", 1),
+          integer("--buffer", 1, 1000000), integer("--gap", 1, 1000000),
           choice("--leakage-removal", "lrr|dqlr|lrr+dqlr|none"),
           text("--cache"), flag("--herald"), real("--herald-fidelity", 0, 1), real("--herald-false", 0, 1),
           real("--herald-factor", 0, 1), choice("--herald-rule", "footprint|detector"),
-          choice("--herald-weights", "fixed|derived"), flag("--dqlr-herald"),
+          choice("--herald-weights", "fixed|derived"), flag("--dqlr-herald"), flag("--leak-prior"),
           flag("--bursts"), real("--burst-rate", 0), real("--burst-tau-ms", 0), real("--burst-t1-us"), real("--burst-tphi-us"),
           flag("--veto"), integer("--veto-window", 1), real("--veto-radius", 0), real("--veto-false", 0, 1),
           real("--impact-p", 0, 1), real("--burst-radius", 0)})},
@@ -1182,7 +1239,9 @@ static const std::vector<Command>& commands() {
           choice("--chip", "beta1|alpha1_v11"), integer("--shots", 0, 1000000000L),
           seed("--seed", std::numeric_limits<std::uint64_t>::max()), integer("--merge-rounds", 0, 1000),
           integer("--pre", 0, 1000), integer("--post", 1, 1000), integer("--samples", 1, 1000), text("--cache"),
-          integer("--gap", 1, 15), choice("--decoder", "separate|joint|uf|joint-uf|correlated|all")}},
+          integer("--gap", 1, 15), integer("--shift", 0, 30), integer("--bus", 0, 15),
+          choice("--decoder", "separate|joint|uf|joint-uf|correlated|correlated-uf|all"),
+          choice("--hints", "filtered|unfiltered")}},
     };
     return table;
 }

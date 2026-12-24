@@ -1,0 +1,405 @@
+qpuforge: windowed union-find decoding of lattice-surgery operations (surgery_stream.hpp)
+Beta-1 physics; d rounds of separate patches, d merged rounds per merge, d rounds after the split; 200000 shots per point (half for the CNOT and at d = 7)
+Rounds are counted from 0; the final readout of the patches is the last one. Every layout and batch union-find decode the same shots.
+Errors: probability that the decoded value is wrong; x: over batch union-find on the same shots; (+a -b): shots only this layout, only batch gets wrong.
+"final": the last round that must have been measured before the value can no longer change, relative to the last merged round (+1: one round later).
+Layouts: W/C+O sliding windows of W rounds that commit C, commit boundaries at the rounds k C - O (O rounds earlier); "aligned": a boundary right after the last edge
+that carries the merge outcome; "prefix, L": one window up to L rounds past that edge; "step 1, L": 1+L/1; par C/B/G parallel windows (commit, buffer, gap).
+The last window of "step 1, L" commits its L + 1 rounds together with the readout: at small L its columns for the patches understate the cost per round of a longer program.
+Decoder models at 250 MHz: S serial, block RAM; P parallel growth (docs/design/streaming-union-find-fpga.md), units idle at the start of the shot.
+Work: decode cycles of all windows as a share of the program's duration (one unit), S / P. Above 100 % the decoder falls behind for as long as the program runs:
+its times, marked *, are set by the rounds since the idle start (d before the merge) and have no steady state.
+
+1. Operations
+
+ZZ |00>, d = 3: 41 qubits, 9 rounds and the readout in 6.75 us (750 ns per round); merged in rounds 3-5
+   joint graph: 88 detectors, 372 edges, the longest over 2 rounds (1 such, summed p 3.3e-08); seed 7300, 200000 shots
+   carried by edges of rounds: m_ZZ 0-4, Z_A 0-9, Z_B 0-9
+   batch union-find: m_ZZ wrong 1.036e-02 +- 2.3e-04, Z_A wrong 7.920e-03 +- 2.0e-04, Z_B wrong 7.890e-03 +- 2.0e-04; any 1.922e-02 +- 3.1e-04; one window over the whole shot: 0 shots differ
+   m_ZZ: its own bits are measured at 3.03 us, the merge ends (every face of its last round measured) at 4.56 us, the program (patches read out) at 6.75 us
+   no row decides with the last merged round (L = 1): a window must look ahead 2 rounds here, as far as the longest edge
+   windows (rounds)       final   m_ZZ wrong, x batch        Z_A wrong, x batch         Z_B wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2   +1    1.174e-02 x1.133           8.575e-03 x1.083           8.485e-03 x1.075           x1.107 (+543 -133)         19% /  4%
+   4/1       step 1, L  3   +2    1.052e-02 x1.015           8.105e-03 x1.023           7.975e-03 x1.011           x1.012 (+111 -64)          25% /  5%
+   5/1       step 1, L  4   +3    1.049e-02 x1.013           8.030e-03 x1.014           7.950e-03 x1.008           x1.009 (+78 -45)           30% /  5%
+   7/5       prefix, L  2   +1    1.053e-02 x1.017           8.040e-03 x1.015           7.920e-03 x1.004           x1.019 (+119 -45)          12% /  2%
+   8/5       prefix, L  3   +2    1.035e-02 x1.000           7.965e-03 x1.006           7.885e-03 x0.999           x1.003 (+29 -18)           13% /  2%
+   9/5       prefix, L  4   +3    1.036e-02 x1.000           7.945e-03 x1.003           7.880e-03 x0.999           x1.002 (+25 -16)           14% /  2%
+   6/3                      +3    1.039e-02 x1.003           7.925e-03 x1.001           7.910e-03 x1.003           x1.002 (+29 -20)           15% /  3%
+   6/3+1     aligned        +2    1.039e-02 x1.003           7.990e-03 x1.009           7.885e-03 x0.999           x1.004 (+43 -27)           15% /  3%
+   6/3+2                    +4    1.045e-02 x1.009           8.015e-03 x1.012           7.945e-03 x1.007           x1.005 (+51 -31)           15% /  3%
+   par 3/3/3                +4    1.042e-02 x1.006           7.880e-03 x0.995           7.980e-03 x1.011           x1.002 (+61 -52)           17% /  3%
+   time until the value is final, mean / 99.9th percentile, us: the merge outcome after the end of the merge | the last outcome after the end of the program
+   3/1           no decode time  +0.74,  S  +1.00 /  +7.94 ,  P  +0.78 /  +1.10 |  S  0.35 /  7.76 ,  P  0.06 /  0.44
+   4/1           no decode time  +1.46,  S  +1.88 / +13.00 ,  P  +1.51 /  +1.84 |  S  0.60 / 12.87 ,  P  0.08 /  0.54
+   5/1           no decode time  +2.19,  S  +2.80 / +19.07 ,  P  +2.25 /  +2.59 |  S  0.90 / 19.03 ,  P  0.11 /  0.70
+   6/3           no decode time  +2.19,  S  +2.63 /  +9.79 ,  P  +2.26 /  +2.62 |  S  0.64 /  8.35 ,  P  0.11 /  0.58
+   6/3+1         no decode time  +1.46,  S  +1.89 /  +7.95 ,  P  +1.53 /  +1.89 |  S  0.40 /  7.40 ,  P  0.05 /  0.34
+   6/3+2         no decode time  +2.19,  S  +2.65 / +11.58 ,  P  +2.25 /  +2.60 |  S  0.46 /  9.39 ,  P  0.07 /  0.41
+   par 3/3/3    K=1  no decode time  +2.19,  S  +2.92 / +13.20 ,  P  +2.30 /  +2.96 |  S  0.75 / 11.01 ,  P  0.13 /  0.79
+                K=3  no decode time  +2.19,  S  +2.90 / +11.96 ,  P  +2.30 /  +2.96 |  S  0.73 /  9.77 ,  P  0.12 /  0.77
+
+ZZ |++>, d = 3: 41 qubits, 9 rounds and the readout in 6.75 us (749 ns per round); merged in rounds 3-5
+   joint graph: 80 detectors, 336 edges, the longest over 1 round; seed 7320, 200000 shots
+   carried by edges of rounds: X_A X_B 0-9
+   batch union-find: X_A X_B wrong 1.943e-02 +- 3.1e-04; any 1.943e-02 +- 3.1e-04; one window over the whole shot: 0 shots differ
+   windows (rounds)       X_A X_B wrong, x batch     any x batch (+a -b)       work S / P
+   2/1       step 1, L  1 2.499e-02 x1.286           x1.286 (+1462 -349)        12% /  3%
+   3/1       step 1, L  2 2.062e-02 x1.062           x1.062 (+314 -75)          19% /  4%
+   4/1       step 1, L  3 1.975e-02 x1.017           x1.017 (+91 -26)           24% /  5%
+   5/1       step 1, L  4 1.962e-02 x1.010           x1.010 (+53 -14)           28% /  5%
+   6/3                    1.954e-02 x1.006           x1.006 (+34 -10)           15% /  3%
+   6/3+1                  1.952e-02 x1.005           x1.005 (+28 -9)            15% /  3%
+   6/3+2                  1.954e-02 x1.006           x1.006 (+34 -12)           15% /  3%
+   par 3/3/3              1.960e-02 x1.009           x1.009 (+99 -65)           16% /  3%
+   time until the value is final, mean / 99.9th percentile, us: the last outcome after the end of the program
+   2/1           S  0.16 /  1.88 ,  P  0.04 /  0.33
+   3/1           S  0.32 /  4.23 ,  P  0.06 /  0.45
+   4/1           S  0.54 /  7.49 ,  P  0.08 /  0.53
+   5/1           S  0.80 / 11.21 ,  P  0.10 /  0.60
+   6/3           S  0.60 /  5.62 ,  P  0.10 /  0.56
+   6/3+1         S  0.38 /  5.11 ,  P  0.05 /  0.32
+   6/3+2         S  0.40 /  4.89 ,  P  0.06 /  0.35
+   par 3/3/3    K=1  S  0.68 /  6.50 ,  P  0.12 /  0.61
+                K=3  S  0.66 /  5.83 ,  P  0.11 /  0.58
+
+XX |++>, d = 3: 41 qubits, 9 rounds and the readout in 6.72 us (745 ns per round); merged in rounds 3-5
+   joint graph: 88 detectors, 370 edges, the longest over 1 round; seed 7310, 200000 shots
+   carried by edges of rounds: m_XX 0-4, X_A 0-9, X_B 0-9
+   batch union-find: m_XX wrong 1.068e-02 +- 2.3e-04, X_A wrong 7.690e-03 +- 2.0e-04, X_B wrong 7.855e-03 +- 2.0e-04; any 1.919e-02 +- 3.1e-04; one window over the whole shot: 0 shots differ
+   m_XX: its own bits are measured at 3.03 us, the merge ends (every face of its last round measured) at 4.55 us, the program (patches read out) at 6.72 us
+   windows (rounds)       final   m_XX wrong, x batch        X_A wrong, x batch         X_B wrong, x batch         any x batch (+a -b)       work S / P
+   2/1       step 1, L  1   +0    1.498e-02 x1.403           1.022e-02 x1.330           1.051e-02 x1.337           x1.359 (+1808 -430)        12% /  3%
+   3/1       step 1, L  2   +1    1.202e-02 x1.126           8.300e-03 x1.079           8.560e-03 x1.090           x1.106 (+526 -120)         20% /  4%
+   4/1       step 1, L  3   +2    1.087e-02 x1.018           7.785e-03 x1.012           7.975e-03 x1.015           x1.015 (+116 -59)          26% /  5%
+   5/1       step 1, L  4   +3    1.083e-02 x1.015           7.790e-03 x1.013           7.945e-03 x1.011           x1.012 (+83 -37)           30% /  5%
+   6/5       prefix, L  1   +0    1.229e-02 x1.151           8.045e-03 x1.046           8.485e-03 x1.080           x1.116 (+559 -112)         11% /  2%
+   7/5       prefix, L  2   +1    1.100e-02 x1.030           7.775e-03 x1.011           8.075e-03 x1.028           x1.030 (+154 -40)          12% /  2%
+   8/5       prefix, L  3   +2    1.071e-02 x1.003           7.690e-03 x1.000           7.925e-03 x1.009           x1.005 (+32 -13)           13% /  2%
+   9/5       prefix, L  4   +3    1.069e-02 x1.001           7.680e-03 x0.999           7.915e-03 x1.008           x1.003 (+23 -11)           14% /  2%
+   6/3                      +3    1.071e-02 x1.003           7.690e-03 x1.000           7.845e-03 x0.999           x1.001 (+28 -25)           16% /  3%
+   6/3+1     aligned        +2    1.074e-02 x1.007           7.710e-03 x1.003           7.930e-03 x1.010           x1.007 (+45 -20)           15% /  3%
+   6/3+2                    +4    1.081e-02 x1.013           7.780e-03 x1.012           7.900e-03 x1.006           x1.009 (+58 -23)           16% /  3%
+   par 3/3/3                +4    1.072e-02 x1.004           7.670e-03 x0.997           7.830e-03 x0.997           x0.999 (+84 -89)           18% /  3%
+   time until the value is final, mean / 99.9th percentile, us: the merge outcome after the end of the merge | the last outcome after the end of the program
+   2/1           no decode time  -0.02,  S  +0.13 /  +3.16 ,  P  +0.02 /  +0.30 |  S  0.16 /  2.33 ,  P  0.04 /  0.33
+   3/1           no decode time  +0.71,  S  +0.98 /  +8.36 ,  P  +0.75 /  +1.11 |  S  0.35 /  8.10 ,  P  0.06 /  0.45
+   4/1           no decode time  +1.43,  S  +1.87 / +14.03 ,  P  +1.48 /  +1.83 |  S  0.61 / 14.35 ,  P  0.08 /  0.55
+   5/1           no decode time  +2.16,  S  +2.80 / +20.90 ,  P  +2.22 /  +2.56 |  S  0.92 / 21.16 ,  P  0.10 /  0.72
+   6/3           no decode time  +2.16,  S  +2.61 / +11.04 ,  P  +2.23 /  +2.60 |  S  0.64 /  9.18 ,  P  0.10 /  0.59
+   6/3+1         no decode time  +1.43,  S  +1.87 /  +8.09 ,  P  +1.50 /  +1.88 |  S  0.41 /  8.26 ,  P  0.05 /  0.36
+   6/3+2         no decode time  +2.17,  S  +2.64 / +12.35 ,  P  +2.24 /  +2.61 |  S  0.47 / 10.18 ,  P  0.07 /  0.44
+   par 3/3/3    K=1  no decode time  +2.17,  S  +2.91 / +15.85 ,  P  +2.29 /  +2.98 |  S  0.76 / 13.68 ,  P  0.13 /  0.82
+                K=3  no decode time  +2.17,  S  +2.90 / +13.03 ,  P  +2.29 /  +2.98 |  S  0.73 / 10.86 ,  P  0.12 /  0.80
+
+CNOT |00>, d = 3: 65 qubits, 12 rounds and the readout in 8.96 us (747 ns per round); merged in rounds 3-5, 6-8
+   joint graph: 160 detectors, 684 edges, the longest over 2 rounds (1 such, summed p 3.3e-08); seed 7330, 100000 shots
+   carried by edges of rounds: Z_C 0-12, Z_T 0-12
+   batch union-find: Z_C wrong 9.760e-03 +- 3.1e-04, Z_T wrong 2.683e-02 +- 5.1e-04; any 3.348e-02 +- 5.7e-04; one window over the whole shot: 0 shots differ
+   windows (rounds)       Z_C wrong, x batch         Z_T wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2 1.083e-02 x1.110           2.946e-02 x1.098           x1.102 (+462 -121)         29% /  6%
+   4/1       step 1, L  3 9.960e-03 x1.020           2.736e-02 x1.020           x1.020 (+111 -45)          40% /  7%
+   5/1       step 1, L  4 9.850e-03 x1.009           2.714e-02 x1.012           x1.011 (+67 -30)           49% /  8%
+   6/3                    9.830e-03 x1.007           2.699e-02 x1.006           x1.007 (+36 -14)           24% /  4%
+   6/3+1                  9.820e-03 x1.006           2.707e-02 x1.009           x1.009 (+47 -18)           23% /  4%
+   6/3+2                  9.820e-03 x1.006           2.704e-02 x1.008           x1.006 (+40 -19)           24% /  4%
+   par 3/3/3              9.860e-03 x1.010           2.692e-02 x1.003           x1.005 (+50 -33)           27% /  4%
+   time until the value is final, mean / 99.9th percentile, us: the last outcome after the end of the program
+   3/1           S  0.54 /  7.34 ,  P  0.09 /  0.51
+   4/1           S  1.03 / 14.18 ,  P  0.12 /  0.61
+   5/1           S  1.66 / 21.53 ,  P  0.15 /  0.70
+   6/3           S  0.95 /  9.13 ,  P  0.15 /  0.65
+   6/3+1         S  0.67 /  7.86 ,  P  0.07 /  0.36
+   6/3+2         S  0.68 /  8.84 ,  P  0.09 /  0.40
+   par 3/3/3    K=1  S  1.85 / 13.22 ,  P  0.29 /  1.13
+                K=3  S  1.48 / 11.52 ,  P  0.21 /  0.86
+
+CNOT |++>, d = 3: 65 qubits, 12 rounds and the readout in 8.96 us (745 ns per round); merged in rounds 3-5, 6-8
+   joint graph: 160 detectors, 681 edges, the longest over 1 round; seed 7340, 100000 shots
+   carried by edges of rounds: X_C 0-12, X_T 0-12
+   batch union-find: X_C wrong 2.877e-02 +- 5.3e-04, X_T wrong 9.440e-03 +- 3.1e-04; any 3.270e-02 +- 5.6e-04; one window over the whole shot: 0 shots differ
+   windows (rounds)       X_C wrong, x batch         X_T wrong, x batch         any x batch (+a -b)       work S / P
+   2/1       step 1, L  1 3.896e-02 x1.354           1.325e-02 x1.404           x1.355 (+1517 -355)        18% /  5%
+   3/1       step 1, L  2 3.116e-02 x1.083           1.059e-02 x1.122           x1.091 (+408 -112)         30% /  6%
+   4/1       step 1, L  3 2.903e-02 x1.009           9.700e-03 x1.028           x1.013 (+91 -50)           40% /  7%
+   5/1       step 1, L  4 2.896e-02 x1.007           9.630e-03 x1.020           x1.009 (+66 -35)           49% /  8%
+   6/3                    2.879e-02 x1.001           9.520e-03 x1.008           x1.001 (+28 -25)           24% /  4%
+   6/3+1                  2.887e-02 x1.003           9.630e-03 x1.020           x1.008 (+39 -14)           24% /  4%
+   6/3+2                  2.896e-02 x1.007           9.480e-03 x1.004           x1.006 (+37 -16)           24% /  4%
+   par 3/3/3              2.890e-02 x1.005           9.480e-03 x1.004           x1.004 (+33 -20)           26% /  4%
+   time until the value is final, mean / 99.9th percentile, us: the last outcome after the end of the program
+   2/1           S  0.21 /  2.75 ,  P  0.04 /  0.34
+   3/1           S  0.53 /  8.77 ,  P  0.07 /  0.50
+   4/1           S  1.04 / 15.19 ,  P  0.10 /  0.61
+   5/1           S  1.71 / 22.70 ,  P  0.14 /  0.78
+   6/3           S  0.95 / 10.07 ,  P  0.13 /  0.68
+   6/3+1         S  0.65 /  8.93 ,  P  0.05 /  0.38
+   6/3+2         S  0.68 / 10.65 ,  P  0.07 /  0.44
+   par 3/3/3    K=1  S  1.78 / 11.21 ,  P  0.27 /  1.07
+                K=3  S  1.44 /  9.57 ,  P  0.20 /  0.76
+
+ZZ |00>, d = 5: 109 qubits, 15 rounds and the readout in 11.32 us (755 ns per round); merged in rounds 5-9
+   joint graph: 408 detectors, 2072 edges, the longest over 2 rounds (4 such, summed p 1.3e-07); seed 7500, 200000 shots
+   carried by edges of rounds: m_ZZ 0-6, Z_A 0-15, Z_B 0-15
+   batch union-find: m_ZZ wrong 3.075e-03 +- 1.2e-04, Z_A wrong 2.305e-03 +- 1.1e-04, Z_B wrong 2.365e-03 +- 1.1e-04; any 5.585e-03 +- 1.7e-04; one window over the whole shot: 0 shots differ
+   m_ZZ: its own bits are measured at 4.59 us, the merge ends (every face of its last round measured) at 7.67 us, the program (patches read out) at 11.32 us
+   windows (rounds)       final   m_ZZ wrong, x batch        Z_A wrong, x batch         Z_B wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2   -1    1.059e-02 x3.442           4.785e-03 x2.076           4.385e-03 x1.854           x2.767 (+2188 -214)        77% / 11%
+   4/1       step 1, L  3   +0    4.555e-03 x1.481           3.095e-03 x1.343           2.930e-03 x1.239           x1.379 (+520 -97)         106% / 13%
+   5/1       step 1, L  4   +1    3.625e-03 x1.179           2.610e-03 x1.132           2.585e-03 x1.093           x1.140 (+215 -59)         134% / 14%
+   6/1       step 1, L  5   +2    3.260e-03 x1.060           2.485e-03 x1.078           2.480e-03 x1.049           x1.064 (+109 -37)         159% / 16%
+   7/1       step 1, L  6   +3    3.230e-03 x1.050           2.410e-03 x1.046           2.440e-03 x1.032           x1.040 (+75 -30)          181% / 16%
+   9/1       step 1, L  8   +5    3.195e-03 x1.039           2.335e-03 x1.013           2.440e-03 x1.032           x1.026 (+53 -24)          205% / 16%
+   9/7       prefix, L  2   -1    7.420e-03 x2.413           2.605e-03 x1.130           2.680e-03 x1.133           x1.816 (+994 -82)          50% /  4%
+   10/7      prefix, L  3   +0    3.695e-03 x1.202           2.425e-03 x1.052           2.450e-03 x1.036           x1.129 (+172 -28)          54% /  4%
+   11/7      prefix, L  4   +1    3.225e-03 x1.049           2.365e-03 x1.026           2.400e-03 x1.015           x1.039 (+56 -12)           57% /  4%
+   12/7      prefix, L  5   +2    3.085e-03 x1.003           2.340e-03 x1.015           2.390e-03 x1.011           x1.012 (+15 -2)            61% /  4%
+   13/7      prefix, L  6   +3    3.115e-03 x1.013           2.320e-03 x1.007           2.380e-03 x1.006           x1.010 (+11 -0)            64% /  5%
+   15/7      prefix, L  8   +5    3.080e-03 x1.002           2.310e-03 x1.002           2.370e-03 x1.002           x1.003 (+3 -0)             71% /  5%
+   10/5                     +5    3.160e-03 x1.028           2.390e-03 x1.037           2.410e-03 x1.019           x1.032 (+41 -5)            71% /  6%
+   10/5+1                   +4    3.130e-03 x1.018           2.335e-03 x1.013           2.375e-03 x1.004           x1.013 (+21 -7)            70% /  6%
+   10/5+2                   +3    3.150e-03 x1.024           2.360e-03 x1.024           2.410e-03 x1.019           x1.022 (+33 -8)            70% /  6%
+   10/5+3    aligned        +2    3.115e-03 x1.013           2.365e-03 x1.026           2.400e-03 x1.015           x1.018 (+28 -8)            70% /  6%
+   10/5+4                   +6    3.165e-03 x1.029           2.345e-03 x1.017           2.385e-03 x1.008           x1.020 (+34 -12)           71% /  6%
+   par 5/5/5                +6    3.170e-03 x1.031           2.330e-03 x1.011           2.450e-03 x1.036           x1.030 (+48 -15)           77% /  6%
+   time until the value is final, mean / 99.9th percentile, us: the merge outcome after the end of the merge | the last outcome after the end of the program
+   3/1           no decode time  -0.79,  S  +0.98 / +27.48 ,  P  -0.69 /  -0.09 |  S  2.98 / 59.18 ,  P  0.16 /  0.99
+   4/1           no decode time  -0.03,  S  +3.43 / +51.10*,  P  +0.10 /  +0.83 |  S  5.71 / 73.90*,  P  0.20 /  1.19
+   5/1           no decode time  +0.74,  S  +6.28 / +78.15*,  P  +0.89 /  +1.74 |  S  8.88 / 103.13*,  P  0.25 /  1.40
+   6/1           no decode time  +1.47,  S  +9.45 / +109.73*,  P  +1.64 /  +2.69 |  S 12.03 / 135.99*,  P  0.30 /  1.68
+   7/1           no decode time  +2.20,  S +12.86 / +146.15*,  P  +2.39 /  +3.75 |  S 14.95 / 170.32*,  P  0.35 /  2.12
+   9/1           no decode time  +3.65,  S +19.82 / +207.34*,  P  +3.89 /  +6.07 |  S 18.87 / 222.97*,  P  0.45 /  3.14
+   10/5          no decode time  +3.65,  S  +7.83 / +65.12 ,  P  +3.90 /  +4.78 |  S  5.57 / 67.67 ,  P  0.39 /  1.67
+   10/5+1        no decode time  +2.93,  S  +6.85 / +55.57 ,  P  +3.18 /  +4.05 |  S  5.00 / 62.17 ,  P  0.17 /  1.06
+   10/5+2        no decode time  +2.20,  S  +5.91 / +49.93 ,  P  +2.45 /  +3.34 |  S  4.62 / 60.91 ,  P  0.19 /  0.94
+   10/5+3        no decode time  +1.47,  S  +5.02 / +46.72 ,  P  +1.73 /  +2.59 |  S  4.44 / 60.88 ,  P  0.22 /  1.03
+   10/5+4        no decode time  +3.65,  S  +8.20 / +69.43 ,  P  +3.90 /  +4.78 |  S  4.55 / 65.77 ,  P  0.24 /  1.13
+   par 5/5/5    K=1  no decode time  +3.65,  S  +9.80 / +87.17 ,  P  +4.07 /  +5.55 |  S  6.21 / 83.52 ,  P  0.43 /  1.93
+                K=3  no decode time  +3.65,  S  +9.09 / +68.86 ,  P  +4.07 /  +5.55 |  S  5.44 / 65.20 ,  P  0.41 /  1.90
+
+ZZ |++>, d = 5: 109 qubits, 15 rounds and the readout in 11.32 us (754 ns per round); merged in rounds 5-9
+   joint graph: 384 detectors, 1970 edges, the longest over 1 round; seed 7520, 200000 shots
+   carried by edges of rounds: X_A X_B 0-15
+   batch union-find: X_A X_B wrong 5.910e-03 +- 1.7e-04; any 5.910e-03 +- 1.7e-04; one window over the whole shot: 0 shots differ
+   windows (rounds)       X_A X_B wrong, x batch     any x batch (+a -b)       work S / P
+   2/1       step 1, L  1 2.857e-02 x4.835           x4.835 (+4896 -363)        49% /  9%
+   3/1       step 1, L  2 1.110e-02 x1.877           x1.877 (+1224 -187)        73% / 11%
+   4/1       step 1, L  3 7.385e-03 x1.250           x1.250 (+393 -98)         102% / 13%
+   5/1       step 1, L  4 6.510e-03 x1.102           x1.102 (+184 -64)         129% / 14%
+   6/1       step 1, L  5 6.290e-03 x1.064           x1.064 (+116 -40)         152% / 15%
+   7/1       step 1, L  6 6.215e-03 x1.052           x1.052 (+93 -32)          171% / 16%
+   9/1       step 1, L  8 6.135e-03 x1.038           x1.038 (+66 -21)          192% / 16%
+   10/5                   6.005e-03 x1.016           x1.016 (+30 -11)           68% /  6%
+   10/5+1                 5.970e-03 x1.010           x1.010 (+27 -15)           67% /  6%
+   10/5+2                 5.995e-03 x1.014           x1.014 (+25 -8)            67% /  6%
+   10/5+3                 6.065e-03 x1.026           x1.026 (+38 -7)            67% /  6%
+   10/5+4                 5.995e-03 x1.014           x1.014 (+24 -7)            68% /  6%
+   par 5/5/5              6.040e-03 x1.022           x1.022 (+38 -12)           72% /  6%
+   time until the value is final, mean / 99.9th percentile, us: the last outcome after the end of the program
+   2/1           S  1.66 / 51.38 ,  P  0.12 /  0.99
+   3/1           S  2.70 / 38.36 ,  P  0.15 /  1.02
+   4/1           S  5.33 / 67.75*,  P  0.19 /  1.24
+   5/1           S  8.32 / 95.13*,  P  0.24 /  1.43
+   6/1           S 11.27 / 124.92*,  P  0.28 /  1.67
+   7/1           S 13.93 / 155.14*,  P  0.33 /  1.99
+   9/1           S 17.52 / 196.93*,  P  0.43 /  2.80
+   10/5          S  5.25 / 60.75 ,  P  0.38 /  1.68
+   10/5+1        S  4.75 / 61.57 ,  P  0.17 /  1.03
+   10/5+2        S  4.37 / 60.22 ,  P  0.19 /  0.96
+   10/5+3        S  4.18 / 58.52 ,  P  0.21 /  1.02
+   10/5+4        S  4.19 / 58.50 ,  P  0.24 /  1.10
+   par 5/5/5    K=1  S  5.74 / 69.70 ,  P  0.42 /  1.78
+                K=3  S  5.07 / 56.32 ,  P  0.40 /  1.74
+
+XX |++>, d = 5: 109 qubits, 15 rounds and the readout in 11.30 us (753 ns per round); merged in rounds 5-9
+   joint graph: 408 detectors, 2068 edges, the longest over 2 rounds (2 such, summed p 8.7e-08); seed 7510, 200000 shots
+   carried by edges of rounds: m_XX 0-6, X_A 0-15, X_B 0-15
+   batch union-find: m_XX wrong 3.270e-03 +- 1.3e-04, X_A wrong 2.260e-03 +- 1.1e-04, X_B wrong 2.265e-03 +- 1.1e-04; any 5.605e-03 +- 1.7e-04; one window over the whole shot: 0 shots differ
+   m_XX: its own bits are measured at 4.59 us, the merge ends (every face of its last round measured) at 7.67 us, the program (patches read out) at 11.30 us
+   windows (rounds)       final   m_XX wrong, x batch        X_A wrong, x batch         X_B wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2   -1    1.084e-02 x3.315           4.615e-03 x2.042           4.485e-03 x1.980           x2.771 (+2210 -225)        78% / 11%
+   4/1       step 1, L  3   +0    4.765e-03 x1.457           2.990e-03 x1.323           2.970e-03 x1.311           x1.382 (+530 -102)        108% / 13%
+   5/1       step 1, L  4   +1    3.780e-03 x1.156           2.520e-03 x1.115           2.515e-03 x1.110           x1.131 (+201 -54)         136% / 15%
+   6/1       step 1, L  5   +2    3.505e-03 x1.072           2.440e-03 x1.080           2.405e-03 x1.062           x1.068 (+112 -36)         162% / 16%
+   7/1       step 1, L  6   +3    3.440e-03 x1.052           2.385e-03 x1.055           2.375e-03 x1.049           x1.046 (+77 -25)          183% / 16%
+   9/1       step 1, L  8   +5    3.350e-03 x1.024           2.345e-03 x1.038           2.315e-03 x1.022           x1.023 (+45 -19)          207% / 16%
+   9/7       prefix, L  2   -1    7.530e-03 x2.303           2.560e-03 x1.133           2.660e-03 x1.174           x1.804 (+996 -95)          51% /  4%
+   10/7      prefix, L  3   +0    3.930e-03 x1.202           2.380e-03 x1.053           2.340e-03 x1.033           x1.132 (+174 -26)          54% /  4%
+   11/7      prefix, L  4   +1    3.405e-03 x1.041           2.335e-03 x1.033           2.315e-03 x1.022           x1.037 (+51 -10)           58% /  4%
+   12/7      prefix, L  5   +2    3.325e-03 x1.017           2.310e-03 x1.022           2.280e-03 x1.007           x1.019 (+24 -3)            61% /  5%
+   13/7      prefix, L  6   +3    3.305e-03 x1.011           2.280e-03 x1.009           2.280e-03 x1.007           x1.009 (+12 -2)            65% /  5%
+   15/7      prefix, L  8   +5    3.275e-03 x1.002           2.275e-03 x1.007           2.275e-03 x1.004           x1.005 (+6 -0)             72% /  5%
+   10/5                     +5    3.325e-03 x1.017           2.300e-03 x1.018           2.290e-03 x1.011           x1.016 (+30 -12)           72% /  6%
+   10/5+1                   +4    3.290e-03 x1.006           2.275e-03 x1.007           2.300e-03 x1.015           x1.011 (+21 -9)            71% /  6%
+   10/5+2                   +3    3.375e-03 x1.032           2.325e-03 x1.029           2.295e-03 x1.013           x1.021 (+31 -7)            71% /  6%
+   10/5+3    aligned        +2    3.340e-03 x1.021           2.325e-03 x1.029           2.275e-03 x1.004           x1.021 (+30 -6)            71% /  6%
+   10/5+4                   +6    3.340e-03 x1.021           2.305e-03 x1.020           2.310e-03 x1.020           x1.019 (+29 -8)            72% /  6%
+   par 5/5/5                +6    3.350e-03 x1.024           2.280e-03 x1.009           2.295e-03 x1.013           x1.012 (+37 -23)           78% /  6%
+   time until the value is final, mean / 99.9th percentile, us: the merge outcome after the end of the merge | the last outcome after the end of the program
+   3/1           no decode time  -0.78,  S  +1.07 / +30.27 ,  P  -0.67 /  -0.07 |  S  3.09 / 62.72 ,  P  0.15 /  1.03
+   4/1           no decode time  -0.00,  S  +3.56 / +54.31*,  P  +0.13 /  +0.88 |  S  5.89 / 79.88*,  P  0.19 /  1.22
+   5/1           no decode time  +0.72,  S  +6.44 / +82.94*,  P  +0.87 /  +1.79 |  S  9.10 / 109.84*,  P  0.24 /  1.44
+   6/1           no decode time  +1.45,  S  +9.65 / +114.83*,  P  +1.62 /  +2.77 |  S 12.30 / 145.25*,  P  0.29 /  1.73
+   7/1           no decode time  +2.17,  S +13.08 / +147.80*,  P  +2.37 /  +3.84 |  S 15.23 / 178.60*,  P  0.34 /  2.23
+   9/1           no decode time  +3.62,  S +20.04 / +217.85*,  P  +3.86 /  +6.13 |  S 19.12 / 237.74*,  P  0.44 /  3.25
+   10/5          no decode time  +3.62,  S  +7.87 / +68.56 ,  P  +3.87 /  +4.77 |  S  5.66 / 71.90 ,  P  0.38 /  1.71
+   10/5+1        no decode time  +2.90,  S  +6.89 / +59.45 ,  P  +3.15 /  +4.04 |  S  5.09 / 63.34 ,  P  0.17 /  1.06
+   10/5+2        no decode time  +2.17,  S  +5.95 / +53.50 ,  P  +2.43 /  +3.33 |  S  4.70 / 65.07 ,  P  0.19 /  0.97
+   10/5+3        no decode time  +1.45,  S  +5.06 / +50.87 ,  P  +1.70 /  +2.59 |  S  4.51 / 67.60 ,  P  0.22 /  1.06
+   10/5+4        no decode time  +3.64,  S  +8.26 / +75.23 ,  P  +3.88 /  +4.79 |  S  4.63 / 71.60 ,  P  0.24 /  1.15
+   par 5/5/5    K=1  no decode time  +3.64,  S  +9.87 / +89.77 ,  P  +4.05 /  +5.57 |  S  6.30 / 86.13 ,  P  0.44 /  1.97
+                K=3  no decode time  +3.64,  S  +9.14 / +72.99 ,  P  +4.05 /  +5.57 |  S  5.51 / 69.35 ,  P  0.42 /  1.93
+
+CNOT |00>, d = 5: 169 qubits, 20 rounds and the readout in 15.05 us (752 ns per round); merged in rounds 5-9, 10-14
+   joint graph: 768 detectors, 3965 edges, the longest over 2 rounds (4 such, summed p 1.3e-07); seed 7530, 100000 shots
+   carried by edges of rounds: Z_C 0-20, Z_T 0-20
+   batch union-find: Z_C wrong 3.030e-03 +- 1.7e-04, Z_T wrong 8.080e-03 +- 2.8e-04; any 1.014e-02 +- 3.2e-04; one window over the whole shot: 0 shots differ
+   windows (rounds)       Z_C wrong, x batch         Z_T wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2 6.450e-03 x2.129           2.052e-02 x2.540           x2.463 (+1665 -182)       122% / 16%
+   4/1       step 1, L  3 3.830e-03 x1.264           1.056e-02 x1.307           x1.297 (+399 -98)         175% / 19%
+   5/1       step 1, L  4 3.300e-03 x1.089           9.100e-03 x1.126           x1.115 (+180 -63)         227% / 22%
+   6/1       step 1, L  5 3.210e-03 x1.059           8.630e-03 x1.068           x1.069 (+116 -46)         277% / 24%
+   7/1       step 1, L  6 3.170e-03 x1.046           8.520e-03 x1.054           x1.054 (+90 -35)          324% / 26%
+   9/1       step 1, L  8 3.080e-03 x1.017           8.440e-03 x1.045           x1.038 (+67 -28)          398% / 28%
+   10/5                   3.100e-03 x1.023           8.270e-03 x1.024           x1.023 (+39 -16)          120% /  8%
+   10/5+1                 3.110e-03 x1.026           8.190e-03 x1.014           x1.018 (+30 -12)          119% /  8%
+   10/5+2                 3.120e-03 x1.030           8.210e-03 x1.016           x1.022 (+31 -9)           119% /  8%
+   10/5+3                 3.100e-03 x1.023           8.250e-03 x1.021           x1.024 (+33 -9)           119% /  8%
+   10/5+4                 3.070e-03 x1.013           8.190e-03 x1.014           x1.016 (+28 -12)          120% /  8%
+   par 5/5/5              3.080e-03 x1.017           8.360e-03 x1.035           x1.029 (+47 -18)          137% / 10%
+   time until the value is final, mean / 99.9th percentile, us: the last outcome after the end of the program
+   3/1           S  7.71 / 74.68*,  P  0.23 /  1.17
+   4/1           S 15.24 / 100.36*,  P  0.29 /  1.40
+   5/1           S 23.43 / 146.35*,  P  0.36 /  1.61
+   6/1           S 31.53 / 196.99*,  P  0.42 /  2.04
+   7/1           S 39.16 / 247.24*,  P  0.49 /  2.65
+   9/1           S 51.74 / 347.20*,  P  0.63 /  4.39
+   10/5          S 11.58 / 95.57*,  P  0.55 /  1.94
+   10/5+1        S 11.01 / 89.40*,  P  0.24 /  1.28
+   10/5+2        S 10.54 / 89.15*,  P  0.27 /  1.08
+   10/5+3        S 10.21 / 89.38*,  P  0.30 /  1.15
+   10/5+4        S 10.23 / 90.09*,  P  0.33 /  1.23
+   par 5/5/5    K=1  S 16.18 / 115.72*,  P  1.09 /  3.18
+                K=3  S 12.14 / 89.57 ,  P  0.75 /  2.39
+
+CNOT |++>, d = 5: 169 qubits, 20 rounds and the readout in 15.05 us (752 ns per round); merged in rounds 5-9, 10-14
+   joint graph: 768 detectors, 3962 edges, the longest over 2 rounds (2 such, summed p 8.7e-08); seed 7540, 100000 shots
+   carried by edges of rounds: X_C 0-20, X_T 0-20
+   batch union-find: X_C wrong 9.450e-03 +- 3.1e-04, X_T wrong 3.120e-03 +- 1.8e-04; any 1.067e-02 +- 3.2e-04; one window over the whole shot: 0 shots differ
+   windows (rounds)       X_C wrong, x batch         X_T wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2 2.251e-02 x2.382           6.330e-03 x2.029           x2.328 (+1649 -232)       121% / 16%
+   4/1       step 1, L  3 1.241e-02 x1.313           3.780e-03 x1.212           x1.296 (+429 -113)        173% / 19%
+   5/1       step 1, L  4 1.064e-02 x1.126           3.380e-03 x1.083           x1.120 (+191 -63)         225% / 22%
+   6/1       step 1, L  5 9.920e-03 x1.050           3.300e-03 x1.058           x1.049 (+97 -45)          274% / 24%
+   7/1       step 1, L  6 9.830e-03 x1.040           3.220e-03 x1.032           x1.037 (+82 -42)          319% / 26%
+   9/1       step 1, L  8 9.730e-03 x1.030           3.170e-03 x1.016           x1.027 (+64 -35)          391% / 28%
+   10/5                   9.590e-03 x1.015           3.130e-03 x1.003           x1.013 (+26 -12)          118% /  8%
+   10/5+1                 9.650e-03 x1.021           3.200e-03 x1.026           x1.022 (+26 -3)           117% /  8%
+   10/5+2                 9.550e-03 x1.011           3.190e-03 x1.022           x1.012 (+24 -11)          117% /  8%
+   10/5+3                 9.620e-03 x1.018           3.170e-03 x1.016           x1.017 (+34 -16)          117% /  8%
+   10/5+4                 9.500e-03 x1.005           3.140e-03 x1.006           x1.006 (+21 -15)          118% /  8%
+   par 5/5/5              9.600e-03 x1.016           3.160e-03 x1.013           x1.018 (+31 -12)          132% /  9%
+   time until the value is final, mean / 99.9th percentile, us: the last outcome after the end of the program
+   3/1           S  7.55 / 74.17*,  P  0.20 /  1.11
+   4/1           S 15.02 / 111.08*,  P  0.26 /  1.39
+   5/1           S 23.06 / 150.38*,  P  0.33 /  1.74
+   6/1           S 30.98 / 202.10*,  P  0.39 /  2.17
+   7/1           S 38.43 / 258.46*,  P  0.47 /  2.82
+   9/1           S 50.65 / 355.46*,  P  0.61 /  4.46
+   10/5          S 11.35 / 96.40*,  P  0.52 /  2.01
+   10/5+1        S 10.73 / 93.97*,  P  0.22 /  1.32
+   10/5+2        S 10.25 / 91.80*,  P  0.24 /  1.09
+   10/5+3        S  9.88 / 94.63*,  P  0.28 /  1.19
+   10/5+4        S  9.79 / 94.90*,  P  0.31 /  1.30
+   par 5/5/5    K=1  S 15.58 / 107.94*,  P  1.05 /  3.19
+                K=3  S 11.79 / 87.94 ,  P  0.72 /  2.34
+
+ZZ |00>, d = 7: 209 qubits, 21 rounds and the readout in 15.88 us (756 ns per round); merged in rounds 7-13
+   joint graph: 1104 detectors, 6111 edges, the longest over 2 rounds (6 such, summed p 2.0e-07); seed 7700, 100000 shots
+   carried by edges of rounds: m_ZZ 0-8, Z_A 0-21, Z_B 0-21
+   batch union-find: m_ZZ wrong 1.170e-03 +- 1.1e-04, Z_A wrong 5.100e-04 +- 7.1e-05, Z_B wrong 4.500e-04 +- 6.7e-05; any 1.680e-03 +- 1.3e-04; one window over the whole shot: 0 shots differ
+   m_ZZ: its own bits are measured at 6.13 us, the merge ends (every face of its last round measured) at 10.76 us, the program (patches read out) at 15.88 us
+   windows (rounds)       final   m_ZZ wrong, x batch        Z_A wrong, x batch         Z_B wrong, x batch         any x batch (+a -b)       work S / P
+   3/1       step 1, L  2   -3    1.421e-02 x12.145          4.010e-03 x7.863           3.460e-03 x7.689           x10.982 (+1735 -58)       195% / 20%
+   4/1       step 1, L  3   -2    4.600e-03 x3.932           1.740e-03 x3.412           1.460e-03 x3.244           x3.720 (+504 -47)         271% / 24%
+   5/1       step 1, L  4   -1    2.410e-03 x2.060           8.500e-04 x1.667           7.500e-04 x1.667           x1.917 (+187 -33)         350% / 27%
+   6/1       step 1, L  5   +0    1.600e-03 x1.368           6.300e-04 x1.235           5.500e-04 x1.222           x1.327 (+78 -23)          426% / 30%
+   7/1       step 1, L  6   +1    1.420e-03 x1.214           6.800e-04 x1.333           5.100e-04 x1.133           x1.244 (+54 -13)          498% / 32%
+   8/1       step 1, L  7   +2    1.340e-03 x1.145           6.200e-04 x1.216           5.000e-04 x1.111           x1.161 (+41 -14)          563% / 34%
+   9/1       step 1, L  8   +3    1.330e-03 x1.137           5.900e-04 x1.157           4.800e-04 x1.067           x1.143 (+33 -9)           621% / 35%
+   11/1      step 1, L 10   +5    1.280e-03 x1.094           5.400e-04 x1.059           4.500e-04 x1.000           x1.083 (+23 -9)           700% / 36%
+   13/1      step 1, L 12   +7    1.260e-03 x1.077           5.000e-04 x0.980           4.600e-04 x1.022           x1.048 (+16 -8)           724% / 34%
+   11/9      prefix, L  2   -3    8.940e-03 x7.641           1.110e-03 x2.176           1.110e-03 x2.467           x5.917 (+855 -29)         142% /  7%
+   12/9      prefix, L  3   -2    3.210e-03 x2.744           7.300e-04 x1.431           7.300e-04 x1.622           x2.327 (+253 -30)         145% /  8%
+   13/9      prefix, L  4   -1    1.960e-03 x1.675           5.500e-04 x1.078           5.000e-04 x1.111           x1.488 (+102 -20)         144% /  7%
+   14/9      prefix, L  5   +0    1.480e-03 x1.265           5.300e-04 x1.039           4.900e-04 x1.089           x1.196 (+43 -10)          152% /  7%
+   15/9      prefix, L  6   +1    1.300e-03 x1.111           5.400e-04 x1.059           4.800e-04 x1.067           x1.083 (+19 -5)           158% /  7%
+   16/9      prefix, L  7   +2    1.270e-03 x1.085           5.200e-04 x1.020           4.800e-04 x1.067           x1.060 (+14 -4)           165% /  7%
+   17/9      prefix, L  8   +3    1.280e-03 x1.094           5.200e-04 x1.020           4.800e-04 x1.067           x1.065 (+13 -2)           172% /  8%
+   19/9      prefix, L 10   +5    1.210e-03 x1.034           5.100e-04 x1.000           4.500e-04 x1.000           x1.024 (+5 -1)            186% /  8%
+   21/9      prefix, L 12   +7    1.190e-03 x1.017           5.100e-04 x1.000           4.500e-04 x1.000           x1.012 (+3 -1)            201% /  8%
+   14/7                     +7    1.320e-03 x1.128           6.000e-04 x1.176           4.700e-04 x1.044           x1.137 (+26 -3)           194% /  9%
+   14/7+5    aligned        +2    1.260e-03 x1.077           5.200e-04 x1.020           4.800e-04 x1.067           x1.054 (+15 -6)           192% /  9%
+   time until the value is final, mean / 99.9th percentile, us: the merge outcome after the end of the merge | the last outcome after the end of the program
+   3/1           no decode time  -2.31,  S  +5.56 / +142.14*,  P  -2.13 /  -0.66 |  S 18.19 / 355.50*,  P  0.30 /  3.74
+   4/1           no decode time  -1.54,  S +12.94 / +139.60*,  P  -1.32 /  -0.07 |  S 30.50 / 311.66*,  P  0.37 /  2.40
+   5/1           no decode time  -0.79,  S +21.48 / +194.08*,  P  -0.53 /  +1.08 |  S 43.71 / 374.24*,  P  0.45 /  2.87
+   6/1           no decode time  -0.02,  S +30.77 / +266.40*,  P  +0.28 /  +2.64 |  S 56.51 / 409.65*,  P  0.53 /  3.62
+   7/1           no decode time  +0.74,  S +40.51 / +332.17*,  P  +1.09 /  +4.23 |  S 68.65 / 505.65*,  P  0.61 /  4.97
+   8/1           no decode time  +1.48,  S +50.73 / +414.42*,  P  +1.87 /  +6.08 |  S 79.76 / 602.82*,  P  0.71 /  6.32
+   9/1           no decode time  +2.21,  S +61.21 / +492.64*,  P  +2.66 /  +7.79 |  S 89.59 / 683.71*,  P  0.81 /  7.79
+   11/1          no decode time  +3.66,  S +82.29 / +653.90*,  P  +4.24 / +11.43 |  S 103.68 / 826.99*,  P  1.02 /  9.97
+   13/1          no decode time  +5.12,  S +103.07 / +821.32*,  P  +5.84 / +15.05 |  S 109.13 / 896.98*,  P  1.25 / 11.37
+   14/7          no decode time  +5.12,  S +25.51 / +192.30*,  P  +5.69 /  +7.20 |  S 25.68 / 225.24*,  P  0.90 /  3.25
+   14/7+5        no decode time  +1.48,  S +16.28 / +150.34*,  P  +2.05 /  +3.48 |  S 22.37 / 204.44*,  P  0.52 /  1.89
+
+2. The price of waiting: logical error per round of an idle Beta-1 patch, memory experiments of 50 rounds, batch union-find
+   d = 3, 100000 shots per basis: memory-Z 8.058e-04 +- 1.3e-05 (3874 failures), memory-X 7.650e-04 +- 1.3e-05 (3685 failures), together 1.571e-03 +- 1.8e-05 per round of 726 ns
+   d = 5, 100000 shots per basis: memory-Z 1.507e-04 +- 5.5e-06 (748 failures), memory-X 1.598e-04 +- 5.7e-06 (793 failures), together 3.106e-04 +- 7.9e-06 per round of 728 ns
+   d = 7, 50000 shots per basis: memory-Z 3.807e-05 +- 3.9e-06 (95 failures), memory-X 2.884e-05 +- 3.4e-06 (72 failures), together 6.691e-05 +- 5.2e-06 per round of 730 ns
+
+3. A step that waits for the merge outcome (a conditional gate). Decided L rounds past its last edge ("prefix" above), the outcome is wrong more often than with batch
+   union-find, and n patches idle from the end of the merge until the decision (rounds measured, then the decode time of model P, mean over the shots). The cost of the
+   decision is the sum: errors added (paired: every row decodes the same shots) + n x the wait x the price of 2 +- both standard errors. It leaves out what no L changes:
+   batch union-find's own errors, which include the logical errors that the two patches collect in the d rounds before the merge
+   ZZ |00>, m_ZZ, d = 3: batch wrong 1.036e-02 +- 2.3e-04, of which about 4.8e-03 from the rounds before the merge
+      L   final   wrong                   errors added             wait, us (rounds)   cost with n = 1            n = 2                    n = 10
+      2     +1    1.053e-02 +- 2.3e-04    +1.75e-04 +- 4.9e-05    0.82 (1.13)       1.95e-03 +- 5.3e-05   3.72e-03 +- 6.4e-05   1.79e-02 +- 2.1e-04 
+      3     +2    1.035e-02 +- 2.3e-04    -5.00e-06 +- 1.3e-05    1.55 (2.14)       3.35e-03 +- 4.2e-05   6.71e-03 +- 8.0e-05   3.35e-02 +- 3.9e-04 
+      4     +3    1.036e-02 +- 2.3e-04    +5.00e-06 +- 8.7e-06    2.28 (3.14)       4.94e-03 +- 5.9e-05   9.88e-03 +- 1.2e-04   4.94e-02 +- 5.8e-04 
+   XX |++>, m_XX, d = 3: batch wrong 1.068e-02 +- 2.3e-04, of which about 4.6e-03 from the rounds before the merge
+      L   final   wrong                   errors added             wait, us (rounds)   cost with n = 1            n = 2                    n = 10
+      1     +0    1.229e-02 +- 2.5e-04    +1.61e-03 +- 1.1e-04    0.06 (0.08)       1.74e-03 +- 1.1e-04   1.87e-03 +- 1.1e-04   2.91e-03 +- 1.2e-04 
+      2     +1    1.100e-02 +- 2.3e-04    +3.25e-04 +- 5.8e-05    0.79 (1.09)       2.03e-03 +- 6.1e-05   3.74e-03 +- 7.0e-05   1.74e-02 +- 2.1e-04 
+      3     +2    1.071e-02 +- 2.3e-04    +3.50e-05 +- 1.7e-05    1.52 (2.09)       3.33e-03 +- 4.2e-05   6.62e-03 +- 7.9e-05   3.29e-02 +- 3.9e-04 
+      4     +3    1.069e-02 +- 2.3e-04    +1.50e-05 +- 8.7e-06    2.25 (3.10)       4.89e-03 +- 5.8e-05   9.77e-03 +- 1.1e-04   4.88e-02 +- 5.7e-04 
+   ZZ |00>, m_ZZ, d = 5: batch wrong 3.075e-03 +- 1.2e-04, of which about 1.5e-03 from the rounds before the merge
+      L   final   wrong                   errors added             wait, us (rounds)   cost with n = 1            n = 2                    n = 10
+      2     -1    7.420e-03 +- 1.9e-04    +4.34e-03 +- 1.6e-04    0.00 (0.00)       4.35e-03 +- 1.6e-04   4.35e-03 +- 1.6e-04   4.35e-03 +- 1.6e-04 
+      3     +0    3.695e-03 +- 1.4e-04    +6.20e-04 +- 6.7e-05    0.23 (0.31)       7.17e-04 +- 6.7e-05   8.15e-04 +- 6.7e-05   1.59e-03 +- 7.2e-05 
+      4     +1    3.225e-03 +- 1.3e-04    +1.50e-04 +- 3.7e-05    1.01 (1.39)       5.81e-04 +- 3.9e-05   1.01e-03 +- 4.3e-05   4.46e-03 +- 1.2e-04 
+      5     +2    3.085e-03 +- 1.2e-04    +1.00e-05 +- 1.4e-05    1.77 (2.43)       7.63e-04 +- 2.4e-05   1.52e-03 +- 4.1e-05   7.54e-03 +- 1.9e-04 
+      6     +3    3.115e-03 +- 1.2e-04    +4.00e-05 +- 1.4e-05    2.51 (3.45)       1.11e-03 +- 3.1e-05   2.18e-03 +- 5.7e-05   1.08e-02 +- 2.7e-04 
+      8     +5    3.080e-03 +- 1.2e-04    +5.00e-06 +- 5.0e-06    4.00 (5.50)       1.71e-03 +- 4.4e-05   3.42e-03 +- 8.7e-05   1.71e-02 +- 4.4e-04 
+   XX |++>, m_XX, d = 5: batch wrong 3.270e-03 +- 1.3e-04, of which about 1.6e-03 from the rounds before the merge
+      L   final   wrong                   errors added             wait, us (rounds)   cost with n = 1            n = 2                    n = 10
+      2     -1    7.530e-03 +- 1.9e-04    +4.26e-03 +- 1.6e-04    0.00 (0.00)       4.26e-03 +- 1.6e-04   4.26e-03 +- 1.6e-04   4.26e-03 +- 1.6e-04 
+      3     +0    3.930e-03 +- 1.4e-04    +6.60e-04 +- 6.9e-05    0.26 (0.35)       7.69e-04 +- 6.9e-05   8.78e-04 +- 6.9e-05   1.75e-03 +- 7.4e-05 
+      4     +1    3.405e-03 +- 1.3e-04    +1.35e-04 +- 3.6e-05    1.00 (1.37)       5.61e-04 +- 3.8e-05   9.87e-04 +- 4.2e-05   4.39e-03 +- 1.1e-04 
+      5     +2    3.325e-03 +- 1.3e-04    +5.50e-05 +- 2.3e-05    1.74 (2.39)       7.98e-04 +- 3.0e-05   1.54e-03 +- 4.4e-05   7.48e-03 +- 1.9e-04 
+      6     +3    3.305e-03 +- 1.3e-04    +3.50e-05 +- 1.7e-05    2.49 (3.42)       1.10e-03 +- 3.2e-05   2.16e-03 +- 5.7e-05   1.07e-02 +- 2.7e-04 
+      8     +5    3.275e-03 +- 1.3e-04    +5.00e-06 +- 8.7e-06    3.98 (5.46)       1.70e-03 +- 4.4e-05   3.40e-03 +- 8.7e-05   1.70e-02 +- 4.3e-04 
+   ZZ |00>, m_ZZ, d = 7: batch wrong 1.170e-03 +- 1.1e-04, of which about 5.3e-04 from the rounds before the merge
+      L   final   wrong                   errors added             wait, us (rounds)   cost with n = 1            n = 2                    n = 10
+      2     -3    8.940e-03 +- 3.0e-04    +7.77e-03 +- 2.9e-04    0.00 (0.00)       7.77e-03 +- 2.9e-04   7.77e-03 +- 2.9e-04   7.77e-03 +- 2.9e-04 
+      3     -2    3.210e-03 +- 1.8e-04    +2.04e-03 +- 1.6e-04    0.00 (0.00)       2.04e-03 +- 1.6e-04   2.04e-03 +- 1.6e-04   2.04e-03 +- 1.6e-04 
+      4     -1    1.960e-03 +- 1.4e-04    +7.90e-04 +- 1.1e-04    0.02 (0.03)       7.92e-04 +- 1.1e-04   7.94e-04 +- 1.1e-04   8.08e-04 +- 1.1e-04 
+      5     +0    1.480e-03 +- 1.2e-04    +3.10e-04 +- 7.0e-05    0.56 (0.77)       3.61e-04 +- 7.0e-05   4.13e-04 +- 7.0e-05   8.24e-04 +- 8.1e-05 
+      6     +1    1.300e-03 +- 1.1e-04    +1.30e-04 +- 4.6e-05    1.36 (1.86)       2.54e-04 +- 4.7e-05   3.79e-04 +- 5.0e-05   1.37e-03 +- 1.1e-04 
+      7     +2    1.270e-03 +- 1.1e-04    +1.00e-04 +- 4.0e-05    2.13 (2.91)       2.95e-04 +- 4.3e-05   4.90e-04 +- 5.0e-05   2.05e-03 +- 1.6e-04 
+      8     +3    1.280e-03 +- 1.1e-04    +1.10e-04 +- 3.6e-05    2.89 (3.96)       3.75e-04 +- 4.1e-05   6.40e-04 +- 5.5e-05   2.76e-03 +- 2.1e-04 
+     10     +5    1.210e-03 +- 1.1e-04    +4.00e-05 +- 2.0e-05    4.41 (6.04)       4.44e-04 +- 3.7e-05   8.49e-04 +- 6.6e-05   4.08e-03 +- 3.1e-04 
+     12     +7    1.190e-03 +- 1.1e-04    +2.00e-05 +- 1.4e-05    5.93 (8.12)       5.63e-04 +- 4.4e-05   1.11e-03 +- 8.5e-05   5.45e-03 +- 4.2e-04 
+
+checks: one whole-shot window equals batch union-find in every shot, and every layout's correction clears the syndrome in every shot
+runtime 5046 s

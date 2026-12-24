@@ -1,0 +1,5 @@
+     decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
+     joint matching              m_ZZ 0.00681, Z_A 0.00556, Z_B 0.00533               0.01321+-0.00036        0       0       0       6.04
+     correlated joint matching   m_ZZ 0.00498, Z_A 0.00375, Z_B 0.00364               0.00930+-0.00030      845     613     222      73.37
+   separate / joint decode time 1.9-3.3x;
+runtime 7507 s

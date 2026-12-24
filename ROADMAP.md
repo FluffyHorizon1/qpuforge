@@ -13,7 +13,7 @@ assumptions listed in each design spec. They are design targets, not measured pe
 
 | Phase | Chip | Purpose | Simulation gate | Hardware gate |
 |---|---|---|---|---|
-| 0 — Tooling | atomforge, qpuforge v0.1–v0.4 | Materials and processor emulation, validated physics | done (807 validation checks) | n/a |
+| 0 — Tooling | atomforge, qpuforge v0.1–v0.4 | Materials and processor emulation, validated physics | done (1198 validation checks) | n/a |
 | **Alpha** | **AF-17 (Alpha-1 v1.1)** | First error-correction-ready chip: distance-3 surface code, 17 qubits | passed (designs/alpha1-v11); mask DRC and the metal-connectivity check are clean in the model, but the connectivity has open review findings (docs/design/mask-connectivity.md) and no foundry DRC has been run: not fabrication-ready | open: fabricate and characterise |
 | **Beta** | **BF-49 (Beta-1 rev C)** | Show logical error falling with code size: distance 5, 49 qubits | criteria met in simulation; mask DRC and the metal-connectivity check clean in the model, with open review findings on the connectivity; control-line budget missed by the flux line (9.7× vs 10×); foundry DRC not yet run: not fabrication-ready (designs/beta1) | open |
 | **Gamma** | **GF-97 (Gamma-1)** + 2×d5 | Distance 7; logical operations (lattice surgery); real-time decoding | memory criteria met in simulation; mask DRC and the metal-connectivity check clean in the model, with open review findings on the connectivity; control-line budget missed by the flux line (9.7× vs 10×); foundry DRC not yet run: not fabrication-ready (designs/gamma1). Lattice-surgery ZZ, XX and CNOT simulated at d = 3, 5 (results/surgery_study.txt) | planned |
@@ -177,16 +177,22 @@ the chip in the same data file.
   d = 3 and 5, with the qubits that join at a merge prepared just in time. With Beta-1 physics at d = 5 the ZZ outcome
   is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets some output wrong in 0.62 % of runs
   (`results/surgery_study.txt`). Also simulated: one joint decoder for all observables (same predictions as the
-  separate decoders on 1,600,000 shots, 1.9–3.7× less decode time); a two-pass correlated decoder (CNOT at d = 5:
-  0.62 % to 0.40 %, but 164 µs per shot against 14.5 µs, so not a real-time candidate); and operations through a
+  separate decoders on 1,600,000 shots, with matching 1.4–2.3× less decode time); a two-pass correlated decoder
+  (CNOT at d = 5: 0.62 % to 0.39 % with matching for the second pass, and 0.40 % with union-find in both at 2.4 times
+  the decode time of one union-find pass, `docs/design/correlated-union-find.md`); and operations through a
   straight routing strip (CNOT at d = 5 with strips of 7: 1.09 %, same 12 rounds, 289 qubits against 169), where the
   merge outcome and the logical that crosses the strip pay for its length. Chip account for "2×d5 + routing": two
   adjacent d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines, and 169 qubits with a strip of 7; a
   CNOT needs a third patch, 169 to 289 qubits and 672 to 1156 lines. The 8-frequency plan and the existing 16 CZ
   calibrations cover every lattice with no frequency collision. In the fabrication Monte Carlo 96–100 % of the chips
-  are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 66–91 % at 2 % (as fabricated), the
-  larger lattices lower. Still open: a layout and control-line routing for these chips (none exists), routes with
-  bends, real-time feed-forward of the corrections, and a correlated decoder fast enough for real time.
+  are collision-free at 0.5 % junction spread (trimmed) on every lattice, and 58–91 % at 2 % (as fabricated), the
+  larger lattices lower. Also simulated: the two union-find passes with unfiltered hints on the parallel-growth cost
+  model of the streaming decoder, where each of the 1,600,000 shots of the surgery study's decoder comparison is decoded
+  within 4.84 µs of its last round (a model of a design; nothing synthesised); the circuit-level fault distance of every decoded observable; and routes with bends, an
+  S between offset patches and a U bus along two patches, with the CZ orders in the route chosen by a model of hook
+  errors: an S band only d deep keeps the full distance, a U bus must be 2d − 1 deep. Still open: a layout and
+  control-line routing for these chips (none exists), the CNOT through bent routes and a router for more patches, a U at
+  full distance with a bus d deep, a synthesis of the decoder, and real-time feed-forward of the corrections.
 - Real-time decoding at < 1 µs per round: FPGA first, then an ASIC. The exact software decoder is the reference.
   Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)
@@ -212,12 +218,28 @@ the chip in the same data file.
   transfer is never better than DQLR that dumps the leakage on a resolved difference, and shot by shot the dump is
   better in all four cases at ten times the leakage and in one of the four at the chip's own. See
   `docs/design/data-leakage-herald.md`.
+- A leakage prior in the detector error model (`apply_leakage_prior`, `qpuforge qec --leak-prior`, opt-in): the faults
+  of leakage as edge probabilities, which also reach shots without a herald. At ten times Gamma-1's leakage and with
+  exact matching it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by 15.2% at d = 5
+  when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of derived herald
+  weights the figures are 2.7%, not resolved, 4.2% and 10.4%. At the chip's own leakage no change is resolved at d = 3
+  and 5; d = 7 was not decoded there. When leakage lasts, a prior three to ten times too strong does better than the
+  right one (24% and 26% fewer failures against 16%, at d = 5), probably because independent edges lose that the faults
+  of one excitation come together. Open: a decoder that keeps them together. See `docs/design/leakage-prior.md` and
+  `results/leak_prior_study.txt`.
 - An operation-count model of the streaming union-find decoder with two stated hardware cost models
   (`docs/design/streaming-union-find-fpga.md`; a model, nothing synthesised). At d = 7, the chip's own noise and
   250 MHz, a serial block-RAM design keeps up on average (78% of the round for a 10-round window committing 5), and the
   largest backlog seen in 50,000 shots was 1205 rounds (1337 with a 20-round window); with parallel cluster growth it
   was 4.7 rounds (7.6). These are the largest values seen, not bounds. Open: synthesis, to test the model's timing
   assumptions.
+- Windowed decoding of lattice-surgery operations (`surgery_stream.hpp`, `docs/design/windowed-surgery-decoding.md`):
+  the sliding and parallel windows of the union-find decoder on the joint graph of an operation, when each outcome is
+  final, and what waiting for a merge outcome costs. With Beta-1 physics at d = 5 a merge outcome decided one round after
+  the merge ends is wrong 1.05x as often as with batch union-find, and for a step that one patch waits for that is the best
+  moment to decide; with more patches waiting it is the end of the merge. The decision times are the decoder's cost model.
+  Open: a gate that acts on the outcome (a T gate by injection), the path from the decoder back to the control system, and
+  a synthesis.
 - An impact veto: per-shot impact injection, a sliding space-time window veto calibrated to a false-veto rate, and the
   floor with shot-by-shot discard or a latched hold. See `docs/design/impact-veto.md`.
 - Linear-time fault enumeration: setup cost linear in the number of rounds (Gamma-1, d = 7, 50 rounds: 1.3 s against

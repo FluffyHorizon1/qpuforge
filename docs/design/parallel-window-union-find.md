@@ -29,6 +29,12 @@ The commit regions partition the rounds: each round is committed by exactly one 
 window (`StreamingUnionFind(n, edges, rounds, window, commit)`) is the same per-window spec with one dependency, the
 previous window. Its graphs and results are unchanged.
 
+`qpuforge qec --decoder uf-parallel` takes commit, buffer and gap from `--commit`, `--buffer` and `--gap`, each the
+code distance of the chip by default (the papers below use buffers of about d). The first defaults were a fixed 3
+rounds; the study's buffer sweep at d = 7 (`results/parallel_window_study.txt` §1, 10,000 shots) shows what short
+buffers cost there: 46, 27 and 21 failures with buffers of 1, 2 and 4 rounds, against 19 with 7 and 18 for batch
+union-find. `--buffer` and `--gap` accept up to 1,000,000 rounds.
+
 Inner decoder: the weighted union-find of `union-find-decoder.md` (Delfosse and Nickerson growth, then peeling),
 the same one the batch decoder uses. A first-layer window that holds the whole shot is that batch decoder. The test
 `parallel_windows` checks this on one window (`ParallelWindows{16, 3, 3}` over a 15-round d = 5 memory): the failure
@@ -66,10 +72,24 @@ Three papers. The mapping onto (C, B, G) is this code's reading of them; it is n
 
 Edges of the memory graph span at most one round (`edge_span()`). The parallel constructor refuses B < span or
 G < span: an edge that touches a commit region reaches at most `span` rounds out of it, so it stays inside that
-window's buffer and does not touch the next commit region. It also refuses a layout that would commit one detector
-edge in two windows (`max_edge_commits() > 1`). A seam whose time boundaries are both closed must have every vertex
-joined to the boundary vertex; otherwise a syndrome left in that component could not be cleared. The sequential
-constructor does not apply the seam check (its past boundary is closed and its future boundary is open).
+window's buffer and does not touch the next commit region. The sequential constructor refuses window - commit < span
+for the same reason (a committed edge must end inside its window). The parallel constructor also refuses a layout
+that would commit one detector edge in two windows (`max_edge_commits() > 1`).
+
+Seam connectivity. A seam's time boundaries are both closed, so a detector of the seam that has an edge into a commit
+region is cut off there: a first-layer window's commit can toggle it, and an error chain that crosses the boundary
+can leave it an odd share. Its part of the seam graph must therefore reach the boundary vertex, or union-find, which
+cannot clear an odd cluster that reaches no boundary, would leave a defect. The constructor refuses a seam where such
+a detector reaches no boundary. A part of the seam graph with no cut-off detector is a whole component of the
+detector graph: no fault and no commit makes its parity odd, so it is not refused (for example, a detector that no
+modelled fault flips, as when some noise sources are switched off). With measurement errors only (readout and reset,
+`qec --off T1,Tphi,thermal,zz,exchange,control,leakage`) the middle rounds have no spatial boundary, so the parallel
+layout is refused; the sliding window reaches the boundary of the final readout through its open future and decodes
+those graphs. The sequential constructor does not apply the seam check.
+
+A commit, buffer or gap larger than the shot gives the same windows as one of R + 1 rounds, and the constructor lays
+the windows out with those values, so no sum overflows (`window()` saturates at `INT_MAX`). `StreamScratch::residual`
+counts the detectors a decode left uncleared: zero whenever the constructor accepted the layout.
 
 `parallel_windows` checks, on the test chip:
 
@@ -82,9 +102,18 @@ constructor does not apply the seam check (its past boundary is closed and its f
 - At d = 5, 15 rounds, 30,000 shots, seed 811: one first-layer window matches batch union-find's failure count, and
   the layouts whose buffer is at least 3 rounds stay under 1.10 times that count. This 1.10 is a test bound on
   that sample, not a fitted logical error and not a result for Gamma-1.
-- A two-round edge is refused unless buffer and gap are both at least 2 (3 of 6 pairs refused, 3 accepted). A seam
-  with no path to the boundary is refused; the same cut inside a commit region, and a single window with no seam,
-  are not.
+- The window graphs (62 windows at d = 3 and 5, three layouts) equal the graphs rebuilt from the detector error
+  model by the open and closed time-boundary rules, vertex and edge counts.
+- A two-round edge is refused unless buffer and gap are both at least 2, and a sliding window unless window - commit
+  is at least 2 (4 of 8 settings refused, 4 accepted). A seam detector stranded in its seam (its edges within the seam
+  and to the boundary removed, its edges into the commit regions kept) is refused, and so is a graph with no boundary
+  edges. Not refused: the same stranded detector inside a commit region, a seam detector with no edges at all, and a
+  single window with no seam. With measurement errors only the parallel layout is refused, and the sliding window
+  4/2 clears all 300 syndromes drawn at 5 times the model's probabilities.
+- Commit, buffer or gap of `INT_MAX` gives the windows, dependencies and decodes of R + 1 rounds.
+- Heralds: one first-layer window over the whole shot, with 5% of the edges re-weighted (30% of those erased),
+  matches batch union-find with the same lengths in prediction and correction on 800 syndromes. Three parallel
+  layouts with heralds, half of the decodes with the pre-decoder, leave no defect in 1,800 decodes.
 
 ## K identical units
 
@@ -95,7 +124,9 @@ before, the finish times are the single-queue recurrence
 `finish[j] = max(finish[j - 1], arrive[j]) + cost[j]`, the same floating-point operations. The test checks that
 recurrence on 200 random chains, and that three units do not change a chain. It also checks a hand schedule: three
 first-layer jobs arriving at 4, 8 and 10 with cost 5, and two seams of cost 2 that need their two neighbours. On one
-unit the finish times are 9, 14, 19, 21, 23. On two units they are 9, 13, 15, 15, 17.
+unit the finish times are 9, 14, 19, 21, 23. On two units they are 9, 13, 15, 15, 17. Two jobs released together go
+in index order (costs 10, 5, 1, the last two waiting for the first: 10, 15, 16), and jobs released while the unit is
+busy go in order of release, not shortest first (arrivals 0, 1, 2: also 10, 15, 16).
 
 `run_stream_profile(..., units)` places each window on that schedule. The cost of a window is `UFCostModel` applied
 to its operation counts (`streaming-union-find-fpga.md`: serial block RAM, or parallel cluster growth, both at
@@ -110,6 +141,15 @@ Three times, all in cycles of that model, reported as a fraction of the round:
   block run end to end and the units start idle at each block; the sequential layout is one chain across the block,
   and the parallel layout's shots do not depend on each other.
 - **Reaction time of a shot.** The decision time of its final round, with the units idle at the start of that shot.
+
+These times include the two ends of each shot, where windows are cut short, and on 51-round shots that lowers the
+mean decision time by an amount that depends on the layout. In a long memory, with decoding taking no time, the mean
+wait for a round's decision is W - (C + 1)/2 rounds for the sliding window W/C, and
+[C (B + (C - 1)/2) + G (C + B + (G - 1)/2)] / (C + G) rounds for the parallel layout C/B/G (a round of a commit
+region waits for its window's last buffer round, a round of a seam for the next first-layer window's): 14.5 rounds
+for 20/10, 13.5 for 7/7/7 and 20.5 for 7/7/21. On the study's 51-round shots the instantaneous decoder gives 12.45,
+11.14 and 14.98 rounds (`results/parallel_window_study.txt` §2, d = 7, model I): the parallel layouts' ends cut more.
+Compare layouts on the long-memory values, not on the per-shot means.
 
 The test checks the histogram totals (each window, round and shot once per schedule), that a sequential chain is
 unchanged at 3 units, and that on the parallel layout the mean decision time does not get worse as the unit count
@@ -143,5 +183,6 @@ The rest of the table, including d = 3 and 5, is the text file.
   numerical, shot by shot against batch union-find, on the syndromes the study names.
 - The decoder still runs on a whole shot. The window order is the one a stream would deliver; rounds are not read
   from a device.
-- Lattice-surgery graphs are not windowed here.
+- Lattice-surgery graphs are not windowed here. `windowed-surgery-decoding.md` does that, with this layout and with the
+  sliding one.
 - The first-window commit of Skoric et al. (2d rounds) and Tan et al.'s seam offset of 0 are not implemented.

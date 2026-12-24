@@ -158,16 +158,8 @@ inline CouplerNull coupler_exchange_null(const TransmonLevels& A, const Transmon
         }
     }
     const auto ev = sym_eigen(H, dim, V);
-    auto dressed = [&](int a, int b, int c) {
-        const int s = idx(a, b, c);
-        int best = 0; double bw = -1;
-        for (int m = 0; m < dim; ++m) {
-            const double w = V[std::size_t(s) * dim + m] * V[std::size_t(s) * dim + m];
-            if (w > bw) { bw = w; best = m; }
-        }
-        return ev[best];
-    };
-    const double E00 = dressed(0, 0, 0), E10 = dressed(1, 0, 0), E01 = dressed(0, 1, 0), E11 = dressed(1, 1, 0);
+    const auto col = dressed_columns(V, dim, {idx(0, 0, 0), idx(1, 0, 0), idx(0, 1, 0), idx(1, 1, 0)});
+    const double E00 = ev[std::size_t(col[0])], E10 = ev[std::size_t(col[1])], E01 = ev[std::size_t(col[2])], E11 = ev[std::size_t(col[3])];
     R.f_GHz = C.f01();
     R.J_MHz = Jp(R.f_GHz) * 1e3;
     R.zz_kHz = (E11 - E10 - E01 + E00) * 1e6;
@@ -476,6 +468,21 @@ struct ChipReport {
     double mean_err_1q{0}, mean_err_2q{0}, mean_T1_us{0}, mean_T2_us{0}, max_abs_zz_kHz{0};
 };
 
+// The summary of a report, formed from its entries: means over the qubits and over the designed pairs, and the largest
+// idle |ZZ| over every pair. A function that rewrites entries calls it afterwards. The collision count and the warnings
+// stay as analyze formed them from the design.
+inline void summarize_report(ChipReport& R) {
+    R.mean_err_1q = R.mean_err_2q = R.mean_T1_us = R.mean_T2_us = R.max_abs_zz_kHz = 0;
+    const int n = int(R.q.size());
+    int n2 = 0;
+    for (const auto& q : R.q) { R.mean_err_1q += q.err_1q / n; R.mean_T1_us += q.T1_us / n; R.mean_T2_us += q.T2_us / n; }
+    for (const auto& p : R.pairs) {
+        if (p.designed) { R.mean_err_2q += p.err_2q; ++n2; }
+        R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
+    }
+    if (n2) R.mean_err_2q /= n2;
+}
+
 struct AnalyzeOptions { int levels{5}; double parasitic_g_MHz{0.1}; };
 
 inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
@@ -492,7 +499,9 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
         const double cc = c.C_fF * 1e-15;
         C[std::size_t(i) * n + i] += cc; C[std::size_t(j) * n + j] += cc;
         C[std::size_t(i) * n + j] -= cc; C[std::size_t(j) * n + i] -= cc;
-        designed.insert({std::min(i, j), std::max(i, j)});
+        // without capacitance a fixed coupling is no coupler: a CZ there would never end
+        if (c.C_fF != 0 || D.tunable_coupler()) designed.insert({std::min(i, j), std::max(i, j)});
+        else R.warnings.push_back("pair Q" + std::to_string(c.a) + "-Q" + std::to_string(c.b) + ": coupling without capacitance, not a coupler");
     }
     const std::vector<double> Ci = inverse(C, n);
     auto ci = [&](int i, int j) { return Ci[std::size_t(i) * n + j]; };
@@ -599,12 +608,8 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
                 H[std::size_t(s) * dim + (x2 * L + y2)] += G * qa.levels.n(x, x2) * qb.levels.n(y, y2);
         }
         const auto ev = sym_eigen(H, dim, V);   // direct capacitive coupling only; mediated exchange enters via J_eff
-        auto dressed = [&](int x, int y) {
-            const int s = x * L + y; int best = 0; double bw = -1;
-            for (int m = 0; m < dim; ++m) { const double w = V[std::size_t(s) * dim + m] * V[std::size_t(s) * dim + m]; if (w > bw) { bw = w; best = m; } }
-            return ev[best];
-        };
-        const double E00 = dressed(0, 0), E01 = dressed(0, 1), E10 = dressed(1, 0), E11 = dressed(1, 1);
+        const auto col = dressed_columns(V, dim, {0, 1, L, L + 1});   // |00>, |01>, |10>, |11>
+        const double E00 = ev[std::size_t(col[0])], E01 = ev[std::size_t(col[1])], E10 = ev[std::size_t(col[2])], E11 = ev[std::size_t(col[3])];
         p.zz_kHz = (E11 - E10 - E01 + E00) * 1e6;
         const double Dl = qa.f01 - qb.f01;
         p.zz_pert_kHz = 2 * g * g * (qa.alpha + qb.alpha) / ((Dl + qa.alpha) * (Dl - qb.alpha)) * 1e6;
@@ -680,14 +685,7 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
         R.pairs.push_back(p);
     }
 
-    // --- aggregates
-    int n2 = 0;
-    for (const auto& q : R.q) { R.mean_err_1q += q.err_1q / n; R.mean_T1_us += q.T1_us / n; R.mean_T2_us += q.T2_us / n; }
-    for (const auto& p : R.pairs) {
-        if (p.designed) { R.mean_err_2q += p.err_2q; ++n2; }
-        R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
-    }
-    if (n2) R.mean_err_2q /= n2;
+    summarize_report(R);
     return R;
 }
 

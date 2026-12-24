@@ -101,7 +101,7 @@ static void memory_end_to_end(const std::string& name, const MemorySetup& M, lon
           "%s: detection statistics differ (%a vs %a)", name.c_str(), a.detection_rate, b.detection_rate);
     CHECK(same(a.leak_frac_data, b.leak_frac_data) && same(a.leak_frac_meas, b.leak_frac_meas) && same(a.leak_events_per_shot, b.leak_events_per_shot),
           "%s: leakage tallies differ (data %a vs %a, measure %a vs %a)", name.c_str(), a.leak_frac_data, b.leak_frac_data, a.leak_frac_meas, b.leak_frac_meas);
-    CHECK(ra.failed == rb.failed && ra.syndrome == rb.syndrome, "%s: per-shot records differ", name.c_str());
+    CHECK(ra.failed == rb.failed && ra.syndrome == rb.syndrome && ra.leaked == rb.leaked, "%s: per-shot records differ", name.c_str());
     if (o.herald.on)
         CHECK(same(a.heralds_per_shot, b.heralds_per_shot) && same(a.herald_true_frac, b.herald_true_frac),
               "%s: herald tallies differ (%a vs %a)", name.c_str(), a.heralds_per_shot, b.heralds_per_shot);
@@ -133,7 +133,7 @@ static void surgery_case(const std::string& name, const SurgeryExperiment& E, lo
     const SurgerySetup M = prepare_surgery(D, R, leaky(D, R), E, surgery_decode_basis(E), correlated);
     shot_by_shot(name, M.frame, M.is_data, {}, seed, shots, nullptr, nullptr);
     std::vector<SurgeryDecoder> modes = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF};
-    if (correlated) modes.push_back(SurgeryDecoder::Correlated);
+    if (correlated) { modes.push_back(SurgeryDecoder::Correlated); modes.push_back(SurgeryDecoder::CorrelatedUF); }
     const auto a = run_surgery_decoders(M, shots, seed, modes, 0);
     const auto b = run_surgery_decoders(M, shots, seed, modes, 1);
     CHECK(a.size() == b.size(), "%s: result counts differ", name.c_str());
@@ -141,7 +141,8 @@ static void surgery_case(const std::string& name, const SurgeryExperiment& E, lo
         const SurgeryResult &x = a[m], &y = b[m];
         CHECK(x.errors == y.errors && x.any_errors == y.any_errors && same(x.p, y.p) && same(x.p_any, y.p_any) && same(x.p_sem, y.p_sem),
               "%s, decoder %zu: logical errors differ (any %ld vs %ld)", name.c_str(), m, x.any_errors, y.any_errors);
-        CHECK(x.differ == y.differ && x.any_fixed == y.any_fixed && x.any_broken == y.any_broken && x.differ_with == y.differ_with,
+        CHECK(x.differ == y.differ && x.any_fixed == y.any_fixed && x.any_broken == y.any_broken && x.differ_with == y.differ_with &&
+              x.worse_than == y.worse_than,
               "%s, decoder %zu: decoder comparisons differ", name.c_str(), m);
         CHECK(same(x.mean_defects, y.mean_defects) && same(x.detection_rate, y.detection_rate) && x.max_defects == y.max_defects &&
               same(x.leak_events_per_shot, y.leak_events_per_shot),

@@ -129,22 +129,30 @@ the review does not use; what is still open is named in each item:
   at d = 3 and 5 (`../../results/surgery_study.txt`), with the qubits that join at a merge prepared just in time. With
   Beta-1 physics (also Gamma-1's) at d = 5 the ZZ outcome is wrong in 0.15 % of measurements and a CNOT on |00⟩ gets
   some output wrong in 0.62 % of runs. A joint decoder for all observables gives the same predictions as separate
-  decoders in 1.9–3.7× less decode time; a two-pass correlated decoder lowers the CNOT's 0.62 % to 0.40 % but takes
-  164 µs per shot against 14.5 µs, so it is not a real-time candidate. Operations through a straight routing strip take
+  decoders, with matching in 1.4–2.3× less decode time. A two-pass correlated decoder lowers the CNOT's 0.62 % to
+  0.39 % with matching for the second pass, and to 0.40 % with union-find in both
+  (`../../docs/design/correlated-union-find.md`, `../../results/correlated_uf_study.txt`). On this chip's distance-7
+  memory two union-find passes fail 0.38 times as often as one, at 2.5 times the decode time; the version that works in
+  real-time windows is not built.
+  Operations through a straight routing strip take
   the same number of rounds; with strips of 7 the CNOT is wrong in 1.09 % of runs. Two adjacent d = 5 patches need 109 qubits and 432 lines, the three patches of a CNOT 169
   to 289 qubits; the 8-frequency plan and the 16 CZ calibrations of this chip cover them without a frequency
   collision. Open: a layout and control-line routing for the patches and their routing region (only the qubit and line
-  count exists), routes with bends, real-time feed-forward of the corrections.
+  count exists), the CNOT through bent routes and a router for more patches, real-time feed-forward of the corrections.
 - **Leakage-aware decoding.** Implemented (`HeraldSpec`, `qpuforge qec --herald`,
   `../../docs/design/heralded-leakage.md`): three-state readout heralds a leaked measure qubit and the matching is
   re-weighted. At d = 7 with the leakage-removing reset and exact matching, heralds lower the logical error by 10 % at
   the chip's own CZ leakage and by 40 % at ten times that (`../../results/decoder_study.txt` §3).
   Weights derived from the leakage model (`--herald-weights derived`, `../../docs/design/derived-herald-weights.md`)
   are an option; the fixed factors stay the default. On the same syndromes with exact matching (CZ model version 4),
-  at d = 7 and ten times the leakage they give 199 failures in 200,000 shots against 227 for the fixed factors (3.4
+  at d = 7 and ten times the leakage they give 198 failures in 200,000 shots against 227 for the fixed factors (3.5
   standard errors, shot by shot) and 375 without heralds (`../../results/decoder_study2.txt` §1). Heralding data-qubit
   leakage by leaving it on the measure qubit after DQLR was modelled and does not pay: with heralds it is never better
   than DQLR that dumps the leakage on a resolved difference (§2 of the same file).
+  A leakage prior in the decoder's model (`--leak-prior`, `../../docs/design/leakage-prior.md`, off by default) also
+  reaches shots without a herald. At d = 7 and ten times the leakage, with exact matching, it gives 1739 failures
+  against 1837 without heralds in 1,000,000 shots (−5.3 % ± 1.0 %), and 1026 against 1071 on top of the derived weights
+  (`../../results/leak_prior_study.txt` §4). At the chip's own leakage no change is resolved at d = 3 and 5.
 - **Real-time decoding.** In software, union-find (`qpuforge qec --decoder uf`) gives 1.00–1.13× the logical error of
   exact matching at d = 3 to 7. Its sliding-window version (`--decoder uf-stream`) comes within 1.08× of batch
   union-find with a 10-round window committing 5, and takes 1.7–1.8 µs per committed round at d = 7, against a round of

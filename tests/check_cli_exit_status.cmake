@@ -29,10 +29,19 @@ expect_status(1 run "${CHIP}" ghz:3 --shots)        # missing value
 expect_status(1 run "${CHIP}" ghz:3 --shots lots)   # malformed number (was 2, from std::stoi)
 expect_status(1 run "${CHIP}")                      # missing <circuit>
 expect_status(2 analyze "${MISSING}")               # error while running: the chip file cannot be read
+expect_status(2 run "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/h_two_operands.qasm")   # a circuit file with a statement that cannot be read
 # 3: a virtual chip with 8 us of dephasing the model does not know fails the gate by a wide margin (logical error per
 # round above the limit, measured/model ratio about 4-5 against 2). Made here, so no committed design file is involved.
 expect_status(0 synth-chip "${CHIP}" "${OUT}" --seed 1 --shots 200 --rounds 2,4,6 --z-only --hidden-dephasing-us 8)
 expect_status(3 hwgate "${CHIP}" "${OUT}" --shots 200)
+
+# circuits without a state fidelity
+expect_status(2 run "${CHIP}" qft:30000)            # wider than the chip, refused before it is built
+expect_status(0 run "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/reuse_qubit.qasm" --traj 20)      # measures before its end: outcomes only
+expect_status(2 budget "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/reuse_qubit.qasm" --traj 20)   # ... and no fidelity to split up
+expect_status(0 new "${OUT}.line2.json" --line 2 --arch tunable)
+expect_status(0 run "${OUT}.line2.json" xeb:3 --traj 2)     # the 3 is the number of cycles, not of qubits
+file(REMOVE "${OUT}.line2.json")
 
 # qec: options that need another option
 expect_status(1 qec "${MISSING}" --veto)
@@ -54,6 +63,11 @@ expect_status(1 qec "${MISSING}" --herald --herald-weights model)      # unknown
 expect_status(1 qec "${MISSING}" --herald --herald-weights derived --herald-factor 0.3)   # the factor belongs to the fixed rule
 expect_status(1 qec "${MISSING}" --herald --herald-weights derived --herald-rule detector)
 expect_status(2 qec "${MISSING}" --herald --herald-weights derived --leakage-removal lrr+dqlr --dqlr-herald)   # accepted: stops at the missing chip
+expect_status(2 qec "${MISSING}" --leak-prior)                         # accepted, with or without heralds
+expect_status(2 qec "${MISSING}" --herald --leak-prior)
+expect_status(1 qec "${MISSING}" --leak-prior on)                      # a flag: it takes no value
+# derived herald weights in the impact veto's runs too (was 2: that section had no herald model)
+expect_status(0 qec "${CHIP}" --rounds 2 --shots 100 --herald --herald-weights derived --bursts --veto)
 # qec: value ranges (probabilities and the herald factor in [0, 1], the veto window >= 1, radii and rates >= 0)
 foreach(o --herald-fidelity --herald-false --herald-factor)
   expect_status(1 qec "${MISSING}" --herald ${o} 1.5)
@@ -85,6 +99,8 @@ expect_status(1 qec "${MISSING}" --decoder uf-parallel --window 4)
 expect_status(1 qec "${MISSING}" --decoder uf-parallel --commit 0)
 expect_status(1 qec "${MISSING}" --decoder uf-parallel --buffer 0)
 expect_status(1 qec "${MISSING}" --decoder uf-parallel --gap 0)
+expect_status(1 qec "${MISSING}" --decoder uf-parallel --buffer 1000001)
+expect_status(1 qec "${MISSING}" --decoder uf-parallel --gap 2147483647)
 # surgery (no chip file): the noiseless check alone passes; bad values are usage errors
 expect_status(0 surgery --op cnot --d 3 --shots 0 --samples 1)
 expect_status(1 surgery --op yy)
@@ -100,6 +116,9 @@ expect_status(1 surgery --gap 2)                     # the strip length is odd
 expect_status(1 surgery --gap 0)
 expect_status(1 surgery --gap 17)
 expect_status(1 surgery --decoder exact)             # qec's decoder names are not surgery's
+expect_status(1 surgery --hints unfiltered --shots 0)                      # the hints belong to the two-pass decoders
+expect_status(1 surgery --decoder correlated-uf --hints none --shots 0)    # filtered or unfiltered
+expect_status(0 surgery --op zz --d 3 --decoder correlated-uf --hints filtered --shots 0 --samples 1)   # the default, named
 # analyze: the materials options
 expect_status(1 analyze "${MISSING}" --loss-tangent)
 expect_status(1 analyze "${MISSING}" --materials "")

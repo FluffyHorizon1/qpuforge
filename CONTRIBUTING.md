@@ -21,11 +21,11 @@ By contributing, you confirm that you have the right to submit the change and th
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-./build/test_qpuforge                 # 807 validation checks; or:
+./build/test_qpuforge                 # 1198 validation checks; or:
 ctest --test-dir build -LE smoke      # one CTest entry per group, excluding end-to-end smokes
 ```
 
-`ctest` labels are `unit`, `physics`, `pulse`, `qec`, `layout` and `smoke`. The five `smoke` entries run the Alpha-1 v1.1, Beta-1 and Gamma-1 review programs and the lattice-surgery study (`surgery_study`) with 200 shots, and the flux-line study (`flux_distortion_study`) on a reduced set; they write into the build tree and leave committed outputs untouched.
+`ctest` labels are `unit`, `physics`, `pulse`, `qec`, `layout` and `smoke`. The seven `smoke` entries run the Alpha-1 v1.1, Beta-1 and Gamma-1 review programs, the lattice-surgery study (`surgery_study`), the windowed surgery study (`surgery_stream_study`) and the correlated union-find study (`correlated_uf_study`) with 200 shots, and the flux-line study (`flux_distortion_study`) on a reduced set; they write into the build tree and leave committed outputs untouched.
 
 Please run `./build/test_qpuforge` or `ctest --test-dir build -LE smoke` before opening a pull request. Mention any tests you could not run, and why.
 

@@ -16,7 +16,7 @@ endif()
 # enough to change eps from 0.01200 to 0.01223 at 8 threads (see results/PROVENANCE.md).
 # Every target, including the fp_contract guard, must use this list (see tests/check_fp_contract_flags.cmake).
 set(QPUFORGE_COMPILE_OPTIONS -Wall -Wextra -O3 -ffp-contract=off)
-foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp parallel_window_study:examples/parallel_window_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
+foreach(t qpuforge_cli:src/qpuforge.cpp test_qpuforge:tests/test_qpuforge.cpp design_study:examples/design_study.cpp alpha1_review:examples/alpha1_review.cpp alpha1_v11_review:examples/alpha1_v11_review.cpp beta1_review:examples/beta1_review.cpp gamma1_review:examples/gamma1_review.cpp decoder_study:examples/decoder_study.cpp decoder_sweeps:examples/decoder_sweeps.cpp decoder_study2:examples/decoder_study2.cpp surgery_study:examples/surgery_study.cpp surgery_stream_study:examples/surgery_stream_study.cpp flux_distortion_study:examples/flux_distortion_study.cpp cz_spectator_study:examples/cz_spectator_study.cpp parallel_window_study:examples/parallel_window_study.cpp leak_prior_study:examples/leak_prior_study.cpp correlated_uf_study:examples/correlated_uf_study.cpp test_fp_contract:tests/test_fp_contract.cpp)
   string(REPLACE ":" ";" parts ${t})
   list(GET parts 0 name)
   list(GET parts 1 src)
@@ -58,8 +58,8 @@ target_compile_definitions(qpuforge_git_stamp PUBLIC QPUFORGE_GIT_STAMP)   # git
 target_compile_options(qpuforge_git_stamp PRIVATE ${QPUFORGE_COMPILE_OPTIONS})
 # Every program that includes git_stamp.hpp (through review_io.hpp) belongs in this list. One that is left out says
 # "unknown" in its outputs; the CTest guard git_stamp_wiring fails for it.
-foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study flux_distortion_study cz_spectator_study
-             parallel_window_study)
+foreach(name alpha1_v11_review beta1_review gamma1_review decoder_study decoder_sweeps decoder_study2 surgery_study surgery_stream_study flux_distortion_study cz_spectator_study
+             parallel_window_study leak_prior_study correlated_uf_study)
   target_link_libraries(${name} PRIVATE qpuforge_git_stamp)
 endforeach()
 # the materials group reads its forge.materials.v0 sidecar fixtures from the source tree
@@ -117,9 +117,17 @@ qpuforge_cli_test(bad_choice "qpuforge new: --arch expects fixed or tunable, got
   new ${CLI_OUT}.json --line 2 --arch tunabel)
 qpuforge_cli_test(bad_noise_source "qpuforge run: --off: 'contrl' is not one of .*\\(did you mean 'control'\\?\\)" run ${CLI_CHIP} ghz:3 --off zz,contrl)
 qpuforge_cli_test(bad_circuit "qpuforge run: circuit 'ghz:three': ghz:N needs a whole number N >= 1" run ${CLI_CHIP} ghz:three)
+# (a circuit file that the reader refuses is an error while running, exit status 2)
+qpuforge_cli_test(bad_circuit_file "error: qasm: h takes 1 qubit, got 2 in 'h q\\[0\\],q\\[1\\]'" run ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/h_two_operands.qasm)
 qpuforge_cli_test(repeated_option "qpuforge run: option '--traj' given more than once" run ${CLI_CHIP} ghz:3 --traj 2 --traj 3)
 qpuforge_cli_test(extra_argument "qpuforge analyze: unexpected argument 'extra.json'" analyze ${CLI_CHIP} extra.json)
 qpuforge_cli_test(missing_argument "qpuforge run: missing <circuit>" run ${CLI_CHIP})
+# (tests/data/reuse_qubit.qasm resets a qubit after its measurement and uses it again)
+qpuforge_cli_test(run_reused_qubit "no state fidelity: the circuit resets a qubit or uses one again after its measurement\n  40 shots, one per trajectory\n  top outcomes:"
+  run ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/reuse_qubit.qasm --traj 40)
+qpuforge_cli_test(budget_reused_qubit "error: budget: no state fidelity to split up: the circuit resets a qubit or uses one again after its measurement"
+  budget ${CLI_CHIP} ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/reuse_qubit.qasm --traj 40)
+qpuforge_cli_test(circuit_too_wide "error: circuit needs 2147483648 qubits, chip has 17" run ${CLI_CHIP} bv:2147483647)
 qpuforge_cli_test(preset_takes_only_distance "qpuforge new: --name cannot be combined with --preset" new ${CLI_OUT}.json --preset alpha1 --name X)
 qpuforge_cli_test(burst_options_need_bursts "qpuforge qec: --burst-rate needs --bursts" qec ${CLI_CHIP} --burst-rate 1)
 qpuforge_cli_test(veto_needs_bursts "qpuforge qec: --veto needs --bursts" qec ${CLI_CHIP} --veto)
@@ -130,6 +138,13 @@ qpuforge_cli_test(herald_factor_is_fixed_only "qpuforge qec: --herald-factor app
   qec ${CLI_CHIP} --herald --herald-weights derived --herald-factor 0.3)
 qpuforge_cli_test(dqlr_herald_needs_dqlr "qpuforge qec: --dqlr-herald needs --leakage-removal lrr\\+dqlr" qec ${CLI_CHIP} --herald --dqlr-herald)
 qpuforge_cli_test(bad_herald_weights "qpuforge qec: --herald-weights expects fixed or derived, got 'model'" qec ${CLI_CHIP} --herald --herald-weights model)
+# accepted: the leakage prior alone, with heralds, with the impact section (the text says which part is decoded without
+# it), and on a chip whose leakage is switched off (nothing to add)
+qpuforge_cli_test(leak_prior "leakage prior: [0-9.]+ excitations per shot; [0-9.]+ expected faults per shot added on [1-9][0-9]* edges \\(0 new\\)"
+  qec ${CLI_CHIP} --rounds 2 --shots 500 --leak-prior)
+qpuforge_cli_test(leak_prior_bursts "decoded by exact matching, without heralds and without a leakage prior(.|\n)*impact veto, memory-Z(.|\n)*without heralds and without a leakage prior"
+  qec ${CLI_CHIP} --rounds 2 --shots 100 --herald --herald-weights derived --leak-prior --bursts --veto)
+qpuforge_cli_test(leak_prior_no_leakage "leakage prior: .*leakage is not simulated: nothing to add" qec ${CLI_CHIP} --rounds 2 --shots 500 --off leakage --leak-prior)
 qpuforge_cli_test(window_needs_stream "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --window 4)
 qpuforge_cli_test(commit_below_window "qpuforge qec: --commit \\(4\\) must be smaller than --window \\(4\\)"
   qec ${CLI_CHIP} --decoder uf-stream --window 4 --commit 4)
@@ -139,8 +154,12 @@ qpuforge_cli_test(window_not_parallel "qpuforge qec: --window needs --decoder uf
 qpuforge_cli_test(surgery_readout_needs_cnot "qpuforge surgery: --readout applies to --op cnot only" surgery --readout Z --shots 0)
 qpuforge_cli_test(surgery_even_distance "qpuforge surgery: --d expects odd distances from 3 to 15, got 4" surgery --d 3,4 --shots 0)
 qpuforge_cli_test(surgery_even_gap "qpuforge surgery: --gap expects an odd strip length from 1 to 15, got 2" surgery --gap 2 --shots 0)
-qpuforge_cli_test(surgery_bad_decoder "qpuforge surgery: --decoder expects separate, joint, uf, joint-uf, correlated or all, got 'jiont' \\(did you mean 'joint'\\?\\)"
+qpuforge_cli_test(surgery_bad_decoder "qpuforge surgery: --decoder expects separate, joint, uf, joint-uf, correlated, correlated-uf or all, got 'jiont' \\(did you mean 'joint'\\?\\)"
   surgery --decoder jiont --shots 0)
+qpuforge_cli_test(surgery_hints_needs_two_pass "qpuforge surgery: --hints applies to the two-pass decoders only \\(--decoder correlated, correlated-uf or all\\)"
+  surgery --decoder joint-uf --hints unfiltered --shots 0)
+qpuforge_cli_test(surgery_bad_hints "qpuforge surgery: --hints expects filtered or unfiltered, got 'unfilterd' \\(did you mean 'unfiltered'\\?\\)"
+  surgery --decoder correlated-uf --hints unfilterd --shots 0)
 qpuforge_cli_test(unknown_option_surgery "qpuforge surgery: unknown option '--shot' \\(did you mean '--shots'\\?\\)" surgery --shot 100)
 qpuforge_cli_test(bad_number_surgery_shots "qpuforge surgery: --shots expects an integer >= 0, got '1e5'" surgery --shots 1e5)
 qpuforge_cli_test(bad_seed_surgery "qpuforge surgery: --seed expects an integer from 0 to 18446744073709551615, got '-1'" surgery --shots 0 --seed -1)
@@ -201,13 +220,26 @@ set_tests_properties(cli_ok_surgery cli_ok_surgery_zz cli_ok_surgery_xx PROPERTI
 qpuforge_cli_test(ok_surgery_routing "CNOT d=3 \\|\\+\\+> strips 3: 89 qubits, .*noiseless tableau check, 2 random branches: 0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
   surgery --op cnot --d 3 --input ++ --gap 3 --decoder joint --shots 0 --samples 2)
 set_tests_properties(cli_ok_surgery_routing PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+# routes with bends: an S (B shifted sideways, the band 3 deep) and a bus below two side-by-side patches
+qpuforge_cli_test(ok_surgery_shift "ZZ measurement d=3 \\|00> strip 3 shift 4: 77 qubits, .*0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
+  surgery --op zz --d 3 --gap 3 --shift 4 --shots 0 --samples 2)
+qpuforge_cli_test(ok_surgery_bus "XX measurement d=3 \\|00> bus 3 \\(patches 1 apart\\): 75 qubits, .*0 detector firings, 0 wrong observables, 0 wrong reference bits  \\(ok\\)"
+  surgery --op xx --d 3 --input 00 --bus 3 --shots 0 --samples 2)
+set_tests_properties(cli_ok_surgery_shift cli_ok_surgery_bus PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+qpuforge_cli_test(surgery_odd_shift "qpuforge surgery: --shift expects an even shift from 0 to 30, got 3" surgery --gap 3 --shift 3 --shots 0)
+qpuforge_cli_test(surgery_shallow_bus "qpuforge surgery: --bus expects a depth from 3 to 15 \\(0: none\\), got 2" surgery --bus 2 --shots 0)
+qpuforge_cli_test(surgery_shift_and_bus "qpuforge surgery: --shift and --bus exclude each other" surgery --gap 3 --shift 2 --bus 3 --shots 0)
+qpuforge_cli_test(surgery_cnot_bus "qpuforge surgery: --shift and --bus apply to --op zz and xx only" surgery --op cnot --bus 3 --shots 0)
+qpuforge_cli_test(surgery_shallow_band "qpuforge surgery: a route with bends needs a band at least 3 deep \\(gap >= 3\\) \\(--op zz --input 00\\)"
+  surgery --shift 4 --shots 0)
 # runs that decode shots: every decoder choice once, and all of them on the same shots (in this order). They read a
 # copy of results/cz_cache.json (a full cache: nothing is calibrated and the copy is not rewritten).
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/results/cz_cache.json ${CLI_OUT}_surgery_cz_cache.json COPYONLY)
 qpuforge_cli_test(ok_surgery_decoders_all
-  "ZZ measurement d=3 \\|00>.*prepared just in time.*decoder: separate matching.*any observable wrong.*decoder: joint matching.*decoder: separate union-find.*decoder: joint union-find.*decoder: correlated joint matching.*against separate matching on the same shots"
+  "ZZ measurement d=3 \\|00>.*prepared just in time.*correlated edge pairs; hints filtered.*decoder: separate matching.*any observable wrong.*decoder: joint matching.*decoder: separate union-find.*decoder: joint union-find.*decoder: correlated joint matching.*decoder: correlated joint union-find.*against separate matching on the same shots"
   surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder all --cache ${CLI_OUT}_surgery_cz_cache.json)
-foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching")
+foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate union-find" "joint-uf:joint union-find" "correlated:correlated joint matching"
+             "correlated-uf:correlated joint union-find")
   string(REPLACE ":" ";" parts ${pair})
   list(GET parts 0 choice)
   list(GET parts 1 name)
@@ -216,6 +248,11 @@ foreach(pair "separate:separate matching" "joint:joint matching" "uf:separate un
   set_tests_properties(cli_ok_surgery_decoder_${choice} PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
 endforeach()
 set_tests_properties(cli_ok_surgery_decoders_all PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:")
+# --hints unfiltered, with the union-find two-pass decoder alone. The hints printed are those that the run reports (SurgeryResult::correlated),
+# so the option reached the decoder; the run of every decoder above names the default
+qpuforge_cli_test(ok_surgery_hints_unfiltered "correlated edge pairs; hints unfiltered.*decoder: correlated joint union-find \\(.*any observable wrong  0\\.[0-9]+"
+  surgery --op zz --d 3 --input 00 --shots 200 --seed 3 --decoder correlated-uf --hints unfiltered --cache ${CLI_OUT}_surgery_cz_cache.json)
+set_tests_properties(cli_ok_surgery_hints_unfiltered PROPERTIES FAIL_REGULAR_EXPRESSION "FAILED|error:|against ")   # one decoder only
 qpuforge_cli_test(ok_synth_chip "wrote .*cli_synth.json: 17 qubits"
   synth-chip ${CLI_CHIP} ${CLI_OUT}_synth.json --seed 1 --shots 50 --rounds 2 --z-only --hidden-dephasing-us 0 --cache ${CLI_OUT}_unused_cache.json)
 qpuforge_cli_test(ok_hwgate "wrote .*cli_gate.json"   # exit 3 (gate not passed) is ignored by the pass regex
@@ -245,6 +282,10 @@ set_tests_properties(cli_exit_status PROPERTIES LABELS unit)
 add_test(NAME cli_herald_stream COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:qpuforge_cli> -DCHIP=${CLI_CHIP}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_herald_stream.cmake)
 set_tests_properties(cli_herald_stream PROPERTIES LABELS unit)
+# `qec --leak-prior`: the prior must reach the decoder of the run with heralds and of its comparison, batch and streaming
+add_test(NAME cli_leak_prior_decoders COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:qpuforge_cli> -DCHIP=${CLI_CHIP} -DOUT=${CLI_OUT}_leaky.json
+         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_cli_leak_prior.cmake)
+set_tests_properties(cli_leak_prior_decoders PROPERTIES LABELS unit)
 # usage on request (exit 0, stdout): the pass-regex tests cannot see the exit status, so a script checks it
 foreach(m long:cli_help short:cli_help_short word:cli_help_word command:cli_help_command)
   string(REPLACE ":" ";" mp ${m})
@@ -362,14 +403,16 @@ add_test(NAME determinism_env COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:test_
 set_tests_properties(determinism determinism_env PROPERTIES LABELS unit)
 set(QPUFORGE_TESTS
   "decomposition:unit" "transmon:physics" "coupler_and_flux:physics" "zz_and_inverse_design:physics" "qasm:unit" "compiler:unit" "decoherence:physics"
-  "exchange:physics" "trajectories_vs_exact:physics" "ghz_metric:physics" "xeb:physics" "dynamic_circuits:unit"
+  "exchange:physics" "trajectories_vs_exact:physics" "noise_model_chip:unit" "ghz_metric:physics" "xeb:physics" "dynamic_circuits:unit"
   "surface_geometry:qec" "qec_circuits:qec" "frame_vs_statevector:qec" "eigensolver:unit" "pulse_cz:pulse" "flux_predistortion:pulse"
   "leakage_frame:qec" "calibrated_noise_plumbing:qec" "layout:layout" "layout_geometry:layout" "layout_checks:layout" "layout_presets:layout" "json_rfc:unit" "json_depth:unit" "gds_write:layout"
   "matching:qec" "fault_enumeration:qec" "memory_bases:qec" "bursts:qec" "characterisation:qec" "designs_v04:physics"
-  "union_find:qec" "heralds:qec" "impact_veto:qec" "streaming_uf:qec" "herald_weights:qec" "dqlr_herald:qec" "stream_ops:qec" "parallel_windows:qec"
-  "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec")
+  "union_find:qec" "heralds:qec" "impact_veto:qec" "streaming_uf:qec" "herald_weights:qec" "dqlr_herald:qec" "leak_prior:qec" "stream_ops:qec" "parallel_windows:qec"
+  "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec" "surgery_bends:qec" "correlated_uf:qec")
 # fast unit groups for the serialisation layers (JSON parser/writer + design files, GDSII stream writer)
 list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")
+# sliding-window and parallel-window decoding of lattice-surgery operations (docs/design/windowed-surgery-decoding.md)
+list(APPEND QPUFORGE_TESTS "surgery_stream:qec")
 # forge.materials.v0 sidecar reader (atomforge -> qpuforge, docs/DATA_CONTRACT.md); fixtures in tests/data
 list(APPEND QPUFORGE_TESTS "materials:unit")
 # q18 opt-in flux-line distortion term (docs/design/flux-line-distortion.md); reads a copy of results/cz_cache.json
@@ -378,6 +421,8 @@ list(APPEND QPUFORGE_TESTS "flux_line:pulse")
 list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
 # q36 follow-ups (#85): simultaneous neighbouring CZ and flux-tail spectator effect; the opt-in term at Ls = 4 (slow, below); each reads a copy of results/cz_cache.json
 list(APPEND QPUFORGE_TESTS "cz_spectator_followups:pulse" "cz_spectator_ls4:pulse")
+# q36 item 5: both gates of two neighbouring pairs in one register, flux-line tails in time; one chip pair at 4 levels (slow, below)
+list(APPEND QPUFORGE_TESTS "cz_simultaneous:pulse" "cz_simultaneous_chip:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
 foreach(t ${QPUFORGE_TESTS})
@@ -390,15 +435,23 @@ endforeach()
 # Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators and cz_spectator_followups run
 # their reduced mode, the same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-  set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
+  set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 cz_simultaneous cz_simultaneous_chip PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
 endif()
-# End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
+# End-to-end smoke runs of the review and study programs: 200 shots, outputs in the build tree, committed files
+# untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
-foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_distortion_study)
+foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study surgery_stream_study flux_distortion_study correlated_uf_study)
   add_test(NAME smoke_${name} COMMAND ${name} --smoke --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_${name}
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(smoke_${name} PROPERTIES LABELS smoke TIMEOUT 1800)
 endforeach()
+# A run of correlated_uf_study takes more than an hour and writes its outputs at the end. It has to stop at the start if it
+# cannot write them: here a directory has the name of the JSON file.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/unwritable/correlated_uf_study.json)
+add_test(NAME correlated_uf_study_unwritable COMMAND correlated_uf_study --smoke --out ${CMAKE_CURRENT_BINARY_DIR}/unwritable
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(correlated_uf_study_unwritable PROPERTIES LABELS unit TIMEOUT 60
+                     PASS_REGULAR_EXPRESSION "^cannot write [^\n]*correlated_uf_study.json\n$")
 
 
 # Hard fill-proof ground-strip gate (tests/test_layout_strip.cpp).
@@ -530,10 +583,17 @@ set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;l
 # output. tools/expected_fail_summary.py copies that into the CI job log and the step summary:
 # ctest --output-on-failure hides passing output, and a green "Passed" must not be read as the
 # 10 % / 10x thresholds being met.
+# The pass expression asks for the whole completed run, not GATE_VIOLATION alone: the GATE_VIOLATION lines, then the
+# expected_fail: line, then the closing "<mode>: N checks passed, M failed" line that main prints last. A crash or a
+# sanitizer abort after the first GATE_VIOLATION line therefore fails. (`.` matches across lines in CTest's regex.)
 set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;hard;layout;crosstalk"
-                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+                     FIXTURES_REQUIRED gate_lines
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION drive_crosstalk .*expected_fail:.*crosstalk: [0-9]+ checks passed, [0-9]+ failed"
+                     FAIL_REGULAR_EXPRESSION "ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtime error:" TIMEOUT 60)
 set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1"
-                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+                     FIXTURES_REQUIRED gate_lines
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION coupler_t1 .*expected_fail:.*coupler_t1: [0-9]+ checks passed, [0-9]+ failed"
+                     FAIL_REGULAR_EXPRESSION "ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtime error:" TIMEOUT 60)
 if(_qpuforge_gate_lines_sanitizer)
   # The full three-chip measure stays disabled under -fsanitize (too slow for the asan jobs).
   # The reduced fixture below is the sanitizer coverage: same mesh, same 10 % / 10x literals,
@@ -549,8 +609,11 @@ if(_qpuforge_gate_lines_sanitizer)
   add_test(NAME gate_lines_measure_reduced COMMAND test_layout_gates measure-reduced ${QPUFORGE_GATE_LINES_REDUCED})
   add_test(NAME gate_drive_crosstalk_reduced COMMAND test_layout_gates crosstalk-reduced ${QPUFORGE_GATE_LINES_REDUCED})
   add_test(NAME gate_coupler_t1_reduced COMMAND test_layout_gates coupler_t1-reduced ${QPUFORGE_GATE_LINES_REDUCED})
-  # Release, 2 threads, BF-49 + GF-97: 173 s on 14 Dec 2026 (the full three-chip
-  # measure is the ~552 s gcc-ASan figure). 1800 s leaves room for asan.
+  # Cost of the reduced measure (BF-49 + GF-97): 173 s in a local Release build, 2 threads,
+  # on 14 Dec 2026, which says little about sanitizers. Under ASan + UBSan in CI it took
+  # 508.85 s (gcc) and 322.01 s (clang) in dispatch run 49971741871, and 575.16 s (gcc) in the
+  # scheduled nightly 51303771084 (23 Dec 2026): about the ~552 s of the full three-chip
+  # measure under gcc ASan, so the reduction barely saves time there. TIMEOUT 1800 s.
   set_tests_properties(gate_lines_measure_reduced PROPERTIES LABELS "gate;layout;measure;lines;slow"
                        FIXTURES_SETUP gate_lines_reduced FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
   set_tests_properties(gate_drive_crosstalk_reduced PROPERTIES
@@ -634,7 +697,7 @@ endif()
 # job excludes it, and sanitizers-nightly runs it. Regular jobs run `ctest -LE smoke`, so `slow`
 # does not drop the full measure there.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
-             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
+             cz_spectators cz_spectator_ls4 cz_simultaneous_chip pulse_cz determinism surgery_joint surgery_bends
              APPEND PROPERTY LABELS slow)
 if(TEST gate_lines_measure)
   set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)

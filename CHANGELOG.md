@@ -53,6 +53,14 @@ does not commit its lower buffer; Tan et al.'s seam offset of 0 is not represent
 `docs/design/parallel-window-union-find.md`. Study: `examples/parallel_window_study.cpp` ->
 `results/parallel_window_study.{txt,json}`.
 
+A leakage prior in the detector error model (`qpuforge qec --leak-prior`, off by default): the faults that leakage
+causes, as edge probabilities, so that a shot without a herald is decoded with them in mind too. At ten times Gamma-1's
+leakage and with exact matching it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by
+15.2% at d = 5 when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of
+derived herald weights the figures are 2.8%, not resolved, 4.3% and 10.5%. At the chip's own leakage no change is
+resolved at d = 3 and 5; d = 7 was not decoded there. Study: `examples/leak_prior_study.cpp` ->
+`results/leak_prior_study.{txt,json}`.
+
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
 missing value or a malformed number is a usage error (exit 1), reported before any file is read.
 
@@ -403,6 +411,21 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `cli_materials_budget`, `cli_materials_run_refused`, `cli_materials_layout_refused`, `cli_materials_gds_refused`,
   `cli_materials_qec`, `cli_materials_cz_missing_chip`, `cli_materials_hwgate_missing_chip` and `cli_loss_tangent_alone`
   for the other sub-commands. `test_qpuforge` is built with `QPUFORGE_TEST_DATA`, the path of `tests/data`.
+- `qec.hpp`, a leakage prior in the detector error model (docs/design/leakage-prior.md), opt-in:
+  - `apply_leakage_prior(M)`, `build_leakage_prior`, `LeakagePrior` (`MemorySetup::leak_prior`): every consequence of
+    leakage, with the probability that it happens in a shot, combined with the Pauli faults on the edges of the model;
+    the decoder is rebuilt. `apply_leakage_prior(M, &heralds)` keeps only what silent readouts leave of it, for a
+    decoder that uses those heralds; other uses of such a setup are refused. With derived weights a herald on top of a
+    prior replaces what the weights hold for its readout; the fixed factors multiply the weights as before.
+  - `leakage_defects` and `expected_defects`: the detection events that leakage causes, followed one excitation at a
+    time, and those that an edge model predicts. `frame_detail::leak_faults`, `leak_events`.
+  - `ShotRecord::leaked`: the leakage excitations of every shot, so that a comparison on the same shots can be split
+    into those without and with leakage.
+  - `qpuforge qec --leak-prior`: the prior in the runs with and without heralds and in the impact veto. The burst
+    profile and the state-vector check are decoded without it.
+  - `examples/leak_prior_study.cpp`, `results/leak_prior_study.{txt,json}`, `docs/design/leakage-prior.md`.
+  - Tests: group `leak_prior` (39 checks, label `qec`), CLI guards `cli_leak_prior*`, new terms in the thread-count
+    determinism digest.
 - `qec.hpp`, herald weights derived from the leakage model (docs/design/derived-herald-weights.md):
   - `HeraldSpec::derived`; `HeraldModel` (`MemorySetup::herald_model`), `build_herald_model`, `prepare_herald_model`.
     Per heralded readout: the probability that the qubit was leaked, and the probability of a fault on each
@@ -488,6 +511,20 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
   correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
   defect could be left. Graphs with measurement errors only are still refused.
+- CLI: `qpuforge qec --herald --herald-weights derived --bursts --veto` stopped with exit status 2, because the setup of
+  the veto runs had no herald model. The memory runs and the veto now make their setups in one place.
+- `test_determinism`: the per-shot record of the run with derived herald weights was hashed in the same expression as the
+  run that fills it, so the digest could hold the hash of an empty record (C++ does not fix the order of the two calls).
+  It now hashes the filled record. Digests are compared within a test run only; none is stored.
+- A noise model that does not fit the chip is refused. `execute`, `run`, `run_records`, `run_ghz_fidelity`,
+  `run_density_fidelity` and `build_frame_program` (so `prepare_memory` and `prepare_surgery`) take the per-qubit
+  vectors and the pair maps of a `NoiseModel` by physical qubit. They now throw `std::invalid_argument` when a vector
+  that the run asks for does not have one entry per physical qubit, when a pair map names a qubit that the chip does
+  not have, or when `leak_cz` names a qubit outside its pair, for example "build_frame_program: the noise model does
+  not match the chip (T1_ns has 3 entries for 17 qubits)". A run without noise needs no vectors, and a channel that is
+  switched off may leave its vectors empty (the frame builder needs `T1_ns` also while the leakage model is on). The
+  command-line tool always forms the model from the chip it runs, so no result changes. Test group `noise_model_chip`
+  (16 checks).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -521,6 +558,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `fp_contract_flags` now requires the `QPUFORGE_COMPILE_OPTIONS` line for every `add_executable` and `add_library` in
   `CMakeLists.txt` (the target helper, `test_determinism` and the new library).
 
+- OpenQASM reader: a statement that cannot be read in full is refused, with its text, for example "qasm: h takes 1
+  qubit, got 2 in 'h q[0],q[1]'". Some were misread until now: `h q[0],q[1];` acted on `q[0]` only, `rx(1,2) q[0];`
+  dropped the second parameter, and `q[1x]` was index 1. A missing `;` could drop the next statement, or the last one,
+  without a word, and an included file other than `qelib1.inc` was skipped. The reader now checks the number of
+  operands and parameters, the form `name[number]` and the version in the header (2.0 only). It refuses registers of
+  different sizes in one gate or measurement, a qubit used twice in one gate, a register name used twice, any other
+  include file, a parameter that is not a finite number or is longer than 1000 characters, and a program without qubits
+  or beyond a million qubits or classical bits or ten million gates. The README lists what is read. Group `qasm` (20
+  checks, 3 before), the guard `cli_bad_circuit_file` and a `cli_exit_status` line.
+- OpenQASM reader: `-a^b` in a parameter is −(a^b), as usual; it was read as (−a)^b, so `rz(-2^2)` turned the other way
+  round. A `//` comment in a file whose lines end with CR alone ends with its line; it took the rest of the file with
+  it. A byte-order mark before the header is skipped. `u2` and `u3` with very large angles give a unitary matrix: the
+  sum φ + λ in one of its entries was rounded (from about 1e12 on by more than 1e-5) or overflowed.
+- `run()`, and with it `qpuforge run` and `budget`, counts the outcomes of at most 64 classical bits and now refuses a
+  circuit with more, whose bits from 64 on were lost or mixed up with the first ones. `simulate_logical()` and
+  `run_ghz_fidelity()` have the limit of 28 qubits that `run()` has, and `random_xeb()` refuses an edge that does not
+  join two qubits of the circuit. `simulate_logical()` skipped the native operations of compiled programs and resets,
+  and ignored that a qubit had been measured. It now refuses native operations, a reset after a gate on the qubit, and a
+  qubit that is used again after its measurement.
+- `qft(n)` for n > 31 and `bernstein_vazirani(n, secret)` for n > 64 no longer build wrong gates.
 - `qpuforge qec --decoder uf-stream --herald` decoded with the batch union-find decoder in two places. The
   "decoded without heralds" comparison copied the options before the streaming decoder was attached. And
   `run_memory_frame` sent every shot that had a herald to `decode_scaled`, whatever `FrameRunOptions::stream` said, so
@@ -550,11 +607,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
   that a wrong value would fail.
+- **The idle ZZ of two coupled qubits with the same frequency was wrong.** `analyze`, `coupler_exchange_null`,
+  `CZSystem::dressed` and `spectator_dressed` took as the energy of |00⟩, |01⟩, |10⟩ and |11⟩ that of the eigenstate on
+  which the state has the largest weight. With equal frequencies |01⟩ and |10⟩ mix half and half, both could take the
+  same eigenstate, and the ZZ was then off by the distance between the two: for two transmons at 5 GHz with g = 5 MHz
+  −9,566 kHz instead of 434 kHz, with the same dressed frequency for both and a fidelity of 0.14 instead of 0.85 for a
+  simulated GHZ-2 circuit (`run_density_fidelity`). Now no eigenstate stands for two states (`dressed_columns`,
+  `core.hpp`). Affected were designs with two identical coupled qubits, and frequency plans that give second neighbours
+  the same frequency: `new --plan 2`, `--plan 4` on grids with three or more rows or columns, and any plan with
+  `--stagger-MHz 0`. Qubits 1 and 7 of `--grid 3x3 --plan 4 --g-MHz 5` had 18.4 kHz instead of 0.0015 kHz; other pairs
+  were wrong only after the design had been written to a file and read back. The default plan of a grid is not affected.
+  With a tunable coupler it also happened to qubits that are not equal, up to 0.4 MHz apart in `coupler_exchange_null`
+  for g = 12 MHz and g_qc = 120 MHz, and further apart the closer the coupler is to them.
 
 ### Changed
 - **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
   PATH, the GPU job now fails with an error instead of emitting a notice and exiting 0. The only skip left is the missing
   CUDA device. Every `actions/checkout` step in `gpu.yml` and `ci.yml` now sets `persist-credentials: false`.
+- `qpuforge qec` says how its impact section is decoded: the burst profile by exact matching, without heralds and
+  without a leakage prior, whatever `--decoder` names, and the veto by batch union-find if a streaming decoder is named.
+  Only the text is new.
 - `qpuforge qec --decoder uf-parallel`: commit, buffer and gap default to the chip's code distance (they were 3 rounds
   each), as in the papers the layout follows. Shorter buffers cost failures at d = 7: 27 and 21 with buffers of 2 and
   4 rounds, against 19 with 7 and 18 for batch union-find (`results/parallel_window_study.txt` §1, 10,000 shots). The
@@ -653,6 +725,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
+  `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
+  `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
@@ -681,6 +756,15 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
 - `UnionFindDecoder::decode` is now a wrapper around a private template; its signature and results are unchanged.
   `StreamingUnionFind::decode(defects, ws)` is unchanged; `decode(defects, ws, StreamOptions)` is new. `StreamScratch`
   gained members. A `StreamingUnionFind` now also keeps the whole detector graph (`global()`).
+- `circuit.hpp`: `check_circuit(const Circuit&)` throws `std::runtime_error` for an operation that is not a logical one,
+  for a gate with the wrong number of qubits, with a qubit outside the circuit or one qubit twice, with an angle or a
+  matrix that is not finite, or with a matrix that is not unitary to 1e-3, and for a measurement into a classical bit
+  outside the circuit. `compile_detail::lower` (so `compile()`), `simulate_logical` and `tableau_records` call it.
+  `parse_qasm` refuses what it cannot read in full (see Fixed) and has a second parameter, the largest number of gates
+  (default ten million). `run()` refuses a circuit with more than 64 classical bits, `simulate_logical()` and
+  `run_ghz_fidelity()` more than 28 qubits. The former also refuses a circuit that resets a qubit after a gate on it or
+  uses one again after its measurement, the latter a logical qubit that the program does not have, and `edge_layers`
+  (so `random_xeb`) an edge that does not join two qubits of the circuit.
 - `FrameRunOptions::stream` together with heralds used in the decoder: the shots with a herald are decoded by the
   streaming decoder (they were decoded by the batch one). The streaming decoder must then be built from the setup's
   own detector error model; `run_memory_frame` throws otherwise.
@@ -689,6 +773,14 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `prepare_herald_model`, `run_stream_profile`, `syndrome_hash`, and `frame_detail::LeakChain` / `leak_chain`.
   `FrameRunOptions` has a new member `record` (default `nullptr`) and `run_stream_profile` an optional last parameter
   `record`; calls written before compile unchanged and give the same results.
+- `qec.hpp` adds `LeakagePrior`, `LeakageDefects`, `build_leakage_prior`, `apply_leakage_prior`, `require_prior_use`,
+  `leakage_defects`, `expected_defects` and, in `frame_detail`, `LeakFaults` / `leak_faults`, `LeakEvents` /
+  `leak_events`, `LeakStep`, `replay_leak_steps` and `SignedWeight`. `MemorySetup` has a new member `leak_prior` (empty
+  by default), `ShotRecord` a new member `leaked` and a member function `resize`.
+- `herald_footprints` takes the fault list that its signatures belong to, as its third argument (it listed the
+  program's Pauli faults itself).
+- `run_memory_frame` with heralds and a streaming decoder compares that decoder's edges, their weights and logical bits
+  with the setup's own and throws if they differ. It compared only the number of edges.
 - `BurstSpec` is now defined before `FrameRunOptions` (same members, plus `radius`, default 0).
 - `frame_detail::FaultDesc` (internal) gained `owner`.
 - `enumerate_faults(F, E, long* steps = nullptr)` and `optimize_cz(S, fluxc_on, t_rise, dt, max_eval, leak_weight = 0,

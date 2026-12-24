@@ -100,13 +100,13 @@ inline bool is_identity(const M2& U) { return phase_distance(U, gates::I()) < 1e
 // Lower to {U, CX, CZ, MEASURE, RESET}. A circuit is "dynamic" if anything acts on a qubit after it was
 // measured, or it contains RESET; otherwise all measurements are terminal and are sampled at the end.
 inline std::vector<Gate> lower(const Circuit& C, std::vector<std::pair<int, int>>& meas, bool& dynamic) {
+    check_circuit(C);
     std::vector<Gate> out;
     std::vector<int> measured(C.n, 0);
     dynamic = false;
     auto U = [&](int q, const M2& m) { out.push_back({Op::U, {q}, m, 0, -1, "u"}); };
     auto CX = [&](int c, int t) { out.push_back({Op::CX, {c, t}, {}, 0, -1, "cx"}); };
     for (const auto& g : C.gates) {
-        for (int q : g.q) if (q < 0 || q >= C.n) throw std::runtime_error("gate on qubit out of range");
         if (g.op != Op::BARRIER) for (int q : g.q) if (measured[q]) dynamic = true;
         if (g.op == Op::RESET) dynamic = true;
         switch (g.op) {

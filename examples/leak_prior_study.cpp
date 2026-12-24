@@ -132,13 +132,15 @@ static Json decode_point(const char* label, const ChipDesign& D, const ChipRepor
     double seen = 0, most = 0; for (double z : M.herald_model.prior) { seen += z; most = std::max(most, z); }   // measure qubits only
     const long touched = long(std::count_if(P.held.begin(), P.held.end(), [](double v) { return v > 0; }));
     say("     %s: %.4f excitations and %.4f leaked measure-qubit readouts per shot (model; at one readout at most %.1e); the prior adds\n"
-        "        %.4f expected faults per shot on %ld of %zu edges (%d new, %.1e without an edge), the herald-aware prior %.4f (%.0f%% of that)\n",
+        "        %.4f expected faults per shot on %ld of %zu edges (%d new, %.1e without an edge), the herald-aware prior %.4f (%.0f%% of that)\n"
+        "        %.1e of them would flip the bit of a leaked readout, which is assigned: %.1e are on the edge without that flip, the rest have none and stay\n",
         label, P.events, seen, most, total(P.held), touched, P.held.size(), P.new_edges, P.dropped_mass, total(Ma.leak_prior.held),
-        total(P.held) > 0 ? 100 * total(Ma.leak_prior.held) / total(P.held) : 0.0);
+        total(P.held) > 0 ? 100 * total(Ma.leak_prior.held) / total(P.held) : 0.0, P.moved_mass + P.unmoved_mass, P.moved_mass);
     o.set("shots", double(n)); o.set("excitations_per_shot_model", P.events); o.set("leaked_measure_readouts_per_shot_model", seen);
     o.set("largest_leak_probability_at_a_measure_readout", most);
     o.set("prior_faults_per_shot", total(P.held)); o.set("prior_edges", double(touched)); o.set("model_edges", double(P.held.size())); o.set("prior_new_edges", double(P.new_edges));
     o.set("prior_without_edge", P.dropped_mass); o.set("prior_herald_aware_faults_per_shot", total(Ma.leak_prior.held));
+    o.set("prior_moved_by_leaked_readouts", P.moved_mass); o.set("prior_without_edge_after_leaked_readouts", P.unmoved_mass);
     for (std::size_t mi = 0; mi < meths.size(); ++mi) {
         const DecodeMethod meth = meths[mi];
         FrameRunOptions dv; dv.method = meth; dv.herald = hs;

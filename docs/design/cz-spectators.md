@@ -129,7 +129,7 @@ spectators) is the dressing of the pair by a parked neighbour with the pulse not
 2. **One channel is missing from the pair model and from the analytic term:** target at 5.11 GHz with a mover-side
    neighbour at 5.29 GHz. During the flat top |2_m 1_s> and |1_m 2_s> are about 40 MHz apart; the mover is not swept
    through a |11>-|20> crossing with the spectator, so `LZ chip` is 0, yet the CZ leaks 4-5.5e-4 per gate. That is 10-20x
-   the pair's current `leak_2q` (2.7-4.2e-5). It hits 4 of 24 Alpha-1 v1.1 pairs and 16 of 80 Beta-1 pairs, all with the
+   the pair's current `leak_2q` (1.9-4.2e-5). It hits 4 of 24 Alpha-1 v1.1 pairs and 16 of 80 Beta-1 pairs, all with the
    5.11 GHz target.
 3. **Non-leakage error is negligible:** at most 1.7e-6 per CZ from spectators, against `err_2q_ctrl` of 0.5-1e-3, which
    `residual_ctrl_err` already covers. Spectator conditional phase beyond the idle ZZ is below 1e-3 rad.
@@ -193,7 +193,8 @@ joined by one coupler and whose gates overlap somewhere in the compiled memory e
   5-1, 6-8 with 5-1, 6-8 with 10-13, 6-8 with 11-15, 10-8 with 6-3, 10-8 with 11-15 and 5-8 with 11-15. The channel is
   finding 2's: Y's mover is partly in |2> during its gate, and |2 1> and |1 2> of the linked qubits are about 40 MHz
   apart. Without Y's partner there is no |2>. The largest case adds 3.7e-5 to a two-gate error of 1.27e-3. That is about
-  as much as one gate's leakage budget (`leak_2q`, 2.7e-5 to 4.2e-5) and 2 % of its total error (1.8e-3 to 2.0e-3).
+  as much as one gate's leakage budget (`leak_2q`, 1.9e-5 to 4.2e-5 for the four Y gates) and 2 % of its total error
+  (1.8e-3 to 2.0e-3).
 - **The conditional phase between the linked qubits** is at most 1.2e-4 rad.
 - **These seven numbers depend on the frequencies to about 10 MHz.** Each parked coupler pulls a qubit by about 10 MHz, and
   the register leaves out the other neighbours of its four qubits. Moving X's target in 10-8 with 6-3 (with 10-8

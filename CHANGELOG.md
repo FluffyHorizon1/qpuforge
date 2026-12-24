@@ -76,13 +76,16 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
   qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.
   `SpectatorDrive` drives any element of a register, spectators can sit behind other spectators (`anchor` >= 2), and
-  `spectator_flux_line_drive` follows a flux-line tail in time. Bad input (non-finite fluxes or steps, too few levels)
-  throws `std::invalid_argument`.
+  `spectator_flux_line_drive` follows a flux-line tail in time. Bad input throws `std::invalid_argument`: fluxes that are
+  not finite, pulse times, steps or padding that are not lengths, a drive of more than 1e7 ns, elements without the
+  levels they need, frequencies that are not those of the two pairs, two pulses on one element, a target CZ on a
+  spectator that does not exist. The level checks also cover `simulate_cz_spectators` and `carry_pulse`, which crashed
+  on some of these inputs.
 - `cz_spectator_study --simultaneous` -> `results/cz_simultaneous.{txt,json}` (Alpha-1 v1.1, 38 overlapping pairs): the
   crosstalk is below 9e-6 for 31 of them. For the 7 with Y's mover about 40 MHz above X's target it is 1.6e-5 to 3.7e-5 of
   leakage, which moves by its own size, and can change sign, within +-10 MHz. No budget, cache entry or CZ model version changes
   (`docs/design/cz-spectators.md`).
-- Test groups `cz_simultaneous` (29 checks) and `cz_simultaneous_chip` (4 checks, also labelled `slow`), label `pulse`,
+- Test groups `cz_simultaneous` (48 checks) and `cz_simultaneous_chip` (4 checks, also labelled `slow`), label `pulse`,
   both with the sanitizer reduced mode. The coverage job excludes `cz_simultaneous` (COVERAGE_EXCLUDE).
 - Tests for the q36 follow-ups (#85, refs #36), label `pulse`, on the Alpha-1 v1.1 pair 5-1 from the committed cache:
   group `cz_spectator_followups` (simultaneous CZ on the neighbouring pair 4-7, with spectator 4 following its own

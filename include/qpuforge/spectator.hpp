@@ -17,6 +17,7 @@
 // symmetric), so only the forward ramp is propagated: M = (U_up C)^T U_flat (U_up C). Both are exact rewrites of what
 // simulate_cz does; with the spectators decoupled the result is simulate_cz's to rounding.
 #pragma once
+#include <exception>
 #include "pulse.hpp"
 
 namespace qpuforge {
@@ -77,8 +78,16 @@ struct SpectatorCZSystem {
     int n_spec() const { return int(spec.size()); }
     int n_el() const { return 3 + 2 * n_spec(); }
     std::vector<int> levels() const {
-        std::vector<int> L = {pair.L1, pair.Lc, pair.L2};
-        for (const auto& s : spec) { L.push_back(s.Lc > 0 ? s.Lc : Lsc); L.push_back(s.Lq > 0 ? s.Lq : Ls); }
+        std::vector<int> L = {pair.L1, pair.Lc, pair.L2}, ncut = {pair.q1.ncut, pair.c.ncut, pair.q2.ncut};
+        for (const auto& s : spec) {
+            L.push_back(s.Lc != 0 ? s.Lc : Lsc); L.push_back(s.Lq != 0 ? s.Lq : Ls);
+            ncut.push_back(s.c.ncut); ncut.push_back(s.q.ncut);
+        }
+        for (std::size_t e = 0; e < L.size(); ++e) {     // even elements are qubits (|0> and |1> at least), odd ones couplers
+            const int least = e % 2 == 0 ? 2 : 1, most = 2 * ncut[e] + 1;                 // most: the charge states of its transmon
+            if (L[e] < least || L[e] > most) throw std::invalid_argument("SpectatorCZSystem: element " + std::to_string(e) + " has " + std::to_string(L[e]) +
+                                                                         " levels (allowed: " + std::to_string(least) + " to " + std::to_string(most) + ")");
+        }
         return L;
     }
     // element index of an anchor (0 mover, 1 target, 2 + i spectator i)
@@ -117,6 +126,7 @@ struct Basis {
 };
 
 inline std::vector<Coupling> couplings(const SpectatorCZSystem& S) {
+    if (!(S.spectator_coupling >= 0) || !std::isfinite(S.spectator_coupling)) throw std::invalid_argument("SpectatorCZSystem: spectator_coupling must be finite and not negative");
     std::vector<Coupling> c = {{0, 1, S.pair.G1c}, {2, 1, S.pair.G2c}, {0, 2, S.pair.G12}};
     for (int j = 0; j < S.n_spec(); ++j) {
         const auto& s = S.spec[std::size_t(j)];
@@ -303,7 +313,7 @@ struct SpectatorDressed {
 };
 inline SpectatorDressed spectator_dressed(const SpectatorCZSystem& S, double f1, double fc) {
     using namespace spectator_detail;
-    if (S.max_excitations > 0 && S.max_excitations < 4 + S.n_spec())
+    if (S.max_excitations != 0 && S.max_excitations < 4 + S.n_spec())
         throw std::invalid_argument("spectator_dressed: max_excitations must be 0 or at least 4 + k (computational states + 2)");
     const Basis B(S.levels(), S.max_excitations);
     const auto eig = diagonalise(S, B, couplings(S), f1, fc);
@@ -323,10 +333,21 @@ inline SpectatorDressed spectator_dressed(const SpectatorCZSystem& S, double f1,
     return d;
 }
 
+namespace spectator_detail {
+// What the search for the |11> <-> |20> crossing needs: anchors that exist, the mover's |2>, and both states in the basis.
+inline void check_crossing(const SpectatorCZSystem& S, double fluxc_on) {
+    (void)couplings(S);
+    if (S.levels()[0] < 3 || (S.max_excitations != 0 && S.max_excitations < 2))
+        throw std::invalid_argument("spectator_cz_crossing: the |11>-|20> crossing needs 3 levels of the mover and states with two excitations");
+    if (!std::isfinite(fluxc_on)) throw std::invalid_argument("spectator_cz_crossing: fluxc_on must be finite");
+}
+}   // namespace spectator_detail
+
 // The |11> <-> |20> avoided crossing of the pair (spectators in 0) with the CZ coupler at fluxc_on: mover flux at the
 // minimum gap, and the gap (GHz). The search brackets the pair-only crossing (cz_avoided_crossing) by +-0.015 Phi0.
 inline std::pair<double, double> spectator_cz_crossing(const SpectatorCZSystem& S, double fluxc_on) {
     using namespace spectator_detail;
+    check_crossing(S, fluxc_on);
     const Basis B(S.levels(), S.max_excitations);
     const auto cpl = couplings(S);
     const int b11 = B.pos[std::size_t(B.stride[0] + B.stride[2])], b20 = B.pos[std::size_t(2 * B.stride[0])];   // both in the even block
@@ -361,6 +382,7 @@ inline std::pair<double, double> spectator_cz_crossing(const SpectatorCZSystem& 
 // crossing search on the full model would need ~50 dense diagonalisations of the largest block). A spectator chained behind
 // another one is left out of that sum: it shifts the crossing at higher order only.
 inline CZPulse carry_pulse(const SpectatorCZSystem& S, const CZPulse& P, double* shift = nullptr, bool additive = false) {
+    spectator_detail::check_crossing(S, P.fluxc_on);
     const double x_pair = cz_avoided_crossing(S.pair, P.fluxc_on).first;
     double d = 0;
     if (!additive) d = spectator_cz_crossing(S, P.fluxc_on).first - x_pair;
@@ -692,11 +714,31 @@ inline std::vector<double> spectator_idle_flux(const SpectatorCZSystem& S) {
     return f;
 }
 
+namespace spectator_detail {
+constexpr double max_drive_ns = 1e7;             // 10 ms, far above any gate: keeps every count of steps or of Chebyshev pieces an int
+// The number of steps of at most dt that cover a length t > 0 (an infinite dt: one step). A count that is not a number or
+// far too large is refused: converting it to int would be undefined.
+inline int step_count(double t, double dt, const char* what) {
+    const double n = std::ceil(t / dt);
+    if (!(t > 0 && t <= max_drive_ns) || !(dt > 0) || !(n <= 1e7))
+        throw std::invalid_argument(std::string(what) + ": the length and the step must be positive, with at most 1e7 ns and 1e7 steps");
+    return std::max(1, int(n));
+}
+// The difference of two equal durations may be -1e-14 ns: no padding, as every length below the 1e-9 ns that merges edges.
+inline void check_pad(double pad_ns, const char* what) {
+    if (!(pad_ns >= -1e-9 && pad_ns <= max_drive_ns)) throw std::invalid_argument(std::string(what) + ": pad_ns must be between 0 and 1e7 ns");
+}
+inline void check_fluxes(const std::vector<double>& f, const char* what) {
+    for (double x : f) if (!std::isfinite(x)) throw std::invalid_argument(std::string(what) + ": fluxes must be finite");
+}
+}   // namespace spectator_detail
+
 // simulate_cz's discretisation of a pulse, as (step length, ramp fraction s): nr midpoint steps of the sin^2 ramp up,
-// one flat step, the same steps in reverse.
+// one flat step, the same steps in reverse. Refuses a ramp or a dt that is not positive and a negative or far too long t_flat.
 inline std::vector<std::pair<double, double>> cz_pulse_steps(const CZPulse& P, double dt = CZModel::dt_ns) {
+    if (!(P.t_flat >= 0 && P.t_flat <= spectator_detail::max_drive_ns)) throw std::invalid_argument("cz_pulse_steps: t_flat must be between 0 and 1e7 ns");
     std::vector<std::pair<double, double>> st;
-    const int nr = std::max(1, int(std::ceil(P.t_rise / dt)));
+    const int nr = spectator_detail::step_count(P.t_rise, dt, "cz_pulse_steps (t_rise, dt)");
     const double h = P.t_rise / nr;
     for (int k = 0; k < nr; ++k) { const double x = (k + 0.5) * h / P.t_rise; st.push_back({h, std::pow(std::sin(PI * x / 2), 2)}); }
     if (P.t_flat > 0) st.push_back({P.t_flat, 1.0});
@@ -705,19 +747,28 @@ inline std::vector<std::pair<double, double>> cz_pulse_steps(const CZPulse& P, d
 }
 
 // A calibrated pulse applied to one qubit element (el_q, ramped from its idle flux to P.flux1_int) and one coupler
-// element (el_c, from its idle flux to P.fluxc_on). All pulses of a drive start at t = 0.
+// element next to it (el_c, from its idle flux to P.fluxc_on). All pulses of a drive start at t = 0; an element follows one.
 struct ElementPulse { int el_q{0}, el_c{1}; CZPulse P; };
 
 // The drive of several simultaneous pulses: the union of their step edges (a step cut in two is the same propagator),
 // each element holding its pulse's value on every piece and its idle bias after its pulse ends; pad_ns of idle after
 // the longest pulse. One pulse on (0, 1) is simulate_cz_spectators' drive.
 inline SpectatorDrive spectator_pulse_drive(const SpectatorCZSystem& S, const std::vector<ElementPulse>& pulses, double dt = CZModel::dt_ns, double pad_ns = 0) {
+    spectator_detail::check_pad(pad_ns, "spectator_pulse_drive");
     const auto idle = spectator_idle_flux(S);
     struct Track { std::vector<double> t; std::vector<double> s; };
     std::vector<Track> tr;
     std::vector<double> edges = {0.0};
+    std::vector<int> driven;
     for (const auto& p : pulses) {
-        if (p.el_q < 0 || p.el_q >= S.n_el() || p.el_c < 0 || p.el_c >= S.n_el()) throw std::invalid_argument("spectator_pulse_drive: element out of range");
+        // coupler 1 joins the mover (0) and the target (2), coupler 3 + 2j spectator j (4 + 2j) and its anchor
+        const bool coupler = p.el_c > 0 && p.el_c < S.n_el() && p.el_c % 2 == 1;
+        if (!coupler || (p.el_q != p.el_c + 1 && p.el_q != (p.el_c == 1 ? 0 : S.anchor_element(S.spec[std::size_t(p.el_c - 3) / 2].anchor))))
+            throw std::invalid_argument("spectator_pulse_drive: a pulse needs a qubit (el_q) and a coupler of that qubit (el_c)");
+        for (int el : {p.el_q, p.el_c}) {
+            if (std::find(driven.begin(), driven.end(), el) != driven.end()) throw std::invalid_argument("spectator_pulse_drive: two pulses on element " + std::to_string(el));
+            driven.push_back(el);
+        }
         Track k; k.t.push_back(0.0);
         for (const auto& [h, s] : cz_pulse_steps(p.P, dt)) { k.t.push_back(k.t.back() + h); k.s.push_back(s); }
         edges.insert(edges.end(), k.t.begin() + 1, k.t.end());
@@ -751,13 +802,15 @@ inline SpectatorDrive spectator_pulse_drive(const SpectatorCZSystem& S, const st
 // docs/design/flux-line-distortion.md), s(t) = 1 + static_offset + sum_k a_k exp(-t / tau_k), on both the mover and the
 // CZ coupler line:  y(t) = (1 + static_offset) u(t) + sum_k a_k int_0^t u'(t') exp(-(t - t') / tau_k) dt',
 // u the programmed sin^2 pulse. The ramps keep simulate_cz's midpoint steps (y taken at each midpoint); with tails the
-// flat top is cut into steps of at most flat_dt and pad_ns of the decaying tail after the pulse is appended in steps of
-// at most pad_dt (so the tail's effect on the spectators after the gate is counted). The convolution is integrated on a
-// 0.005 ns grid with u linear in each sub-step (exact exponential weights). No offset and no tails: simulate_cz's drive.
+// flat top is cut into steps of at most flat_dt. pad_ns is appended after the pulse: idle time in one step without tails,
+// and with them the decaying tail in steps of at most pad_dt (so its effect on the spectators after the gate is counted).
+// The convolution is integrated on a 0.005 ns grid with u linear in each sub-step (exact exponential weights). No offset
+// and no tails: spectator_pulse_drive's drive of this pulse, with the same padding.
 inline SpectatorDrive spectator_flux_line_drive(const SpectatorCZSystem& S, const CZPulse& P, const FluxLineSpec& L, double dt = CZModel::dt_ns,
                                                 double flat_dt = 0.5, double pad_ns = 0, double pad_dt = 0.5) {
     for (const auto& x : L.tails) if (!(x.tau_ns > 0) || !std::isfinite(x.tau_ns) || !std::isfinite(x.amplitude)) throw std::invalid_argument("spectator_flux_line_drive: a tail needs a finite tau_ns > 0 and a finite amplitude");
     if (!(flat_dt > 0) || !(pad_dt > 0)) throw std::invalid_argument("spectator_flux_line_drive: flat_dt and pad_dt must be positive");
+    spectator_detail::check_pad(pad_ns, "spectator_flux_line_drive");
     const double tr = P.t_rise, T = P.duration();
     auto u = [&](double t) {
         if (t <= 0 || t >= T) return 0.0;
@@ -781,11 +834,14 @@ inline SpectatorDrive spectator_flux_line_drive(const SpectatorCZSystem& S, cons
     std::vector<std::pair<double, double>> st;         // (step, ramp value s) before distortion
     for (const auto& x : cz_pulse_steps(P, dt)) {
         if (x.second == 1.0 && tails && x.first > flat_dt) {
-            const int n = int(std::ceil(x.first / flat_dt));
+            const int n = spectator_detail::step_count(x.first, flat_dt, "spectator_flux_line_drive (t_flat, flat_dt)");
             for (int i = 0; i < n; ++i) st.push_back({x.first / n, 1.0});
         } else st.push_back(x);
     }
-    if (tails && pad_ns > 0) { const int n = int(std::ceil(pad_ns / pad_dt)); for (int i = 0; i < n; ++i) st.push_back({pad_ns / n, 0.0}); }
+    if (pad_ns > 0) {
+        const int n = tails ? spectator_detail::step_count(pad_ns, pad_dt, "spectator_flux_line_drive (pad_ns, pad_dt)") : 1;
+        for (int i = 0; i < n; ++i) st.push_back({pad_ns / n, 0.0});
+    }
     const auto idle = spectator_idle_flux(S);
     const double dm = P.flux1_int - idle[0], dc = P.fluxc_on - idle[1];
     SpectatorDrive W;
@@ -805,6 +861,8 @@ inline SpectatorDrive spectator_flux_line_drive(const SpectatorCZSystem& S, cons
 // The target of a register gate: CZ on the pair (bits k+1, k) if pair_cz, and CZ on every listed spectator pair
 // (spectator indices j1, j2; bit k-1-j), as the phases of the diagonal target.
 inline std::vector<double> spectator_target_phases(int k, bool pair_cz, const std::vector<std::pair<int, int>>& spec_cz = {}) {
+    if (k < 0 || k > 28) throw std::invalid_argument("spectator_target_phases: k is the number of spectators (0 to 28)");
+    for (const auto& [a, b] : spec_cz) if (a < 0 || a >= k || b < 0 || b >= k || a == b) throw std::invalid_argument("spectator_target_phases: a CZ needs two different spectators in [0, k)");
     const int nc = 1 << (2 + k);
     std::vector<double> ph(static_cast<std::size_t>(nc), 0.0);
     for (int c = 0; c < nc; ++c) {
@@ -823,6 +881,7 @@ namespace spectator_detail {
 inline void chebyshev_evolve_block(const Sparse& H, std::vector<double>& X, int m, double tau) {
     const double c = 0.5 * (H.hi + H.lo), r = 0.5 * (H.hi - H.lo) * 1.001 + 1e-9;
     const double xtot = 2 * PI * tau * r;
+    if (!(xtot < 1e10)) throw std::invalid_argument("chebyshev_evolve_block: energies or couplings far too large for this step");
     const int pieces = std::max(1, int(std::ceil(xtot / 40.0)));
     const double x = xtot / pieces, phase = 2 * PI * tau * c / pieces;
     int K = int(std::ceil(x + 10 * std::cbrt(x) + 20));
@@ -918,14 +977,28 @@ inline bool use_chebyshev(const SpectatorCZSystem& S, const Basis& B) {
     return S.propagator == SpectatorPropagator::chebyshev || (S.propagator == SpectatorPropagator::automatic && int(B.states[0].size() + B.states[1].size()) > 300);
 }
 
-// Refuse a drive the propagation cannot run. Checked before the parallel regions: an exception thrown inside one ends the
-// process.
+// An exception that leaves an OpenMP loop ends the process. run() keeps the first one, rethrow() passes it on after the loop.
+struct LoopErrors {
+    std::exception_ptr first;
+    template <class F> void run(F&& body) {
+        try { body(); } catch (...) {
+            const std::exception_ptr e = std::current_exception();
+#pragma omp critical(qpuforge_loop_errors)
+            if (!first) first = e;
+        }
+    }
+    void rethrow() const { if (first) std::rethrow_exception(first); }
+};
+
+// Refuse a drive the propagation cannot run.
 inline void check_drive(const SpectatorCZSystem& S, const SpectatorDrive& W) {
+    check_fluxes(spectator_idle_flux(S), "SpectatorCZSystem (idle)");
     if (W.flux.size() != W.h.size()) throw std::invalid_argument("SpectatorDrive: one set of fluxes per step");
     for (double h : W.h) if (!std::isfinite(h) || h < 0) throw std::invalid_argument("SpectatorDrive: step lengths must be finite and not negative");
+    if (!(W.duration() <= max_drive_ns)) throw std::invalid_argument("SpectatorDrive: a drive lasts at most 1e7 ns");
     for (const auto& f : W.flux) {
         if (int(f.size()) != S.n_el()) throw std::invalid_argument("SpectatorDrive: a step needs one flux per element");
-        for (double x : f) if (!std::isfinite(x)) throw std::invalid_argument("SpectatorDrive: fluxes must be finite");
+        check_fluxes(f, "SpectatorDrive");
     }
 }
 
@@ -942,7 +1015,8 @@ inline void propagate_drive(const SpectatorCZSystem& S, const Basis& B, const st
             double tau = W.h[st];                      // steps with the same fluxes are one step
             std::size_t e = st + 1;
             while (e < W.h.size() && W.flux[e] == W.flux[st]) tau += W.h[e++];
-            if (tau > 0) chebyshev_evolve_block(sparse_block(B, spectra_at(S, W.flux[st]), cpl, parity), X, int(m), tau);
+            // a step below 1e-30 ns does nothing, and bessel_j_all overflows for it
+            if (tau > 1e-30) chebyshev_evolve_block(sparse_block(B, spectra_at(S, W.flux[st]), cpl, parity), X, int(m), tau);
             st = e;
         }
         for (std::size_t j = 0; j < m; ++j) {
@@ -1011,7 +1085,7 @@ inline SpectatorCZResult drive_result(const SpectatorDressed& d0, const std::vec
 // computational state has less than half of its bare weight in one eigenvector.
 inline SpectatorDressed spectator_dressed_sparse(const SpectatorCZSystem& S) {
     using namespace spectator_detail;
-    if (S.max_excitations > 0 && S.max_excitations < 4 + S.n_spec())
+    if (S.max_excitations != 0 && S.max_excitations < 4 + S.n_spec())
         throw std::invalid_argument("spectator_dressed_sparse: max_excitations must be 0 or at least 4 + k (computational states + 2)");
     const Basis B(S.levels(), S.max_excitations);
     const auto sp = spectra_at(S, spectator_idle_flux(S));
@@ -1022,12 +1096,14 @@ inline SpectatorDressed spectator_dressed_sparse(const SpectatorCZSystem& S) {
     const int nc = 1 << d.nq;
     d.block.resize(std::size_t(nc)); d.E.resize(std::size_t(nc)); d.weight.resize(std::size_t(nc)); d.vec.resize(std::size_t(nc));
     std::vector<char> ok(static_cast<std::size_t>(nc), 0);
+    LoopErrors errors;
 #pragma omp parallel for schedule(dynamic, 1)
-    for (int c = 0; c < nc; ++c) {
+    for (int c = 0; c < nc; ++c) errors.run([&] {
         const int x = bare_index(S, B, c), p = B.par[std::size_t(x)];
         d.block[std::size_t(c)] = p;
         ok[std::size_t(c)] = dressed_vector(H[std::size_t(p)], B.pos[std::size_t(x)], d.E[std::size_t(c)], d.weight[std::size_t(c)], d.vec[std::size_t(c)]);
-    }
+    });
+    errors.rethrow();
     for (char g : ok) if (!g) return spectator_dressed(S, S.pair.flux1_idle, S.pair.fluxc_idle);
     return d;
 }
@@ -1040,23 +1116,27 @@ inline SpectatorCZResult simulate_cz_spectators_drive(const SpectatorCZSystem& S
     const int k = S.n_spec(), nc = 1 << (2 + k);
     if (target_phase.empty()) target_phase = spectator_target_phases(k, true);
     if (int(target_phase.size()) != nc) throw std::invalid_argument("simulate_cz_spectators_drive: target_phase needs 2^(2+k) entries");
+    for (double p : target_phase) if (!std::isfinite(p)) throw std::invalid_argument("simulate_cz_spectators_drive: target phases must be finite");
     check_drive(S, W);
     const Basis B(S.levels(), S.max_excitations);
     const auto cpl = couplings(S);
     const auto d0 = use_chebyshev(S, B) ? spectator_dressed_sparse(S) : spectator_dressed(S, S.pair.flux1_idle, S.pair.fluxc_idle);
     std::vector<std::vector<cplx>> psi(static_cast<std::size_t>(nc));
+    LoopErrors errors;
 #pragma omp parallel for schedule(static, 1)
-    for (int p = 0; p < 2; ++p) propagate_drive(S, B, cpl, W, d0, p, psi);
+    for (int p = 0; p < 2; ++p) errors.run([&] { propagate_drive(S, B, cpl, W, d0, p, psi); });
+    errors.rethrow();
     return drive_result(d0, psi, W.duration(), target_phase);
 }
 
 // The opt-in term's definition (cz_spectator_term) applied to any result: register minus the pair block with the
-// spectators in |0>, each floored at 0.
+// spectators in |0>, each floored at 0 (0 second in std::max: a NaN stays one instead of passing as "no error").
 inline CZSpectatorTerm spectator_term_of(const SpectatorCZResult& r) {
+    if (r.leak_sigma.empty() || r.err_2q_sigma.empty()) throw std::invalid_argument("spectator_term_of: an empty result");
     CZSpectatorTerm t;
-    t.leak = std::max(0.0, r.leak_full - r.leak_sigma[0]);
-    t.err_2q = std::max(0.0, r.err_2q_equiv - r.err_2q_sigma[0]);
-    t.err_ctrl = std::max(0.0, t.err_2q - t.leak);
+    t.leak = std::max(r.leak_full - r.leak_sigma[0], 0.0);
+    t.err_2q = std::max(r.err_2q_equiv - r.err_2q_sigma[0], 0.0);
+    t.err_ctrl = std::max(t.err_2q - t.leak, 0.0);
     return t;
 }
 
@@ -1077,11 +1157,23 @@ struct NeighbourPair {
 
 // Default truncation: every qubit and coupler with 4 levels, as simulate_cz. Y's gate needs its qubits' |2> and |3> as much
 // as X's does, and three spectator levels overstate leakage 2.6x (cz-spectators.md, truncation). Levels sum to at most 9.
+// f_xa, a_xa: frequency and anharmonicity (GHz) of X's qubit x_anchor. The qubits of the chain must be the ones asked for, to
+// 1 MHz: an unset, non-finite or unreachable number (MHz for GHz) builds some other qubit without an error, and an x_anchor
+// left at its default may be X's other qubit.
 inline SpectatorCZSystem neighbour_chain(const CZSystem& X, double f_xa, double a_xa, const NeighbourPair& N, const CouplerElement& ce, int Ls = 4, int Lsc = 4, int nmax = 9) {
+    if (N.x_anchor != 0 && N.x_anchor != 1) throw std::invalid_argument("neighbour_chain: x_anchor is 0 (X's mover) or 1 (X's target)");
+    for (const auto& [f, a] : {std::pair{f_xa, a_xa}, std::pair{N.f_link, N.a_link}, std::pair{N.f_other, N.a_other}})
+        if (!(f > 0 && a < 0) || !std::isfinite(f) || !std::isfinite(a)) throw std::invalid_argument("neighbour_chain: a qubit needs a finite frequency above 0 and a finite anharmonicity below 0 (GHz)");
+    if (!std::isfinite(N.g12_link) || !std::isfinite(N.g12_y)) throw std::invalid_argument("neighbour_chain: g12_link and g12_y must be finite");
     SpectatorCZSystem S;
     S.pair = X; S.Ls = Ls; S.Lsc = Lsc; S.max_excitations = nmax;
     S.spec.push_back(make_spectator(-1, N.x_anchor, f_xa, a_xa, N.f_link, N.a_link, ce, N.g12_link));
     S.spec.push_back(make_spectator(-1, 2, N.f_link, N.a_link, N.f_other, N.a_other, ce, N.g12_y));
+    auto matches = [](const FluxTransmon& q, double flux, double f, double a) { return std::abs(q.f01(flux) - f) < 1e-3 && std::abs(q.alpha(flux) - a) < 1e-3; };
+    if (!(N.x_anchor == 0 ? matches(X.q1, X.flux1_idle, f_xa, a_xa) : matches(X.q2, X.flux2_idle, f_xa, a_xa)))
+        throw std::invalid_argument("neighbour_chain: f_xa and a_xa are not those of X's qubit x_anchor");
+    if (!matches(S.spec[0].q, S.spec[0].flux_q, N.f_link, N.a_link) || !matches(S.spec[1].q, S.spec[1].flux_q, N.f_other, N.a_other))
+        throw std::invalid_argument("neighbour_chain: no transmon has the frequency and anharmonicity (GHz) given for the neighbouring pair");
     return S;
 }
 
@@ -1111,8 +1203,9 @@ inline SimultaneousCZResult simulate_simultaneous_cz(const CZSystem& X, const CZ
                                                      SpectatorPropagator prop = SpectatorPropagator::automatic) {
     using namespace spectator_detail;
     if (X.L1 < 3 || Ls < 3) throw std::invalid_argument("simulate_simultaneous_cz: both movers need at least 3 levels (their |2> makes the CZ)");
-    if (nmax > 0 && nmax < 6) throw std::invalid_argument("simulate_simultaneous_cz: nmax must be 0 or at least 6 (computational states + 2)");
-    if (N.x_anchor != 0 && N.x_anchor != 1) throw std::invalid_argument("simulate_simultaneous_cz: x_anchor is 0 (X's mover) or 1 (X's target)");
+    if (nmax != 0 && nmax < 6) throw std::invalid_argument("simulate_simultaneous_cz: nmax must be 0 or at least 6 (computational states + 2)");
+    if (!(link_coupling >= 0) || !std::isfinite(link_coupling)) throw std::invalid_argument("simulate_simultaneous_cz: link_coupling must be finite and not negative");
+    check_fluxes({X.flux1_idle, X.fluxc_idle, X.flux2_idle, Px.flux1_int, Px.fluxc_on, N.Py.flux1_int, N.Py.fluxc_on}, "simulate_simultaneous_cz");
     SimultaneousCZResult R;
     SpectatorCZSystem S = neighbour_chain(X, f_xa, a_xa, N, ce, Ls, Lsc, nmax);
     S.propagator = prop;
@@ -1146,8 +1239,10 @@ inline SimultaneousCZResult simulate_simultaneous_cz(const CZSystem& X, const CZ
     constexpr int nc = 16;
     std::array<std::vector<std::vector<cplx>>, 3> psi;
     for (auto& p : psi) p.resize(nc);
+    LoopErrors errors;
 #pragma omp parallel for schedule(dynamic, 1)
-    for (int job = 0; job < 6; ++job) propagate_drive(S, B, cpl, W[std::size_t(job / 2)], d0, job % 2, psi[std::size_t(job / 2)]);
+    for (int job = 0; job < 6; ++job) errors.run([&] { propagate_drive(S, B, cpl, W[std::size_t(job / 2)], d0, job % 2, psi[std::size_t(job / 2)]); });
+    errors.rethrow();
     R.both = drive_result(d0, psi[0], W[0].duration(), target[0]);
     R.x_only = drive_result(d0, psi[1], W[1].duration(), target[1]);
     R.y_only = drive_result(d0, psi[2], W[2].duration(), target[2]);

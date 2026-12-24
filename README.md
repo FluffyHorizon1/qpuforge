@@ -279,10 +279,10 @@ trajectory (`--traj` sets their number, `--shots` has no effect), and no state f
   derived weights, heralds that carry no information change no decoding. At d = 5 with leaking data qubits the prior
   lowers the failures by more than four paired standard errors. (The counts this group prints are not in
   `results/test_output.txt`, which predates it.)
-* Windowed surgery decoding: on 6,000 random syndromes of the ZZ, XX and CNOT graphs (d = 3) the committed corrections
-  clear the syndrome, and one window over the whole operation predicts what batch union-find predicts. Flipping detectors
-  after an outcome's final round never changes it (1,800 trials); flipping them in that round does. A decoder that takes no
-  time gives the static decision times in every shot.
+* Windowed surgery decoding: on 7,200 random syndromes of the ZZ, XX and CNOT graphs (d = 3, one of them through a route
+  with two bends) the committed corrections clear the syndrome, and one window over the whole operation predicts what
+  batch union-find predicts. Flipping detectors after an outcome's final round never changes it (2,700 trials); flipping
+  them in that round does. A decoder that takes no time gives the static decision times in every shot.
 * Impact veto: impacts without excess noise leave every shot unchanged; a calibrated threshold holds its false-veto
   rate on fresh data; the veto catches 69% of chip-wide impacts at d = 5 and removes most of their excess error.
 * Memory-X: noiseless runs are deterministic, the detector error model is graph-like, and every single fault is
@@ -423,9 +423,8 @@ See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on t
    its opt-in budget term are in `spectator.hpp`, docs/design/cz-spectators.md); a net-zero (bipolar) CZ and a
    flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
 3. For the streaming union-find decoder: a synthesis of the parallel-growth design to test the timing assumptions of
-   its cost model, and its tail under bursts. For lattice surgery: a router for more than three patches and the CNOT
-   through bent routes, windowed (streaming) decoding of surgery graphs, and a layout for the patches and their
-   routing region.
+   its cost model, and its tail under bursts. For lattice surgery: a router for more than three patches, the CNOT
+   through bent routes, and a layout for the patches and their routing region.
 4. A herald of data-qubit leakage that does not leave a measure qubit leaked for a round (a second readout after the
    DQLR pulse), and a decoder that keeps the faults of one leakage excitation together (the leakage prior has them as
    independent edges, docs/design/leakage-prior.md).

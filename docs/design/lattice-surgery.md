@@ -604,7 +604,8 @@ one operation per duration. Correlated union-find at d = 5, in cycles:
   CNOT). The Beta-1 ZZ and XX at d = 5 keep up on average (1165 against 1351 cycles), but their tail makes the stream
   mean about three times the cycle mean (3749 and 3844 cycles).
 - The whole operation is decoded at once after its last round. A windowed decoder that starts while the rounds
-  arrive would have less left to do at the end; that is not modelled here. It is a model of a design: the counts are
+  arrive has less left to do at the end; `windowed-surgery-decoding.md` has that for joint union-find, on the same two
+  models. The two passes of correlated union-find are not windowed. It is a model of a design: the counts are
   those of the software decoder, the cycle costs are the two models' stated assumptions, and nothing was synthesised.
 
 ### Routing strips
@@ -795,8 +796,8 @@ reviews (one XY and one flux line per qubit, one flux line per coupler, two per 
   types is not covered by a test.
 - Corrections are applied in post-processing; real-time feed-forward is not modelled. Section 4b gives, for one
   decoder unit on a cost model, the time after the last round until a whole operation's corrections are known (its
-  reaction time); the operation is decoded as one batch, not in windows, and the time from that decision to a gate
-  that uses it is not modelled.
+  reaction time); the operation is decoded there as one batch, not in windows (for those see
+  `windowed-surgery-decoding.md`), and the time from that decision to a gate that uses it is not modelled.
 - The merge runs for d rounds by default whatever the strip length, so the error of the merge outcome grows with the
   strip (see Results). More merged rounds protect the outcome but expose the logical that crosses the strip for longer
   (5c: at d = 5 through a strip of 5, 9 merged rounds lower the ZZ outcome's error from 0.32 % to 0.09 % and raise

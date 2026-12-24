@@ -245,9 +245,9 @@ merge.)
   an outcome, so the sum itself was not simulated.
 - **One operation, decoder idle at its start.** Where the work exceeds the time (marked *), the decision times grow
   with the rounds before the merge and have no steady state.
-- **Adjacent patches, d merged rounds, Beta-1 noise.** Routing strips make the merge outcome worse
-  (`lattice-surgery.md`), and other numbers of merged rounds move the balance; neither is in this study. d = 7 is the
-  ZZ measurement on |00⟩ only.
+- **Adjacent patches, d merged rounds, Beta-1 noise.** Routes between the patches, straight or bent, are not in this
+  study (a straight strip makes the merge outcome worse, `lattice-surgery.md`), and neither are other numbers of merged
+  rounds, which move the balance. d = 7 is the ZZ measurement on |00⟩ only.
 - **The price of waiting** comes from single patches in memory experiments, not from the two patches of the operation.
 - **Plain union-find.** No heralds, no leakage prior, no pre-decoder and no correlated second pass in the windows.
 - **Clearing the syndrome.** The constructor checks that every part of a window reaches a boundary for parallel
@@ -260,14 +260,15 @@ Test group `surgery_stream` (22 checks, about 3 s), on bare coupling graphs with
 
 - **Masks.** On a graph made by hand every single error returns its mask (1, 2, 4 or 128) through 13 layouts. An edge
   over two rounds is committed whole in eight more, and four layouts too short for it are refused.
-- **Windows.** For the ZZ and XX measurements and the CNOT in both bases (d = 3, 3 rounds before and after each merge
-  of 3; two of the five graphs have edges over two rounds) and eight layouts each, the commit regions partition the
-  rounds, and the window that commits each edge, the rounds that carry each observable and the final rounds and times
-  equal a computation from the rounds alone. The same figures are worked out by hand on a small graph.
-- **Corrections.** On 6,000 random syndromes the committed edges clear the syndrome, the prediction is the XOR of
+- **Windows.** For six operations (the ZZ and XX measurements and the CNOT in both bases, and a ZZ measurement through a
+  route with two bends; d = 3, 3 rounds before and after each merge of 3; the three graphs on |00⟩ have edges over two
+  rounds) and eight layouts each, the commit regions partition the rounds, and the window that commits each edge, the
+  rounds that carry each observable and the final rounds and times equal a computation from the rounds alone. The same
+  figures are worked out by hand on a small graph.
+- **Corrections.** On 7,200 random syndromes the committed edges clear the syndrome, the prediction is the XOR of
   their masks, and one window over the whole shot predicts what batch union-find predicts.
 - **Finality, by experiment.** Flipping random detectors after an outcome's final round never changes its prediction
-  (1,800 trials). Flipping detectors in the final round itself does, in every layout with a final round before the
+  (2,700 trials). Flipping detectors in the final round itself does, in every layout with a final round before the
   readout, so the round is not later than it has to be.
 - **Shots.** The run decodes the shots of `run_surgery_decoders`: the batch counts are equal. Windows with two rounds
   of look-ahead are worse than batch by more than 3 standard errors on the same shots, longer ones stay within 5 %.

@@ -4965,14 +4965,16 @@ static void test_surgery_stream() {
               I.commits[0] == (std::vector<char>{0, 1, 1}) && I.commits[1] == (std::vector<char>{1, 0, 0}) && I.final_round == (std::vector<int>{3, 1}) && I.final_ns.empty() && I.ready_ns.empty(),
               "final rounds of a hand-made graph: %d %d (carried from round %d %d to %d %d)", I.final_round[0], I.final_round[1], I.first_edge_round[0], I.first_edge_round[1], I.last_edge_round[0], I.last_edge_round[1]);
     }
-    // 3. real operations (d = 3), both decoded types, several window layouts
+    // 3. real operations (d = 3), both decoded types, several window layouts. The last one merges through a route with two
+    //    bends: a band 3 deep, B moved 4 across
     struct Case { std::string name; SurgerySetup M; double t_ro{0}; };
+    struct Op { std::string op, in; int gap{1}, shift{0}; };
     std::vector<Case> cases;
-    for (const auto& [op, in] : std::vector<std::pair<std::string, std::string>>{{"zz", "00"}, {"zz", "++"}, {"xx", "++"}, {"cnot", "00"}, {"cnot", "++"}}) {
-        SurgeryRounds rr; rr.pre = 3; rr.post = 3;   // with 3 rounds before and after, the ZZ and CNOT graphs on |00> have edges over two rounds
-        const auto E = surgery_experiment(op, 3, in, 0, rr);
+    for (const auto& [op, in, gap, shift] : std::vector<Op>{{"zz", "00"}, {"zz", "++"}, {"xx", "++"}, {"cnot", "00"}, {"cnot", "++"}, {"zz", "00", 3, 4}}) {
+        SurgeryRounds rr; rr.pre = 3; rr.post = 3;   // with 3 rounds before and after, the three graphs on |00> have edges over two rounds
+        const auto E = surgery_experiment(op, 3, in, 0, rr, gap, shift);
         const auto C = bare_surgery_chip(E.sched.lat);
-        cases.push_back({op + " |" + in + ">", prepare_surgery(C.D, C.R, C.nm, E, in[0] == '+' ? 'X' : 'Z'), C.D.t_readout_ns});
+        cases.push_back({op + " |" + in + ">" + (shift ? ", bent route" : ""), prepare_surgery(C.D, C.R, C.nm, E, in[0] == '+' ? 'X' : 'Z'), C.D.t_readout_ns});
     }
     {
         long layouts = 0, bad_regions = 0, edges = 0, bad_commit = 0, bad_info = 0, syndromes = 0, uncleared = 0, bad_mask = 0, whole_differs = 0, late_changes = 0, probes = 0;
@@ -5070,7 +5072,7 @@ static void test_surgery_stream() {
         }
         std::printf("  %zu operations at d = 3, %ld window layouts: %ld with wrong windows; %ld edges, %ld committed by another window than their rounds say or with another mask; "
                     "%ld with wrong final rounds or times\n", cases.size(), layouts, bad_regions, edges, bad_commit, bad_info);
-        CHECK(bad_regions == 0 && bad_commit == 0 && bad_info == 0 && spans == 2, "surgery windows: %ld wrong window layouts, %ld wrong edge commits, %ld wrong final rounds; %d graphs with an edge over two rounds",
+        CHECK(bad_regions == 0 && bad_commit == 0 && bad_info == 0 && spans == 3, "surgery windows: %ld wrong window layouts, %ld wrong edge commits, %ld wrong final rounds; %d graphs with an edge over two rounds",
               bad_regions, bad_commit, bad_info, spans);
         std::printf("  %ld random syndromes: %ld not cleared, %ld predictions that are not the XOR of the committed masks, %ld where one whole-shot window differs from batch\n",
                     syndromes, uncleared, bad_mask, whole_differs);

@@ -1,5 +1,15 @@
 # Design note: AF-17 control-line levers (pitch, junction asymmetry, line routing)
 
+> **Withdrawn, 24 December 2026: every T1, crosstalk and slot figure in this note, and every verdict on a lever.** The
+> common-mode mutual M_cm behind them was weighted with a polar angle that put part of the line's flux on the wrong side of the
+> SQUID (`mask-connectivity.md`, "Flux model"). The own couplings are 0.2 to 0.3 pH larger than this note says. At the
+> slots of the 1150 µm row the worst T1 is 5.6× instead of 10.25×, and 15 of the 17 qubits miss 10×. The case for a
+> 1150 µm pitch rested on these figures and has to be made again.
+>
+> Still valid: the tuning mutual M and the flux reach, the amplitude rule for T1 (point 1 of "What the verification
+> found"), and the mechanisms under "Pitfalls". The tables and logs stay as the record of the study. They reproduce with the
+> `layout.hpp` of `bf946a4`, not with the corrected one.
+
 Status: **study and handover note, December 2026. Nothing here is in the committed mask, cells, reviews or results, and
 no lever below is verified end to end.** Each lever meets both control-line gates in at least one setting on the
 study's reading of them; none keeps a margin larger than what the checks in "What the verification found" move the

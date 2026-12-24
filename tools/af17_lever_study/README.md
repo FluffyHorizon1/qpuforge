@@ -1,5 +1,9 @@
 # AF-17 control-line lever study: probes, patches, inputs and logs
 
+> The logs here, and every number taken from them, were made with a common-mode mutual M_cm that is wrong
+> (`docs/design/mask-connectivity.md`, "Flux model", corrected 24 December 2026). Built from the corrected `layout.hpp` the
+> probes give other values. To reproduce the logs, build from `bf946a4`.
+
 Study material of December 2026, kept so that the numbers in `docs/design/af17-control-line-levers.md` can be
 reproduced. **Nothing here is built by CMake, run by CI or used by the committed mask, cells or results.** The probes
 need a patched `layout.hpp`; the patches are study code and must not be applied on a shared branch.
@@ -8,7 +12,7 @@ need a patched `layout.hpp`; the patches are study code and must not be applied 
 
 | file | what it is |
 |---|---|
-| `patches/01-split-slots.patch` | `layout.hpp`: the flux-pad collar slot per qubit class (`flux_slot_down_open_um`, `launcher_arm_coupled`), the coupler pad's ground bumps moved onto ground metal, the line budget's open-launcher cells. Applies to this branch's `layout.hpp` (unchanged since `13dcdaa`). Work in progress: no tests, not reviewed. |
+| `patches/01-split-slots.patch` | `layout.hpp`: the flux-pad collar slot per qubit class (`flux_slot_down_open_um`, `launcher_arm_coupled`), the coupler pad's ground bumps moved onto ground metal, the line budget's open-launcher cells. Applies to `bf946a4` (`layout.hpp` unchanged there since `13dcdaa`) and to the corrected `layout.hpp`. Work in progress: no tests, not reviewed. |
 | `patches/02-study-route-and-bump-parameters.patch` | Applies after 01. Study-only cell parameters: `flux_slot_squares` (length of the single-slot feed stretch, default 10 squares of 5 µm) and `flux_bump_side` (where the pad's ground bumps sit: 0 default, 1 qubit side, 2 the −x bump alone, 3 the −y bump alone, 4 none). |
 | `patches/series-line-abandoned.patch` | The on-chip series line (meander, fold-back, hairpin), abandoned on 3 Dec 2026: every variant raised the neighbours' pick-up. Reference only; it applies to `3a600dd`, not to this branch's head. |
 | `lever_probe.cpp` | Own couplings and pick-ups with the grid cell, window margin, slots, route and bump parameters as arguments; prints full precision, both crosstalk normalisations, and both with the asymmetry term in the drive coupling. The probe behind every convergence and sensitivity number. |

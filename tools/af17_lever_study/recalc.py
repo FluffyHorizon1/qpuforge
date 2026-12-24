@@ -40,6 +40,7 @@ def loop_as_cm(M_pH, q, d):        # the common-mode mutual that has the loop ch
     return 0.0 if d <= 0 else math.sqrt(t1_cm(1.0, q) / t1_loop(M_pH, q, d))
 def parse(path):
     txt = open(path).read(); own = {}; X = []
+    if re.search(r'M_cm [+-]?nan', txt): sys.exit(f'{path}: a line without an M_cm (nan), which this check needs for every line')
     for m in re.finditer(r'^(?:own )?Q(\d+)\s+\S+\s+([AB]): M ([\d.]+) pH, M_cm ([+-][\d.]+) pH.*?Lb/N ([\d.]+) pH.*?T1 common mode ([\d.]+)x, loop ([\d.]+)x', txt, re.M):
         own[int(m.group(1))] = dict(M=float(m.group(3)), Mcm=abs(float(m.group(4))), mb=float(m.group(5)), tcm_log=float(m.group(6)), tl_log=float(m.group(7)))
     for m in re.finditer(r'^pick-up FQ(\d+) -> Q(\d+)\s*(?:coupled|NOT coupled)?:? ?M_cm ([+-][\d.]+) pH \(M ([\d.]+)\)', txt, re.M):

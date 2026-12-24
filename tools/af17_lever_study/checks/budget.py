@@ -17,6 +17,7 @@ def qinfo(path):
     return Q, pairs
 def parse(path):
     txt = open(path).read(); own = {}; X = []
+    if re.search(r'M_cm [+-]?nan', txt): sys.exit(f'{path}: a line without an M_cm (nan), which this check needs for every line')
     for m in re.finditer(r'^(?:own )?Q(\d+)\s+\S+\s+([AB]): M ([\d.]+) pH, M_cm ([+-][\d.]+) pH.*?Lb/N ([\d.]+) pH', txt, re.M):
         own[int(m.group(1))] = dict(M=float(m.group(3)), Mcm=float(m.group(4)), mb=float(m.group(5)))
     for m in re.finditer(r'^pick-up FQ(\d+) -> Q(\d+)\s*(?:coupled|NOT coupled)?:? ?M_cm ([+-][\d.]+) pH \(M ([\d.]+)\)', txt, re.M):

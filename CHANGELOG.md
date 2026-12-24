@@ -444,6 +444,42 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- **Flux coupling: the common-mode mutual M_cm counted part of the line's flux on the wrong side of the SQUID.**
+  `flux_coupling` weighted the flux in the owner's etch with the polar angle, about the island's centre, of the nearest
+  ground metal. The ground edge of a cross-shaped cut-out is not star-shaped about that centre: the etch above the −y
+  T-bar was given the far side of the SQUID (weight −0.48 instead of +0.47). The weight is now the stream function of the
+  owner's own current, from the charge on the metal with the island at 1 V (`detail::mode_weight`; derivation there and in
+  `docs/design/mask-connectivity.md`). M_cm, its signed value and `flux_cm_by_charge` share it, on the grid and by the
+  method of moments, and the polar-angle code is gone. On the AF-17 development cells (900 µm) the own lines' M_cm goes
+  from 0.626 / 0.634 / 0.191 to 0.936 / 0.953 / 0.500 pH (measure, data, coupler): common-mode T1 8.6× → 4.0×, coupler T1
+  14.6× → 2.1×, drive on a neighbour 21.4 % → 14.8 %. M, and with it the flux reach, does not change. **Every T1 limit,
+  drive crosstalk and drive power made with the old weight is withdrawn**, including the tables of
+  `docs/design/af17-control-line-levers.md` and with them the case for a 1150 µm pitch. On the committed AF-17 mask the
+  coupler C5-1 is now at 2.3× (14.7× before), so AF-17 fails `gate_coupler_t1` as BF-49 and GF-97 do, and the drive on
+  a neighbour is 31.5 % (158 % before). Both gates stay expected failures; no threshold changes.
+  - Another conductor with a SQUID of its own in the owner's etch returns its charge through that SQUID (on the committed
+    AF-17 cells each coupler along y shares its etch with a qubit).
+  - Where M_cm does not exist (a gap of the line opens into the owner's etch, metal there has no way back for its charge,
+    the loop is no SQUID) it is not a number, with the reason in `FluxCoupling::note`; M and the flux reach stay. A solve
+    that does not reach its tolerance is not evaluated. No limit accepts either: T1 reads 0, the crosstalk has no value,
+    the budget names the solve, and `gate_lines_measure` fails instead of recording an expected violation.
+  - The committed BF-49 and GF-97 have such lines: at every measure qubit (24 and 48) the sliver fill takes away the ground
+    strip between flux line and cut-out, so a gap of the line opens into the qubit's etch. These lines tune weakly too: M
+    0.17–0.19 pH, 5.5–6.2 mA for Φ0/2 (BF-49; limit 2 mA). Nothing driven relative to them has a crosstalk.
+    `gate_drive_crosstalk` then reads the worst of the pairs that have a value, a lower bound (`at_least` in the fixture
+    and in `GATE_VIOLATION`), and only above the 10 %: 97 % on BF-49 (FQ18 → Q24) and 97 % on GF-97 (FQ41 → Q48). Within
+    the 10 % such a bound decides nothing, and the gate fails as not evaluated; so it does when a solve is missing or did
+    not converge.
+  - Still left out: the line's flux in other apertures (its own gaps, the etch round couplers and buses). A ground strap is
+    still taken as film that shorts the coupler below it to ground. Study values (one implementation): the first adds
+    about 8 % to a qubit's M_cm, the two together leave about 0.06 pH of the coupler's 0.50 pH.
+  - Tests: `flux_common_mode` (label `layout`): a round island with the SQUID on each of its four sides against the closed
+    form; an island with T-bars, where the etch above the bar beside the SQUID must count on its own side (+0.44; the polar
+    angle gives −0.48); three conductors with their SQUIDs in one etch, each as the owner; layouts without an M_cm; and the
+    same M_cm from line integrals of the vector potential along the metal, without a weight. `layout_checks` repeats the
+    last check on the two-qubit chip and `layout_presets` on a committed coupler. `tools/flux_check.py`
+    (`flux_against_numpy`) computes M_cm that way too, with its own charge solve and its own junctions. `flux_reference`:
+    new M_cm values and a coupler along y, M unchanged.
 - **`beta1(3)` is at 900 µm again.** Moving AF-17 to 1050 µm (`alpha1_v11(3)`, under Changed) had also moved
   `beta1(3)`, which is built on it, so `surgery_chip` of one d = 3 patch (900 µm) no longer matched it and the `surgery`
   test failed in every CI job. `beta1` is built on `alpha1_v11_at_pitch(d, 900)` at every distance: the 1050 µm pitch
@@ -534,10 +570,12 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
     of the flux solve, against the neighbour's own. Before, it read the XY lines' capacitive crosstalk, which is 0
     without XY lines. `line_budget_crosstalk` now solves every coupled neighbour; it solved the two nearest the
     line's pad before (the owner decided on 3 Dec 2026 that the 10 % gate covers every coupled neighbour). On the
-    committed masks: AF-17 158 % (FQ5 → Q8), BF-49 80 %, GF-97 80 %. Still an expected failure.
+    committed masks: AF-17 158 % (FQ5 → Q8), BF-49 80 %, GF-97 80 % (with the old weight of M_cm, see Fixed). Still an
+    expected failure.
   - `gate_coupler_t1` (10×) reads the T1 limit of the representative coupler through its own flux line (common
     mode, `LineBudget::ratio_coupler_flux`). Before, it read the T1 limit through the XY lines, which is unbounded
-    without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4×. Still an expected failure (BF-49, GF-97).
+    without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4× (with the old weight of M_cm, see Fixed). Still an expected
+    failure.
   - `gate_lines_measure` runs the crosstalk solve too: about 700 s for the three chips on 4 threads (TIMEOUT 600 →
     1800 s).
   - A skipped solve cannot read as a met gate. A budget without its crosstalk solve holds drive crosstalk 0, and
@@ -643,6 +681,17 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `layout.hpp`: the weight of M_cm (see Fixed). `flux_cm_by_charge(window, panels, charges, dropped = nullptr)` takes the
+  charge on the panels of every conductor (was: the centres and charges of the island's panels) and returns not a number
+  when there is no M_cm. `FluxCoupling::M_cm_pH` and `M_cm_signed_pH` are not a number until evaluated (were 0);
+  `FluxCoupling::etch_squids` is new. `FluxWindow` holds each cell's weight (`cell_weight`), the grid of the mode (`mode`),
+  the straps and the other SQUIDs in the owner's etch in place of `qx`, `qy`, `theta0`, `cell_theta` and `cell_source`; its
+  cells include the SQUID loop's, and a window used for a second solve is cleared first. `FluxGrid::zone_um` and
+  `kFluxZone_um` are gone. `FluxGrid::common_mode = false`, or the last parameter of the method-of-moments overloads, solves
+  for M alone. `LineBudget::drive_ok()` and `flux_ok()` are false for a budget that was not evaluated.
+  `line_budget_mesh_check` and `line_budget_undefined` are new, and the budget's JSON may hold `solves_without_a_result`.
+  `layout_gates flux --dump` writes `mode_charge`, `straps` and `other_squids` in place of `island_centre`, `theta0` and
+  `island_charge`; `layout_gates` and `tools/flux_check.py` no longer take `--zone`.
 - `layout.hpp`: `design_pitch_um(D)`, `at_pitch(D, pitch)` and `ChipLayout::pitch_um` (the pitch the qubits were
   placed at); `assemble_chip` places the qubits at `CellSet::pitch`; `line_budget_crosstalk` solves every coupled
   neighbour and orders them by the laid-out positions. `presets.hpp`: `alpha1_with_coupling(d, g, pitch_um = 900)`,

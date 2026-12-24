@@ -92,8 +92,8 @@ int main(int argc, char** argv) {
                     "drive coupling (worst sign): own-line %.3f %%, target-Rabi %.3f %%\n", name.c_str(), coupled ? "coupled" : "NOT coupled", X.M_cm_signed_pH, X.M_pH,
                     X.window.w(), X.window.h(), X.panels, 100 * r_own, 100 * r_rabi, 100 * r_own_d, 100 * r_rabi_d);
         if (!coupled) continue;
-        if (r_own > w1) { w1 = r_own; n1 = name; } if (r_rabi > w2) { w2 = r_rabi; n2 = name; }
-        if (r_own_d > w3) { w3 = r_own_d; n3 = name; } if (r_rabi_d > w4) { w4 = r_rabi_d; n4 = name; }
+        auto worse = [&](double r, double& w, std::string& n) { if (std::isnan(r)) r = 1e300; if (r > w) { w = r; n = name; } };      // no M_cm on either side: never the smaller ratio
+        worse(r_own, w1, n1); worse(r_rabi, w2, n2); worse(r_own_d, w3, n3); worse(r_rabi_d, w4, n4);
     }
     double wt = 1e300, wc = 1e300; int qt = -1, qc = -1;
     for (const auto& [id, o] : own) { const double s = 1 / std::pow(1 / std::sqrt(o.tcm) + 1 / std::sqrt(o.tl), 2); if (s < wt) { wt = s; qt = id; } if (o.tcm < wc) { wc = o.tcm; qc = id; } }

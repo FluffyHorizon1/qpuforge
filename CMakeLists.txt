@@ -364,7 +364,9 @@ list(APPEND QPUFORGE_TESTS "flux_line:pulse")
 list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
-# the grid flux solver on five AF-17 windows against recorded values (a guard for changes made for speed; about a minute)
+# the weight of the line's flux in M_cm: closed form, the etch above a T-bar, the same number without a weight (seconds)
+list(APPEND QPUFORGE_TESTS "flux_common_mode:layout")
+# the grid flux solver on six AF-17 windows against recorded values (a guard for changes made for speed; about two minutes)
 list(APPEND QPUFORGE_TESTS "flux_reference:smoke")
 foreach(t ${QPUFORGE_TESTS})
   string(REPLACE ":" ";" parts ${t})
@@ -486,8 +488,9 @@ set_tests_properties(gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout" FA
 #                         file; this entry passes.
 # What the gates read was re-pointed from the XY lines (which the masks no longer have) by the owner's decision of
 # 3 Dec 2026; thresholds unchanged. Until the scs-bot corrected geometry lands on every chip, the committed masks fail
-# both hard gates (crosstalk: all three chips; coupler T1: BF-49 and GF-97). When a gate
-# check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>". The
+# both hard gates on all three chips. When a gate
+# check runs to completion and is violated, the program prints "GATE_VIOLATION <gate> <chip> <value>" (and "at_least"
+# after a crosstalk that is the worst of those pairs that have one). The
 # entries are registered with PASS_REGULAR_EXPRESSION "GATE_VIOLATION" and the label expected_fail, so a
 # completed violation is a CTest pass. WILL_FAIL is deliberately not used: a crash or setup failure before
 # the gate is evaluated would not print GATE_VIOLATION, so the test fails. When the geometry is fixed, flip
@@ -535,10 +538,10 @@ set_tests_properties(gate_lines_unevaluated_crosstalk gate_lines_unevaluated_cou
 add_test(NAME gate_lines_measure COMMAND test_layout_gates measure ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_drive_crosstalk COMMAND test_layout_gates crosstalk ${QPUFORGE_GATE_LINES})
 add_test(NAME gate_coupler_t1 COMMAND test_layout_gates coupler_t1 ${QPUFORGE_GATE_LINES})
-# TIMEOUT 1800: the crosstalk solve on every coupled neighbour (16 grid solves per chip) took the three chips to about
-# 700 s on 4 threads.
+# TIMEOUT 3600: the crosstalk solve on every coupled neighbour (16 grid solves per chip) took the three chips to 540 to
+# 860 s on the CI runners; the second solve for the charge of the owner's mode adds about half of that.
 set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;lines"
-                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
+                     FIXTURES_SETUP gate_lines FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 3600)
 # PASS_REGULAR_EXPRESSION / expected_fail: temporary, until the scs-bot geometry lands. Not a relaxed gate.
 # Flip to a normal pass-on-exit-0 gate (remove PASS_REGULAR_EXPRESSION and drop expected_fail) when the geometry is fixed.
 # A completed violation also prints a line starting "expected_fail:" so the status is in the test

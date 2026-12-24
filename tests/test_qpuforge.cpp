@@ -2230,6 +2230,88 @@ static void test_layout_geometry() {
     }
 }
 
+// The voltage of the owner's open junction per j omega I, averaged over its two arms, without a weight: on a perfect
+// conductor the voltage between two points is j omega times the line integral of the vector potential A along the metal,
+// and the island carries no net charge, so M_cm = sum q x (integral of A along the metal to the cell), q the charge per
+// cell with the island at 1 V. A conductor with a SQUID in the owner's etch is reached through that SQUID (the mean of its two
+// arms), all other metal from the ground, which goes on across a ground strap also where a strip runs below it (straps:
+// their spans). flux: per cell, used in the owner's etch only. No angle, no stream function of the mode, and nothing of
+// the etch beyond its flux: a check of detail::mode_weight by another route (tools/flux_check.py does the same in numpy).
+// mismatch: of the integrals between neighbouring cells.
+static double open_junction_voltage(const layout::detail::ModeFrame& M, const std::vector<double>& q, const std::vector<double>& flux, double& mismatch,
+                                    const std::vector<layout::Rect>& straps = {}) {
+    using namespace layout; using namespace layout::detail;
+    const int nx = M.nx, ny = M.ny, H = nx / 2 + 1;
+    auto at = [&](int i, int j) { return std::size_t((j + ny) % ny) * std::size_t(nx) + std::size_t((i + nx) % nx); };
+    std::vector<char> own(M.metal.size(), 0);
+    for (const std::size_t c : M.cell) own[c] = 1;
+    auto f = [&](int i, int j) { const std::size_t c = at(i, j); return own[c] ? flux[c] : 0.0; };
+    std::vector<double> z(M.metal.size());                   // A = curl z at the cells' corners: the flux there is -laplacian z
+    for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) z[at(i, j)] = 0.25 * (f(i, j) + f(i - 1, j) + f(i, j - 1) + f(i - 1, j - 1));
+    RealFft2 T(nx, ny);
+    std::vector<C2> S(std::size_t(ny) * std::size_t(H));
+    T.forward(z, S);
+    for (int j = 0; j < ny; ++j) for (int i = 0; i < H; ++i) {
+        const double k = 4 - 2 * std::cos(2 * PI * i / nx) - 2 * std::cos(2 * PI * j / ny), g = i + j == 0 ? 0.0 : 1 / k;
+        S[std::size_t(j) * std::size_t(H) + std::size_t(i)].re *= g; S[std::size_t(j) * std::size_t(H) + std::size_t(i)].im *= g;
+    }
+    T.inverse(S, z);
+    auto ax = [&](int i, int j) { return z[at(i + 1, j + 1)] - z[at(i + 1, j)]; };      // from cell (i, j) to (i + 1, j)
+    auto ay = [&](int i, int j) { return z[at(i, j + 1)] - z[at(i + 1, j + 1)]; };      // from cell (i, j) to (i, j + 1)
+    mismatch = 0;
+    // the integral of A from `from` to every cell that `inside` admits; the periodic grid is cut opposite the owner
+    auto walk = [&](std::pair<int, int> from, auto&& inside) {
+        std::vector<double> v(M.metal.size(), std::numeric_limits<double>::quiet_NaN());
+        std::vector<std::pair<int, int>> todo{from};
+        v[at(from.first, from.second)] = 0;
+        for (std::size_t n = 0; n < todo.size(); ++n) {
+            const int i = todo[n].first, j = todo[n].second;
+            const double v0 = v[at(i, j)];
+            auto go = [&](int di, int dj, double d) {
+                const int i2 = (i + di + nx) % nx, j2 = (j + dj + ny) % ny;
+                if ((di > 0 && i2 == M.ci) || (di < 0 && i == M.ci) || (dj > 0 && j2 == M.cj) || (dj < 0 && j == M.cj) || !inside(at(i2, j2))) return;
+                double& t = v[at(i2, j2)];
+                if (std::isnan(t)) { t = v0 + d; todo.push_back({i2, j2}); } else mismatch = std::max(mismatch, std::abs(t - v0 - d));
+            };
+            go(1, 0, ax(i, j)); go(-1, 0, -ax(i - 1, j)); go(0, 1, ay(i, j)); go(0, -1, -ay(i, j - 1));
+        }
+        return v;
+    };
+    struct End { std::pair<int, int> ground, metal; double v; };
+    auto end = [&](const ModeFrame::Arm& a) {                // from ground to the conductor along the loop's end line: the row's centre line and half of the row's flux
+        double v = 0, row = 0;
+        for (int k = a.lo; k < a.hi; ++k) v += a.along_x ? ax(k, a.at) : ay(a.at, k);
+        for (int k = a.lo + 1; k < a.hi; ++k) row += a.along_x ? f(k, a.at) : f(a.at, k);
+        v += (a.along_x ? 0.5 : -0.5) * a.in * row;
+        const std::pair<int, int> lo = a.along_x ? std::make_pair(a.lo, a.at) : std::make_pair(a.at, a.lo), hi = a.along_x ? std::make_pair(a.hi, a.at) : std::make_pair(a.at, a.hi);
+        return a.up ? End{lo, hi, v} : End{hi, lo, -v};
+    };
+    GridField frame; frame.nx = nx; frame.ny = ny; frame.x0 = M.x0; frame.y0 = M.y0; frame.h = M.h;
+    std::vector<char> strap(M.metal.size(), 0);
+    for (const Rect& r : straps) grid_paint(frame, r, strap, char(1));
+    const std::vector<double> G = walk(end(M.arms[0]).ground, [&](std::size_t c) { return !own[c] && (M.metal[c] == 1 || M.metal[c] < 0 || strap[c]); });      // A has no flux there: other etch may be crossed
+    double V = 0;
+    for (std::size_t c = 0; c < q.size(); ++c) if (M.metal[c] == 1 && q[c] != 0) V += q[c] * G[c];
+    for (std::size_t k = 0; k < M.arms.size() / 2; ++k) {
+        const int who = k == 0 ? 0 : int(k) + 1;
+        const End e[2] = {end(M.arms[2 * k]), end(M.arms[2 * k + 1])};
+        const std::vector<double> I = walk(e[0].metal, [&](std::size_t c) { return M.metal[c] == who; });
+        double v = 0;
+        for (const End& x : e) v += 0.5 * (G[at(x.ground.first, x.ground.second)] + x.v - I[at(x.metal.first, x.metal.second)]);
+        for (std::size_t c = 0; c < q.size(); ++c) if (M.metal[c] == who && q[c] != 0) V += q[c] * (v + I[c]);
+    }
+    return V;                                                 // not a number when a charged cell is not reached
+}
+
+// M_cm of a grid solve's window again, by open_junction_voltage; the sign is M_cm_signed_pH's
+static double window_voltage(const layout::FluxWindow& fw, const layout::FluxGrid& g, double& mismatch) {
+    double left = 0;
+    const std::vector<double> q = layout::detail::mode_charge(fw.mode, g, left);
+    std::vector<double> flux(q.size(), 0.0);
+    for (std::size_t k = 0; k < fw.mode.cell.size(); ++k) flux[fw.mode.cell[k]] = fw.cell_flux_pH[k];
+    return open_junction_voltage(fw.mode, q, flux, mismatch, fw.straps) * fw.loop_sign;
+}
+
 // ---------------------------------------------------------------- layout_checks: the connectivity, ground, flux and control-line checks on synthetic layouts
 static void test_layout_checks() {
     std::puts("[layout_checks] junction ownership, ground quality (plane metal, straps, bumps), flux coupling by duality, control-line window and formulas, qubit cell and launcher");
@@ -2388,7 +2470,9 @@ static void test_layout_checks() {
                         A.M_pH, G.M_cm_signed_pH, A.M_cm_signed_pH, G.panels, G.iterations, G.seconds);
             if (A.M_pH > 0.01) worst_m = std::max(worst_m, std::abs(G.M_pH / A.M_pH - 1));
             // M_cm's sign is taken relative to the loop's flux: on the axis (M = 0) it is arbitrary, the size is compared
-            worst_cm = std::max(worst_cm, A.M_pH > 0.01 ? std::abs(G.M_cm_signed_pH / A.M_cm_signed_pH - 1) : std::abs(G.M_cm_pH / A.M_cm_pH - 1));
+            const double off = A.M_pH > 0.01 ? std::abs(G.M_cm_signed_pH / A.M_cm_signed_pH - 1) : std::abs(G.M_cm_pH / A.M_cm_pH - 1);
+            worst_cm = std::isnan(off) ? 1e300 : std::max(worst_cm, off);                 // no M_cm on either side is no agreement
+            if (std::isnan(off)) break;
         }
         CHECK(worst_m < 0.06 && worst_cm < 0.03, "grid against moments: M within %.1f%%, M_cm within %.1f%% (expected 6%%, 3%%)", 100 * worst_m, 100 * worst_cm);
 #ifdef _OPENMP
@@ -2564,6 +2648,7 @@ static void test_layout_checks() {
         for (const auto& qd : D.qubits) if (qd.id == cp.a || qd.id == cp.b) two.push_back(qd);
         D.qubits = two; D.couplings = {cp};
         CellSet cs; cs.meas.L = cs.data.L = 118; cs.meas.T = cs.data.T = 100; cs.cg.pad = 230; cs.cg.l_c = 52; cs.cg.l_b = 8;
+        cs.meas.slot_down = cs.data.slot_down = 42;           // balances the common mode on this chip (0.08 pH; the default 30 um leaves 0.37 pH)
         const auto L = assemble_chip(D, cs);
         const std::string tag = std::to_string(cp.a) + "-" + std::to_string(cp.b), qn = "Q" + std::to_string(cp.a);
         std::printf("  two-qubit chip: %s\n    %s\n", drc_summary(L).c_str(), connectivity_summary(L).c_str());
@@ -2595,40 +2680,65 @@ static void test_layout_checks() {
         const auto Fq = flux_coupling(L, cp.a, fg, 150), Fc = flux_coupling(L, "C" + tag, "FC" + tag, fg, 150);
         CellSet eq = cs; eq.meas.slot_up = eq.meas.slot_down = eq.data.slot_up = eq.data.slot_down = 18;
         FluxWindow fwe;
-        const auto Fe = flux_coupling(assemble_chip(D, eq), qn, "FQ" + std::to_string(cp.a), fg, 150, 0, 0, &fwe);
+        const auto Le = assemble_chip(D, eq);
+        const auto Fe = flux_coupling(Le, qn, "FQ" + std::to_string(cp.a), fg, 150, 0, 0, &fwe);
         std::printf("  launcher: qubit M %.2f pH, I(Phi0/2) %.2f mA, M_cm %.3f pH (%.3f pH with an 18/18 um slot); coupler M %.2f pH, I(Phi0/2) %.2f mA, M_cm %.3f pH\n", Fq.M_pH,
                     Fq.I_half_mA, Fq.M_cm_pH, Fe.M_cm_pH, Fc.M_pH, Fc.I_half_mA, Fc.M_cm_pH);
         CHECK(Fq.ok && Fc.ok && Fe.ok, "flux coupling did not run: %s %s", Fq.note.c_str(), Fc.note.c_str());
         CHECK(Fq.M_pH > 1.0 && Fq.I_half_mA < kMaxHalfFluxQuantum_mA && Fc.M_pH > 0.8 && Fc.I_half_mA < kMaxHalfFluxQuantum_mA, "launcher: qubit %.2f pH, coupler %.2f pH", Fq.M_pH, Fc.M_pH);
         CHECK(Fe.M_cm_pH > 3 * Fq.M_cm_pH && Fe.M_cm_pH > 0.3, "collar slot balance: M_cm %.3f pH with %g/%g um arms, %.3f pH with equal arms", Fq.M_cm_pH, cs.meas.slot_up, cs.meas.slot_down, Fe.M_cm_pH);
-        {   // the window's cells of the owner's etch give M_cm again, and M_cm by reciprocity with a charge spread evenly in
-            // angle (one equal charge at each of 720 angles, placed on the etch cell of that angle) is the even spread's
+        if (Fe.ok) {   // the window's cells of the owner's etch give M_cm again; so does the mode's charge handed over as panels (one per
+            // cell of metal); so do line integrals of the vector potential along the metal, without any weight. The charge of
+            // another extraction (the method of moments, 3 um panels) gives it within 5 %
             double again = 0;
-            for (std::size_t k = 0; k < fwe.cell_x.size(); ++k) again += fwe.cell_flux_pH[k] * (fwe.cell_theta[fwe.cell_source[k]] / (2 * PI) - 0.5);
+            for (std::size_t k = 0; k < fwe.cell_x.size(); ++k) again += fwe.cell_flux_pH[k] * fwe.cell_weight[k];
             again *= fwe.loop_sign;
-            std::vector<std::pair<double, std::size_t>> by_angle;
-            for (std::size_t k = 0; k < fwe.cell_x.size(); ++k) if (fwe.cell_source[k] == k) by_angle.push_back({fwe.cell_theta[k], k});
-            std::sort(by_angle.begin(), by_angle.end());
-            std::vector<double> ex, ey, eqc;
-            for (int m = 0; m < 720 && !by_angle.empty(); ++m) {
-                const double t = 2 * PI * (m + 0.5) / 720;
-                auto it = std::lower_bound(by_angle.begin(), by_angle.end(), std::make_pair(t, std::size_t(0)));
-                if (it == by_angle.end()) --it;
-                if (it != by_angle.begin() && std::abs((it - 1)->first - t) < std::abs(it->first - t)) --it;
-                ex.push_back(fwe.cell_x[it->second]); ey.push_back(fwe.cell_y[it->second]); eqc.push_back(1.0);
+            const detail::ModeFrame& M = fwe.mode;
+            const std::vector<signed char>& metal = M.metal;
+            double left = 0, mis = 0, dropped = 0;
+            const std::vector<double> q = detail::mode_charge(M, fg, left);
+            std::vector<Rect> cell; std::vector<double> qc, flux(q.size(), 0.0);
+            for (std::size_t c = 0; c < q.size(); ++c) if (metal[c] >= 0) {
+                const double x = M.x0 + double(c % std::size_t(M.nx)) * M.h, y = M.y0 + double(c / std::size_t(M.nx)) * M.h;
+                cell.push_back({x, y, x + M.h, y + M.h}); qc.push_back(q[c]);
             }
-            const double even = flux_cm_by_charge(fwe, ex, ey, eqc);
-            const double one_side = ex.empty() ? 0.0 : flux_cm_by_charge(fwe, {ex[0]}, {ey[0]}, {1.0});   // no solve: the check below fails
-            std::printf("  M_cm from the window's cells %+.4f pH (solve %+.4f pH); by reciprocity with an even charge %+.4f pH, with all of it beside the SQUID %+.4f pH\n", again,
-                        Fe.M_cm_signed_pH, even, one_side);
-            CHECK(fwe.cell_x.size() > 1000 && std::abs(again - Fe.M_cm_signed_pH) < 1e-9 * (1 + std::abs(again)) && std::abs(even - Fe.M_cm_signed_pH) < 0.02 * std::abs(Fe.M_cm_signed_pH) &&
-                  std::abs(one_side - Fe.M_cm_signed_pH) > 0.1 * std::abs(Fe.M_cm_signed_pH),
-                  "reciprocity: cells %+.4f, even charge %+.4f, one-sided charge %+.4f pH against %+.4f pH", again, even, one_side, Fe.M_cm_signed_pH);
+            for (std::size_t k = 0; k < M.cell.size(); ++k) flux[M.cell[k]] = fwe.cell_flux_pH[k];
+            const double panels = flux_cm_by_charge(fwe, cell, qc), voltage = open_junction_voltage(M, q, flux, mis) * fwe.loop_sign;
+            PanelSolution ps;
+            const ControlWindow cw = control_window(Le, cp.a, MeshOptions{3.0, 50.0, 2.0}, 200, &ps);
+            const int qi = cw.C.index(qn);
+            std::vector<Rect> pr;
+            for (const auto& p : ps.panels) pr.push_back(p.r);
+            const double moments = flux_cm_by_charge(fwe, pr, ps.q_fF[std::size_t(qi)], &dropped);
+            std::printf("  M_cm %+.6f pH; from the window's cells %+.6f, with the charge as panels %+.6f, without a weight %+.6f (mismatch %.1e; %.1e of the charge left on the etch); with the method of "
+                        "moments' charge %+.4f pH (%.1e of it dropped)\n", Fe.M_cm_signed_pH, again, panels, voltage, mis, left, moments, dropped);
+            CHECK(fwe.cell_x.size() > 1000 && std::abs(again - Fe.M_cm_signed_pH) < 1e-9 && std::abs(panels - Fe.M_cm_signed_pH) < 1e-6 && std::abs(voltage - Fe.M_cm_signed_pH) < 1e-5,
+                  "M_cm %+.7f pH: cells %+.7f, panels %+.7f, without a weight %+.7f", Fe.M_cm_signed_pH, again, panels, voltage);
+            CHECK(std::abs(moments / Fe.M_cm_signed_pH - 1) < 0.05, "M_cm %+.4f pH with the method of moments' charge against %+.4f pH", moments, Fe.M_cm_signed_pH);
+            // dead ends of the etch: the readout resonator's two gaps, more than 60 um outside the island. No current of the mode
+            // crosses them, so the weight is one number along each, and the two differ by the share of the charge on the
+            // resonator's metal (its claw), which flows between them
+            const Rect zone = bbox_of(fwe.island).grow(60);
+            detail::GridField f; f.nx = M.nx; f.ny = M.ny; f.x0 = M.x0; f.y0 = M.y0; f.h = M.h;
+            std::vector<signed char> claw(metal.size(), 0), beside(metal.size(), 0);        // the resonator's metal; within 6.5 um of it
+            const int ir = Le.island("R" + std::to_string(cp.a));
+            if (ir >= 0) for (const auto& r : Le.islands[std::size_t(ir)].second) { detail::grid_paint(f, r, claw, static_cast<signed char>(1)); detail::grid_paint(f, r.grow(6.5), beside, static_cast<signed char>(1)); }
+            std::vector<double> far;
+            for (std::size_t k = 0; k < fwe.cell_x.size(); ++k) if (beside[M.cell[k]] && !zone.contains(fwe.cell_x[k], fwe.cell_y[k])) far.push_back(fwe.cell_weight[k]);
+            std::sort(far.begin(), far.end());
+            std::size_t gap = 0;
+            for (std::size_t k = 1; k < far.size(); ++k) if (gap == 0 || far[k] - far[k - 1] > far[gap] - far[gap - 1]) gap = k;
+            double share = 0;
+            for (std::size_t c = 0; c < q.size(); ++c) if (claw[c] && metal[c] > 0) share -= q[c];
+            const double a0 = gap ? far[gap - 1] - far.front() : 1, a1 = gap ? far.back() - far[gap] : 1, step = gap ? 0.5 * (far[gap] + far.back() - far.front() - far[gap - 1]) : 0;
+            std::printf("  dead ends: %zu cells along the readout gaps, weight %+.4f and %+.4f (within %.4f and %.4f); the step %.4f is the claw's share of the charge, %.4f\n", far.size(),
+                        gap ? far.front() : 0.0, gap ? far.back() : 0.0, a0, a1, step, share);
+            CHECK(far.size() > 1000 && a0 < 0.02 && a1 < 0.02 && share > 0.05 && std::abs(step - share) < 0.01, "readout gaps: weight within %.4f and %.4f, step %.4f against %.4f", a0, a1, step, share);
         }
-        // the two rules of the flux model. (a) Every aperture is a bounded hole (zero net flux), and the window holds the
+        // (a) Every aperture is a bounded hole (zero net flux), and the window holds the
         // owner's whole etch: its cut-out and its readout resonator's gaps, joined at the claw, which reach some 700 um
         // beyond the window of the line and the island. The result does not depend on how far the window reaches. It
-        // did when the window clipped that etch (M_cm -0.139 / -0.108 pH at margins 150 / 300 um) and when the
+        // did when the window clipped that etch (M_cm -0.236 / -0.163 pH at margins 150 / 300 um) and when the
         // apertures clipped by the window were held at the potential of infinity.
         FluxWindow fw;
         const auto Fw = flux_coupling(L, qn, "FQ" + std::to_string(cp.a), fg, 300, 0, 0, &fw);
@@ -2641,14 +2751,11 @@ static void test_layout_checks() {
                     Fq.M_pH, Fw.M_pH, whole ? "clear of" : "reaches");
         CHECK(whole && std::abs(Fq.M_cm_signed_pH - Fw.M_cm_signed_pH) < 0.01 && std::abs(Fw.M_pH / Fq.M_pH - 1) < 0.02, "the window moves M_cm by %.4f pH (owner's etch whole: %d)",
               Fw.M_cm_signed_pH - Fq.M_cm_signed_pH, int(whole));
-        // (b) the branch rule: along the resonator's gaps, beyond kFluxZone_um outside the island, M_cm weights the flux
-        // as where the branch leaves the zone. Without it (the polar angle about the island everywhere) M_cm is another
-        // number; the zone's size (20 or 60 um) hardly matters. On 2 um cells: the rule is a weighting, the same at any cell.
-        auto zoned = [&](double z) { FluxGrid g{2.0}; g.zone_um = z; return flux_coupling(L, cp.a, g, 150).M_cm_signed_pH; };
-        const double z40 = zoned(kFluxZone_um), z20 = zoned(20), z60 = zoned(60), zinf = zoned(1e6);
-        std::printf("  branch rule (2 um cells): M_cm %+.4f pH with the zone at %.0f um, %+.4f / %+.4f pH at 20 / 60 um, %+.4f pH without the rule\n", z40, kFluxZone_um, z20, z60, zinf);
-        CHECK(std::abs(zinf - z40) > 0.1 && std::abs(z20 - z40) < 0.02 && std::abs(z60 - z40) < 0.02, "branch rule: %+.4f pH with it, %+.4f pH without; zone 20 / 60 um: %+.4f / %+.4f pH",
-              z40, zinf, z20, z60);
+        // (b) a solve for the loop's flux alone leaves M_cm undefined, and an undefined M_cm is never a met limit
+        FluxGrid lo{2.0}; lo.common_mode = false;
+        const auto Fl = flux_coupling(L, cp.a, lo, 150);
+        CHECK(Fl.ok && Fl.M_pH > 1.0 && std::isnan(Fl.M_cm_pH) && flux_cm_T1_us(Fl.M_cm_pH, 20.0, 6.0) == 0 && flux_drive_power_dBm(Fl.M_cm_pH, 20.0, 0.2) > 1e200,
+              "a solve without the common mode: M %.3f pH, M_cm %.3f pH, T1 limit %.3g us", Fl.M_pH, Fl.M_cm_pH, flux_cm_T1_us(Fl.M_cm_pH, 20.0, 6.0));
     }
     {   // (10) line_budget_evaluate on synthetic cells: every qubit is checked at its own f01 (the capacitive flux-line
         // limit goes as f^-4, so evaluating it at one frequency for all is wrong), the common mode carries the shared
@@ -2710,6 +2817,60 @@ static void test_layout_checks() {
                 ok = ok && !Mc.flux_ok() && !Mm.flux_ok() && Mok.flux_ok();
             }
             CHECK(ok, "the coupler's own flux line is not gated in both modes, or the gate on convergence does not hold");
+        }
+        {   // what a pair of solves adds to the gate on convergence, and what the budget says of a solve without a result
+            auto solve = [](bool ok, double M, double M_cm) { FluxCoupling F; F.ok = ok; F.M_pH = M; F.M_cm_pH = std::abs(M_cm); F.M_cm_signed_pH = M_cm; return F; };
+            const double none = std::numeric_limits<double>::quiet_NaN();
+            LineBudget a, b, c, d, e;
+            line_budget_mesh_check(a, solve(true, 2.0, 0.50), solve(true, 1.92, 0.48));
+            line_budget_mesh_check(b, solve(true, 2.0, none), solve(true, 1.92, none));
+            line_budget_mesh_check(c, solve(true, 2.0, 0.50), solve(true, 1.92, none));
+            line_budget_mesh_check(d, solve(true, 2.0, 0.50), solve(false, 0, none));
+            line_budget_mesh_check(e, solve(false, 0, none), solve(true, 1.92, 0.48));
+            CHECK(std::abs(a.flux_mesh_change_pH - 0.02) < 1e-12 && std::abs(a.flux_mesh_change_rel - 0.04) < 1e-12 && a.flux_mesh_ok() && b.flux_mesh_change_pH == 0 &&
+                  std::abs(b.flux_mesh_change_rel - 0.04) < 1e-12 && b.flux_mesh_ok() && !c.flux_mesh_ok() && c.flux_mesh_change_rel < 0.05 && !d.flux_mesh_ok() && e.flux_mesh_change_pH == 0 &&
+                  e.flux_mesh_change_rel == 0,
+                  "mesh check: %.3g pH and %.3g with both values, %.3g pH without an M_cm, %.3g pH with one, %.3g pH without the second solve", a.flux_mesh_change_pH,
+                  a.flux_mesh_change_rel, b.flux_mesh_change_pH, c.flux_mesh_change_pH, d.flux_mesh_change_pH);
+            LineBudget U = B; U.coupler = "1-2"; U.coupler_flux = solve(true, 1.6, none); U.coupler_flux.note = "M_cm not evaluated: why";
+            U.cross.push_back({qm, "Q7", solve(true, 0.01, none)}); U.cross.push_back({qm, "C1-2", solve(true, 0.2, none)}); U.cross.push_back({qd, "Q9", solve(false, 0, none)});
+            auto lines = [](const LineBudget& x) { std::string t; for (const auto& w : line_budget_undefined(x)) t += "\n    " + w; return t; };
+            const std::string why = lines(U);
+            LineBudget X = U; X.separate_xy = true;
+            const std::string why_xy = lines(X);
+            auto has = [](const std::string& t, const std::string& n) { return t.find(n) != std::string::npos; };
+            line_budget_evaluate(U, D, R, L, m);
+            CHECK(has(json_text(line_budget_json(U)), "FC1-2 on C1-2: no M_cm") && !has(json_text(line_budget_json(B)), "solves_without_a_result"), "the budget's JSON does not name the solves without a result");
+            const LineBudget none_yet;
+            CHECK(!none_yet.flux_ok() && !none_yet.drive_ok() && !none_yet.ok() && has(json_text(line_budget_json(none_yet)), "\"flux_mesh_converged\": false"), "a budget that was never evaluated reads as ok: flux %d, drive %d",
+                  int(none_yet.flux_ok()), int(none_yet.drive_ok()));
+            CHECK(line_budget_undefined(B).empty() && has(why, "FC1-2 on C1-2: no M_cm (M_cm not evaluated: why)") && has(why, "FQ" + std::to_string(qm) + " on Q7: no M_cm") && !has(why, "on C1-2: no M_cm ()") &&
+                  has(why, "FQ" + std::to_string(qd) + " on Q9: not evaluated") && !has(why_xy, "on Q7") && has(why_xy, "on Q9: not evaluated") && has(why_xy, "FC1-2 on C1-2: no M_cm"),
+                  "what the budget says of solves without a result:%s\n  with XY lines:%s", why.c_str(), why_xy.c_str());
+            // a common mode that is not a number is never a met limit, whichever line it is
+            LineBudget N = B; N.coupler = "1-2"; N.coupler_flux = solve(true, 1.6, none); N.coupler_flux.I_half_mA = 0.64;
+            line_budget_evaluate(N, D, R, L, m);
+            LineBudget Q = B; Q.meas.flux = solve(true, 1.8, none); Q.meas.flux.I_half_mA = 0.57;
+            line_budget_evaluate(Q, D, R, L, m);
+            CHECK(N.ratio_coupler_flux == 0 && !N.flux_ok() && Q.min_ratio_flux_cm == 0 && !Q.flux_ok() && !Q.drive_ok() && Q.drive_power_dBm > 1e200,
+                  "a common mode that is not a number: coupler %.3gx, qubit %.3gx, drive power %.3g dBm", N.ratio_coupler_flux, Q.min_ratio_flux_cm, Q.drive_power_dBm);
+            CHECK(has(line_budget_summary(Q), "FQ" + std::to_string(qm) + " on Q" + std::to_string(qm) + ": no M_cm") && has(line_budget_summary(Q), "budget"), "the summary of a budget without an M_cm:\n%s",
+                  line_budget_summary(Q).c_str());
+            // the drive on a neighbour: a line's M_cm on it against its own; without that M_cm the crosstalk has no value, and is not met
+            int nb = -1;
+            for (const auto& cp : D.couplings) if (nb < 0) nb = cp.a == qm ? cp.b : cp.b == qm ? cp.a : -1;
+            LineBudget Xn = B; Xn.crosstalk_solved = true; Xn.cross_neighbours[qm] = {nb}; Xn.cross.push_back({qm, "Q" + std::to_string(nb), solve(true, 0.01, 0.03)});
+            Xn.meas.flux = solve(true, 1.8, 0.90); Xn.data.flux = solve(true, 1.8, 0.60);              // the neighbour is a data qubit: its own drive is the data qubit's
+            const double mb = bump_return_pH(L, "SQ" + std::to_string(qm), Xn.bump_pH), mbj = bump_return_pH(L, "SQ" + std::to_string(nb), Xn.bump_pH);
+            const double expect = (0.03 + kBumpNeighbourFraction * mb) / (0.60 - kBumpOwnFraction * mbj);
+            LineBudget Xu = Xn; Xu.cross.back().X = solve(true, 0.01, none);
+            LineBudget Xo = Xn; Xo.meas.flux = Xo.data.flux = solve(true, 1.8, none);                  // the neighbour's own line without an M_cm
+            LineBudget Xz = Xn; Xz.meas.flux = Xz.data.flux = solve(true, 1.8, 0.1);                   // its own M_cm below the bump term: evaluated, without a bound
+            for (LineBudget* x : {&Xn, &Xu, &Xo, &Xz}) line_budget_evaluate(*x, D, R, L, m);
+            CHECK(nb >= 0 && mb > 0.1 && mbj > 0.1 && Xn.crosstalk_evaluated && std::abs(Xn.max_drive_crosstalk - expect) < 1e-12 && Xu.crosstalk_evaluated && Xu.max_drive_crosstalk > 1e299 &&
+                  !Xu.drive_ok() && Xo.max_drive_crosstalk > 1e299 && !Xo.drive_ok() && Xz.max_drive_crosstalk == 1e6 && !Xz.drive_ok(),
+                  "drive crosstalk %.6f with both common modes (%.6f by the formula, bump terms %.3f and %.3f pH), %.3g without the line's on the neighbour, %.3g without the neighbour's own, "
+                  "%.3g with that one below the bump term", Xn.max_drive_crosstalk, expect, mb, mbj, Xu.max_drive_crosstalk, Xo.max_drive_crosstalk, Xz.max_drive_crosstalk);
         }
         // the line impedance enters the drive power as it enters the drive port's T1 limit: at twice Z0 the flux line's
         // common mode needs 3 dB more power (P = I^2 Z0 / 8) and its T1 limit doubles; an XY line needs 3 dB less
@@ -2842,6 +3003,19 @@ static void test_layout_presets() {
         // launcher and cells; their full budget runs in the smoke set (layout_gates_bf49, layout_gates_gf97) and the reviews.
         if (std::string(c.name) != "AF-17") { CHECK(ec <= 0.03 && g <= 0.06 && cr <= 0.06, "%s extraction off target (E_C %.3f, G %.3f, C_qr %.3f)", c.name, ec, g, cr);
                                               CHECK(std::abs(P.park_gap_MHz) < 0.05, "%s parked exchange not re-nullable (%.3f MHz)", c.name, P.park_gap_MHz); continue; }
+        {   // a coupler whose etch joins a qubit's cut-out on the cells as committed (C0-2: the qubit's SQUID lies in the same
+            // etch): its M_cm exists, and line integrals along the metal give the same number without a weight (2 um cells)
+            FluxWindow fw;
+            const FluxGrid g2{2.0};
+            const auto F = flux_coupling(L, "C0-2", "FC0-2", g2, kFluxMargin_um, 0, 0, &fw);
+            double mis = 0;
+            const double v = F.ok && !std::isnan(F.M_cm_pH) ? window_voltage(fw, g2, mis) : 0.0;
+            std::printf("    C0-2 <- FC0-2 on 2 um cells: M %.4f pH, M_cm %+.5f pH, %+.5f pH without a weight; %d SQUID(s) of other conductors in its etch%s%s\n", F.M_pH, F.M_cm_signed_pH, v,
+                        F.etch_squids, F.note.empty() ? "" : "; ", F.note.c_str());
+            CHECK(F.ok && F.M_pH > 0.5 && F.etch_squids >= 1 && !std::isnan(F.M_cm_pH) && std::abs(v - F.M_cm_signed_pH) < 1e-5,
+                  "%s C0-2 <- FC0-2: ok %d, M %.4f pH, M_cm %+.6f pH against %+.6f pH without a weight, %d other SQUIDs in the etch (%s)", c.name, int(F.ok), F.M_pH, F.M_cm_signed_pH, v,
+                  F.etch_squids, F.note.c_str());
+        }
         auto LB = line_budget(c.D, R, L, m, P.park_fc_GHz, MeshOptions{3.0, 50.0, 2.0});
         line_budget_crosstalk(LB, c.D, R, L, m);
         std::printf("    %s\n", line_budget_summary(LB).c_str());
@@ -2862,15 +3036,281 @@ static void test_layout_presets() {
 #endif
 static std::string test_data(const char* name) { return std::string(QPUFORGE_TEST_DATA) + "/" + name; }
 
+// ---------------------------------------------------------------- flux_common_mode: what the line's flux counts for in M_cm (detail::mode_weight)
+static void test_flux_common_mode() {
+    std::puts("[flux_common_mode] the weight of the line's flux in M_cm: a round island in closed form, the etch above a T-bar on its own side of the SQUID (the polar-angle rule fails), "
+              "the same M_cm without a weight, a second SQUID in the etch, layouts without an M_cm");
+    using namespace layout; using namespace layout::detail;
+    struct Case { GridField F; std::vector<signed char> metal; ModeFrame M; std::vector<double> q, w, W; double left{0}, closure{0}; };      // W: the weight on the whole grid
+    auto weigh = [](Case& c, const std::vector<Rect>& loops) {
+        c.M = mode_frame(c.F, 0, c.metal, loops);
+        CHECK(c.M.note.empty() && c.M.arms.size() == 2 * loops.size(), "mode_frame: %s", c.M.note.c_str());
+        if (!c.M.note.empty()) return false;
+        c.q = mode_charge(c.M, FluxGrid{c.F.h}, c.left);
+        c.w = mode_weight(c.M, c.q, c.closure);
+        c.W.assign(c.metal.size(), 0.0);
+        for (std::size_t k = 0; k < c.w.size(); ++k) c.W[c.M.cell[k]] = c.w[k];
+        CHECK(c.left < 1e-4 && c.closure < 1e-9, "the mode's charge: %.1e of it left on the etch, closure %.1e", c.left, c.closure);
+        return true;
+    };
+    auto paint = [](Case& c, const std::vector<Rect>& etch, const std::vector<std::vector<Rect>>& metal) {      // metal[0]: the owner, metal[k]: the conductor of loop k
+        c.metal.assign(c.F.lab.size(), 1);
+        for (const auto& e : etch) { grid_paint(c.F, e, c.metal, static_cast<signed char>(-1)); grid_paint(c.F, e, c.F.lab, 0); }
+        for (std::size_t k = 0; k < metal.size(); ++k) for (const auto& m : metal[k]) { grid_paint(c.F, m, c.metal, static_cast<signed char>(k == 0 ? 0 : k + 1)); grid_paint(c.F, m, c.F.lab, -1); }
+    };
+    auto linked = [](const Case& c, const std::vector<double>& flux) { double m = 0; for (std::size_t k = 0; k < c.w.size(); ++k) m += flux[c.M.cell[k]] * c.w[k]; return m; };
+    // (a) a round island (radius 60 um) in a round cut-out (90 um), its SQUID on each of the four sides: the charge is even in
+    // angle, so the weight is phi / 2 pi - 1/2 with phi counted from the SQUID, and a line's flux density B0 r sin(phi) links
+    // -B0 (R^3 - r^3) / 3, and B0 (R - r) a^2 / 2 less than that for the loop of half width a, whose weight between the two
+    // arms is near 0 instead of 1/2 (1 um cells). The two arms lie in the loop's first and last row of cells
+    for (int side = 0; side < 4; ++side) {
+        const double r = 60, R = 90, h = 1.0, a = 10;
+        const char* name[] = {"-x", "+x", "-y", "+y"};
+        const Rect loop = side == 0 ? Rect{-R, -a, 2 - r, a} : side == 1 ? Rect{r - 2, -a, R, a} : side == 2 ? Rect{-a, -R, a, 2 - r} : Rect{-a, r - 2, a, R};
+        const double phi0 = side == 0 ? PI : side == 1 ? 0.0 : side == 2 ? -PI / 2 : PI / 2;
+        Case c;
+        c.F = grid_frame(Rect{-200, -200, 200, 200}, loop, FluxGrid{h});
+        c.metal.assign(c.F.lab.size(), 1);
+        std::vector<double> flux(c.F.lab.size(), 0.0);
+        for (int j = 0; j < c.F.ny; ++j) for (int i = 0; i < c.F.nx; ++i) {
+            const double x = c.F.x0 + (i + 0.5) * h, y = c.F.y0 + (j + 0.5) * h, d = std::hypot(x, y);
+            const std::size_t k = std::size_t(j) * std::size_t(c.F.nx) + std::size_t(i);
+            if (d < r) c.metal[k] = 0; else if (d < R) { c.metal[k] = -1; c.F.lab[k] = 0; flux[k] = -1e-6 * d * std::sin(std::atan2(y, x) - phi0); }
+        }
+        if (!weigh(c, {loop})) continue;
+        double worst = 0, mis = 0;
+        for (std::size_t k = 0; k < c.w.size(); ++k) {
+            const double x = c.F.x0 + (double(c.M.cell[k] % std::size_t(c.F.nx)) + 0.5) * h, y = c.F.y0 + (double(c.M.cell[k] / std::size_t(c.F.nx)) + 0.5) * h;
+            double t = std::atan2(y, x) - phi0; while (t < 0) t += 2 * PI;
+            while (t >= 2 * PI) t -= 2 * PI;
+            const double along = std::cos(phi0) * x + std::sin(phi0) * y, across = std::hypot(x, y) * std::abs(std::sin(t));
+            if (across > a + 2 || along < 0) worst = std::max(worst, std::abs(c.w[k] - (t / (2 * PI) - 0.5)));          // beside the loop's arms the two differ by up to 1/2
+        }
+        const double m = linked(c, flux), exact = 1e-6 * ((R * R * R - r * r * r) / 3 - (R - r) * a * a / 2), v = open_junction_voltage(c.M, c.q, flux, mis);
+        std::printf("  round island, SQUID at %s: weight within %.4f of phi / 2 pi - 1/2; a flux density as r sin(phi) links %.5f (closed form %.5f; %.5f without a weight); closure %.1e\n", name[side],
+                    worst, m, exact, v, c.closure);
+        CHECK(worst < 0.002 && std::abs(m / exact - 1) < 1e-3 && std::abs(m - v) < 1e-6, "round island, SQUID at %s: weight off by %.4f, linked flux %.6f against %.6f, %.6f without a weight", name[side],
+              worst, m, exact, v);
+        const auto& A = c.M.arms;
+        auto at = [&](const ModeFrame::Arm& e) { return (e.along_x ? c.F.y0 : c.F.x0) + (e.at + 0.5) * h; };
+        auto side_of = [&](const ModeFrame::Arm& e, int k) { return int(c.metal[std::size_t(e.along_x ? e.at : k) * std::size_t(c.F.nx) + std::size_t(e.along_x ? k : e.at)]); };
+        bool ok = true;
+        for (const auto& e : A) ok = ok && e.along_x == (side < 2) && e.up == (side % 2 == 0) && side_of(e, e.up ? e.lo : e.hi) == 1 && side_of(e, e.up ? e.hi : e.lo) == 0;
+        CHECK(ok && std::abs(at(A[0]) + a - h / 2) < 1e-9 && std::abs(at(A[1]) - a + h / 2) < 1e-9 && A[0].in == 1 && A[1].in == -1, "SQUID at %s: arms at %.1f and %.1f um along %s, conductor on the %s side",
+              name[side], at(A[0]), at(A[1]), A[0].along_x ? "x" : "y", A[0].up ? "far" : "near");
+        if (side == 0) {   // what the closure reports: a junction that carries its current the wrong way, a charge that is not a number
+            ModeFrame wrong = c.M; wrong.arms[1].up = !wrong.arms[1].up;
+            std::vector<double> bad = c.q; bad[c.M.cell.front()] = std::numeric_limits<double>::quiet_NaN();
+            double open = 0, nan = 0;
+            mode_weight(wrong, c.q, open); mode_weight(c.M, bad, nan);
+            CHECK(open > 0.1 && nan > 1e200, "closure of a wrong junction current %.2e, of a charge that is not a number %.2e", open, nan);
+        }
+    }
+    {   // (b) an island with a bar across each end of an arm along y, as the qubit's -y and +y arms, and the SQUID at the left
+        // end of the lower bar. The ground's corner over that bar lies past the SQUID in polar angle, but the etch between
+        // bar, arm and that corner joins the SQUID's clockwise side: its weight is near +1/2. The polar-angle rule gives it
+        // -1/2. The flux: 1 pH in that patch, -1 pH in its mirror image right of the arm (1 um cells)
+        const double h = 1.0;
+        const std::vector<Rect> island{{-8, -100, 8, 100}, {-52, -112, 52, -100}, {-52, 100, 52, 112}, {-72, -116, -52, -96}};
+        const std::vector<Rect> etch{{-38, -110, 38, 110}, {-84, -142, 82, -70}, {-82, 70, 82, 142}};
+        const Rect loop{-84, -116, -72, -96}, patch{-50, -98, -12, -72}, mirror{12, -98, 50, -72};
+        Case c;
+        c.F = grid_frame(Rect{-250, -300, 250, 300}, loop, FluxGrid{h});
+        paint(c, etch, {island});
+        std::vector<double> flux(c.F.lab.size(), 0.0);
+        grid_paint(c.F, patch, flux, 1 / patch.area()); grid_paint(c.F, mirror, flux, -1 / mirror.area());
+        if (weigh(c, {loop})) {
+            auto mean = [&](auto&& w) { double s = 0; int n = 0; for (double y = patch.y0 + 0.5; y < patch.y1; y += 1) for (double x = patch.x0 + 0.5; x < patch.x1; x += 1) { s += w(x, y); ++n; } return s / n; };
+            auto cell = [&](double x, double y) { return std::size_t(std::floor((y - c.F.y0) / h)) * std::size_t(c.F.nx) + std::size_t(std::floor((x - c.F.x0) / h)); };
+            auto polar = [&](double x, double y) {                // the angle about the island's centre of the nearest ground metal, less the SQUID's
+                double best = 1e300, a = 0;
+                for (int d = 0; d < 64; ++d) for (double t = 0.5; t < best && t < 80; t += 0.5) {
+                    const double gx = x + t * std::cos(2 * PI * d / 64), gy = y + t * std::sin(2 * PI * d / 64);
+                    if (c.metal[cell(gx, gy)] == 1) { best = t; a = std::atan2(gy, gx); }
+                }
+                return a;
+            };
+            const double t0 = polar(loop.cx(), loop.cy());
+            const double w_new = mean([&](double x, double y) { return c.W[cell(x, y)]; });
+            const double w_old = mean([&](double x, double y) { double t = polar(x, y) - t0; while (t < 0) t += 2 * PI; return t / (2 * PI) - 0.5; });
+            double mis = 0;
+            const double m = linked(c, flux), v = open_junction_voltage(c.M, c.q, flux, mis);
+            std::printf("  T-shaped island: the etch above the bar beside the SQUID counts %+.3f (polar angle %+.3f); 1 pH there and -1 pH in the mirror image link %+.6f pH, %+.6f pH without a "
+                        "weight; closure %.1e, %.1e\n", w_new, w_old, m, v, c.closure, mis);
+            CHECK(w_new > 0.4 && w_new < 0.5, "the etch above the bar counts %+.3f", w_new);
+            CHECK(w_old < -0.4, "this case does not tell the two rules apart: the polar angle gives %+.3f", w_old);
+            CHECK(std::abs(m - v) < 1e-6 && m > 0.5 && mis < 1e-9, "T-shaped island: %+.7f pH with the weight, %+.7f pH without; mismatch %.1e", m, v, mis);
+            // a charge that is not the mode's gives another weight: all of it on the bar's right end
+            std::vector<double> q2(c.q.size(), 0.0);
+            for (std::size_t k = 0; k < q2.size(); ++k) if (c.metal[k] == 1) q2[k] = c.q[k];
+            grid_paint(c.F, Rect{48, -112, 52, -100}, q2, 1.0 / 48);
+            double cl = 0; const std::vector<double> w2 = mode_weight(c.M, q2, cl); double m2 = 0, mis2 = 0;
+            for (std::size_t k = 0; k < w2.size(); ++k) m2 += flux[c.M.cell[k]] * w2[k];
+            const double v2 = open_junction_voltage(c.M, q2, flux, mis2);
+            CHECK(std::abs(m2 - v2) < 1e-6 && std::abs(m2 - m) > 0.02, "a one-sided charge: %+.6f pH with the weight, %+.6f pH without (the mode's %+.6f pH)", m2, v2, m);
+            // etch that carries the owner's label and does not join its etch on the grid (a channel narrower than a cell): no weight
+            Case apart = c;
+            grid_paint(apart.F, Rect{150, 200, 170, 220}, apart.metal, static_cast<signed char>(-1)); grid_paint(apart.F, Rect{150, 200, 170, 220}, apart.F.lab, 0);
+            apart.M = mode_frame(apart.F, 0, apart.metal, {loop});
+            double far = 0;
+            mode_weight(apart.M, c.q, far);
+            CHECK(apart.M.note.empty() && far > 1e200, "etch apart from the owner's with its label: closure %.2e (%s)", far, apart.M.note.c_str());
+        }
+    }
+    {   // (c) other conductors in the owner's etch, as a coupler beside a qubit where the two cut-outs join: a square island (its
+        // SQUID along x, at its left), a bar right of it with a SQUID along y of its own, below, and a smaller bar above with a
+        // SQUID to the ground above it. The charge that a bar receives goes back to ground through the bar's own SQUID; with
+        // one of them left out, or the two exchanged, the owner's current does not close. The flux: 1 pH between island and
+        // the bar at its right, -1 pH between it and the bar above (1 um cells). Then each bar as the owner
+        const std::vector<Rect> island{{-40, -40, 40, 40}}, bar{{60, -40, 90, 40}}, top{{-20, 60, 30, 84}}, etch{{-70, -70, 120, 120}};
+        const Rect loop{-70, -10, -40, 10}, loop2{66, -70, 84, -40}, loop3{-2, 84, 14, 120}, between{42, -30, 58, 30}, above{-18, 42, 28, 58};
+        struct Owner { const char* name; std::vector<std::vector<Rect>> metal; std::vector<Rect> loops; };
+        const std::vector<Owner> owners{{"the island", {island, bar, top}, {loop, loop2, loop3}}, {"the bar at its right", {bar, island, top}, {loop2, loop, loop3}}, {"the bar above it", {top, bar, island}, {loop3, loop2, loop}}};
+        for (std::size_t n = 0; n < owners.size(); ++n) {
+            Case c;
+            c.F = grid_frame(Rect{-250, -250, 300, 300}, owners[n].loops[0], FluxGrid{1.0});
+            paint(c, etch, owners[n].metal);
+            std::vector<double> flux(c.F.lab.size(), 0.0);
+            grid_paint(c.F, between, flux, 1 / between.area()); grid_paint(c.F, above, flux, -1 / above.area());
+            if (!weigh(c, owners[n].loops)) continue;
+            double mis = 0, share[2] = {0, 0};
+            for (std::size_t k = 0; k < c.q.size(); ++k) if (c.metal[k] >= 2) share[c.metal[k] - 2] -= c.q[k];
+            const double m = linked(c, flux), v = open_junction_voltage(c.M, c.q, flux, mis);
+            ModeFrame one = c.M; one.arms.resize(4);
+            for (auto& x : one.metal) if (x == 3) x = 1;
+            ModeFrame other = c.M; for (std::size_t k = 2; k < other.arms.size(); ++k) other.arms[k].k = 3 - other.arms[k].k;
+            double open = 0, swapped = 0;
+            mode_weight(one, c.q, open); mode_weight(other, c.q, swapped);
+            std::printf("  three conductors in one etch, %s as the owner: the others receive %.3f and %.3f of the charge; %+.6f pH linked, %+.6f pH without a weight; without the last one's arms the current "
+                        "misses by %.3f, with the two exchanged by %.3f\n", owners[n].name, share[0], share[1], m, v, open, swapped);
+            CHECK(share[0] > 0.02 && share[1] > 0.02 && std::abs(m) > 0.05 && std::abs(m - v) < 1e-6 && mis < 1e-9 && std::abs(open - share[1]) < 1e-6 && swapped > 1e-3,
+                  "%s as the owner: %+.7f pH with the weight, %+.7f pH without; shares %.4f and %.4f, missing without the last one's arms %.4f, with the two exchanged %.4f", owners[n].name, m, v, share[0],
+                  share[1], open, swapped);
+            const bool along_x[3][3] = {{true, false, false}, {false, true, false}, {false, false, true}}, up[3][3] = {{true, true, false}, {true, true, false}, {false, true, true}};
+            bool ok = c.M.arms.size() == 6;
+            for (std::size_t k = 0; ok && k < 6; ++k) ok = c.M.arms[k].along_x == along_x[n][k / 2] && c.M.arms[k].up == up[n][k / 2] && c.M.arms[k].k == int(k / 2);
+            CHECK(ok, "%s as the owner: the SQUIDs' arms run the wrong way", owners[n].name);
+        }
+        // a loop beside a step in the island's edge: its two ends bridge the etch over 30 and 10 um, and nothing says where the
+        // junctions are. No arms; over 30 and 18 um the two ends are still taken as the two arms
+        for (const double step : {-60.0, -52.0}) {
+            Case c;
+            const Rect at_step{-70, -10, -60, 10};
+            c.F = grid_frame(Rect{-250, -250, 300, 300}, at_step, FluxGrid{1.0});
+            paint(c, etch, {{island[0], Rect{step, 2, -40, 40}}});
+            const std::string note = mode_frame(c.F, 0, c.metal, {at_step}).note;
+            CHECK(step < -55 ? note.find("different lengths") != std::string::npos : note.empty(), "a loop beside a step at x = %.0f um: '%s'", step, note.c_str());
+        }
+    }
+    {   // (d) the solve on a layout: a shorted line below a square island. The default tolerance against one a hundred times
+        // tighter; then layouts whose M_cm does not exist: M is the same number as without the question, M_cm is not a number,
+        // the note says why, and the T1 limit made from it reads 0. A gap of the line that opens into the owner's etch; a piece
+        // of metal in that etch with no way back for its charge; a loop that is not in an etch. With a SQUID of its own (squid)
+        // the piece has a way back, and the M_cm exists again
+        auto make = [](bool open, bool piece, bool off, bool squid = false) {
+            ChipLayout L; L.outline = {-1000, -1000, 1600, 1600};
+            std::vector<Rect> fm, fh;
+            cpw_path({{300, 80}, {300, 206}}, 10, 6, fm, fh, true);
+            fm.push_back(rect_c(300, 60, 36, 36)); fh.push_back(rect_c(300, 60, 52, 52));
+            L.islands = {{"Q1", {{250, 250, 350, 350}}}, {"FQ1", fm}};
+            if (piece) L.islands.push_back({"C1-2", {{225, 290, 240, 310}}});
+            L.holes = {{220, 220, 380, 380}}; L.holes.insert(L.holes.end(), fh.begin(), fh.end());
+            if (open) L.holes.push_back({305, 200, 311, 222});
+            L.jj = {off ? Rect{320, 420, 340, 450} : Rect{320, 220, 340, 250}}; L.jj_owner = {0};
+            if (squid) { L.jj.push_back({220, 295, 225, 305}); L.jj_owner.push_back(2); }
+            L.bumps = {rect_c(300, 60, 30, 30)}; L.bump_island = {1};
+            std::vector<Rect> metal; for (const auto& [n, rs] : L.islands) metal.insert(metal.end(), rs.begin(), rs.end());
+            L.etch = etch_of(L.holes, metal);
+            analyze_connectivity(L);
+            return L;
+        };
+        const FluxGrid g{1.0}, tight{1.0, 0.1, 1e-9};
+        const ChipLayout L = make(false, false, false);
+        FluxWindow fw0;
+        const auto F = flux_coupling(L, "Q1", "FQ1", g, 200, 0, 0, &fw0), T = flux_coupling(L, 1, tight, 200);
+        std::printf("  solve tolerance: M %.6f pH, M_cm %+.6f pH; to 1e-9: %.6f, %+.6f\n", F.M_pH, F.M_cm_signed_pH, T.M_pH, T.M_cm_signed_pH);
+        CHECK(F.ok && T.ok && F.M_cm_pH > 0.1 && std::abs(F.M_cm_signed_pH - T.M_cm_signed_pH) < 1e-5 && std::abs(F.M_pH - T.M_pH) < 1e-5, "solve tolerance: M %.7f / %.7f pH, M_cm %+.7f / %+.7f pH",
+              F.M_pH, T.M_pH, F.M_cm_signed_pH, T.M_cm_signed_pH);
+        // the mode's charge handed over as panels (flux_cm_by_charge), in any unit: a panel that reaches from the metal into the
+        // etch gives all of its charge to the metal, one that covers no metal is dropped and reported. The charge solve's
+        // residual has to show what it leaves on the etch: 1.5e-7 of the owner's charge at the default tolerance here, 3.6e-6
+        // when a common offset of the two potentials is left free as well
+        std::vector<Rect> panel; std::vector<double> charge;
+        {
+            const ModeFrame& M = fw0.mode;
+            double left = 0, dropped = 0, lost = 0;
+            const std::vector<double> q = mode_charge(M, g, left);
+            int reach = 0;
+            for (std::size_t c = 0; c < q.size(); ++c) if (M.metal[c] >= 0) {
+                const double x = M.x0 + double(c % std::size_t(M.nx)) * M.h, y = M.y0 + double(c / std::size_t(M.nx)) * M.h;
+                const bool etch_beside = c + 1 < q.size() && M.metal[c + 1] < 0;
+                reach += etch_beside;
+                panel.push_back({x, y, x + (etch_beside ? 2 : 1) * M.h, y + M.h}); charge.push_back(3.7 * q[c]);
+            }
+            const double all = flux_cm_by_charge(fw0, panel, charge, &dropped);
+            std::vector<Rect> more = panel; std::vector<double> with = charge;
+            more.push_back({230, 290, 240, 300}); with.push_back(-1.85);                                  // in the etch left of the island
+            const double same = flux_cm_by_charge(fw0, more, with, &lost);
+            CHECK(left < 1e-6, "the charge solve leaves %.1e of the owner's charge on the etch", left);
+            CHECK(reach > 100 && std::abs(all - F.M_cm_signed_pH) < 1e-6 && dropped == 0 && std::abs(same - all) < 1e-12 && std::abs(lost - 0.5) < 1e-6,
+                  "the charge as panels: %+.7f pH against %+.7f pH, %.1e dropped; with a panel on the etch %+.7f pH, %.4f dropped", all, F.M_cm_signed_pH, dropped, same, lost);
+        }
+        FluxGrid lo = g; lo.common_mode = false;
+        for (int k = 0; k < 3; ++k) {
+            const char* name = k == 0 ? "a gap of the line open into the owner's etch" : k == 1 ? "a floating piece in the owner's etch" : "a loop outside the etch";
+            const char* why = k == 0 ? "opens into the etch" : k == 1 ? "does not close" : "no etch in the owner's loop";
+            const ChipLayout B = make(k == 0, k == 1, k == 2);
+            const auto X = flux_coupling(B, 1, g, 200), Y = flux_coupling(B, 1, lo, 200), P = flux_coupling(B, 1, MeshOptions{4.0, 60.0, 2.0}, 200);
+            std::printf("  %s: M %.4f pH, M_cm %s (%s)\n", name, X.M_pH, std::isnan(X.M_cm_pH) ? "not a number" : "a number", X.note.c_str());
+            CHECK(X.ok && X.M_pH == Y.M_pH && (k == 2) == (X.M_pH < 1e-3) && std::isnan(X.M_cm_pH) && std::isnan(X.M_cm_signed_pH) && X.note.find(why) != std::string::npos && flux_cm_T1_us(X.M_cm_pH, 15, 5.5) == 0,
+                  "%s: ok %d, M %.6f pH (%.6f pH from the loop alone), M_cm %.3f pH, '%s'", name, int(X.ok), X.M_pH, Y.M_pH, X.M_cm_pH, X.note.c_str());
+            CHECK(P.ok && std::isnan(P.M_cm_pH) && P.note.find(why) != std::string::npos, "%s, method of moments: ok %d, M_cm %.3f pH, '%s'", name, int(P.ok), P.M_cm_pH, P.note.c_str());
+        }
+        CHECK(std::isnan(FluxCoupling{}.M_cm_pH) && std::isnan(FluxCoupling{}.M_cm_signed_pH), "an M_cm that nothing has evaluated is a number");
+        {   // a window object used for a second solve keeps nothing of the first
+            FluxWindow again = fw0;
+            const auto X = flux_coupling(make(false, true, false), "Q1", "FQ1", g, 200, 0, 0, &again);
+            CHECK(X.ok && std::isnan(X.M_cm_pH) && again.cell_x.empty() && again.mode.cell.empty() && !again.pieces.empty() && std::isnan(flux_cm_by_charge(again, panel, charge)),
+                  "a window used again: %zu cells of the earlier solve, %+.4f pH from them", again.cell_x.size(), flux_cm_by_charge(again, panel, charge));
+        }
+        {   // the piece with a SQUID of its own: one more SQUID in the owner's etch, and the same M_cm without a weight
+            FluxWindow fw;
+            const auto X = flux_coupling(make(false, true, false, true), "Q1", "FQ1", g, 200, 0, 0, &fw);
+            double mis = 0;
+            const double v = std::isnan(X.M_cm_pH) ? 0.0 : window_voltage(fw, g, mis);
+            std::printf("  the piece with a SQUID of its own: M %.4f pH, M_cm %+.6f pH, %+.6f pH without a weight; %d other SQUID in the owner's etch\n", X.M_pH, X.M_cm_signed_pH, v, X.etch_squids);
+            // (the integrals along the metal differ between two ways round the etch by its net flux, which the film's solve leaves at its tolerance)
+            CHECK(X.ok && X.etch_squids == 1 && fw.others.size() == 1 && fw.mode.arms.size() == 4 && std::abs(v - X.M_cm_signed_pH) < 1e-6 && mis < 1e-6 && std::abs(X.M_cm_signed_pH - F.M_cm_signed_pH) > 1e-3,
+                  "a second junction owner in the etch: ok %d, %d other SQUIDs, M_cm %+.7f pH against %+.7f pH without a weight (%+.7f pH without the piece), '%s'", int(X.ok), X.etch_squids,
+                  X.M_cm_signed_pH, v, F.M_cm_signed_pH, X.note.c_str());
+        }
+        // a solve cut short: the film's gives no result at all; the charge's no M_cm, with M as it was (the film's solve starts
+        // from its own result here, so two iterations are enough for it and not for the charge)
+        FluxGrid cut = g; cut.maxit = 5;
+        const auto S = flux_coupling(L, 1, cut, 200);
+        CHECK(!S.ok && std::isnan(S.M_cm_pH) && S.note.find("did not converge") != std::string::npos, "a solve cut short after 5 iterations: ok %d, '%s'", int(S.ok), S.note.c_str());
+        GridField field;
+        const auto T2 = flux_coupling_impl(L, "Q1", "FQ1", nullptr, &tight, 200, 0, 0, nullptr, nullptr, &field);
+        FluxGrid two = g; two.maxit = 2;
+        const auto Q2 = flux_coupling_impl(L, "Q1", "FQ1", nullptr, &two, 200, 0, 0, nullptr, &field);
+        CHECK(T2.ok && Q2.ok && std::abs(Q2.M_pH - T.M_pH) < 1e-6 && std::isnan(Q2.M_cm_pH) && Q2.note.find("charge") != std::string::npos && Q2.note.find("did not converge") != std::string::npos,
+              "the charge's solve cut short: ok %d, M %.7f pH (%.7f), M_cm %.3f pH, '%s'", int(Q2.ok), Q2.M_pH, T.M_pH, Q2.M_cm_pH, Q2.note.c_str());
+    }
+}
+
 // ---------------------------------------------------------------- flux_reference: the grid solver on fixed AF-17 windows
-// The line budget's flux solves on five windows of AF-17 (the development cells in tests/data/layout): the data qubit's
+// The line budget's flux solves on six windows of AF-17 (the development cells in tests/data/layout): the data qubit's
 // own line on the 1 um cells of the convergence check and on the gate's 0.5 um cells, started from the 1 um solve as
-// line_budget does it (flux_coupling_pair), the measure qubit's and a coupler's own lines, and a line on a neighbour (the
-// crosstalk solve), against the values the solver gave when it was first committed (conjugate gradients to a relative
-// residual of 1e-8, complex FFTs, every solve started from zero).
-// A change made for speed must keep M and M_cm within 1e-4 pH of them. About a minute; label smoke.
+// line_budget does it (flux_coupling_pair), the measure qubit's own line, the own lines of a coupler whose SQUID bridges
+// its etch along x and of one that bridges it along y, and a line on a neighbour (the crosstalk solve), against recorded
+// values: M as the solver gave it when it was first committed (conjugate gradients to a relative residual of 1e-8, complex
+// FFTs, every solve started from zero), M_cm with the weight of the mode's current (detail::mode_weight), both solves to
+// 1e-9 from zero. Until December 2026 M_cm was weighted by the polar angle, which gave 0.6339 pH for the first window:
+// about 0.2 pH of the difference is the etch above the -y T-bar, counted on the wrong side of the SQUID, the rest the
+// charge, taken as even in angle.
+// A change made for speed must keep M and M_cm within 1e-4 pH of them. About two minutes; label smoke.
 static void test_flux_reference() {
-    std::puts("[flux_reference] the grid solver's M and M_cm on five AF-17 windows against recorded values (within 1e-4 pH)");
+    std::puts("[flux_reference] the grid solver's M and M_cm on six AF-17 windows against recorded values (within 1e-4 pH)");
     using namespace layout;
     std::ifstream f(test_data("layout/af17_dev_cells_combined.json"));
     CHECK(bool(f), "cannot open tests/data/layout/af17_dev_cells_combined.json");
@@ -2885,12 +3325,13 @@ static void test_flux_reference() {
               r.line, r.cell, F.M_pH, r.M, F.M_cm_signed_pH, r.M_cm);
     };
     // the data qubit's own line as the line budget solves it: 1 um, then 0.5 um started from it
-    const Ref fine{"Q8", "FQ8", 0.5, 1.9976211, 0.6338828}, coarse{"Q8", "FQ8", 1.0, 1.9439729, 0.6093758};
+    const Ref fine{"Q8", "FQ8", 0.5, 1.9976211, 0.9528394}, coarse{"Q8", "FQ8", 1.0, 1.9439729, 0.9288486};
     FluxGrid g05 = kFluxGrid; g05.cell_um = 0.5;
     const FluxPair P = flux_coupling_pair(L, "Q8", "FQ8", g05);
     check(coarse, P.coarse, "the pair's coarse solve");
     check(fine, P.fine, "started from it");
-    const Ref refs[] = {{"Q5", "FQ5", 1.0, 1.9335553, 0.6205280}, {"C5-1", "FC5-1", 1.0, 1.6137974, 0.2005837}, {"Q6", "FQ8", 1.0, 0.0030491, -0.0830318}};
+    const Ref refs[] = {{"Q5", "FQ5", 1.0, 1.9335553, 0.9219810}, {"C5-1", "FC5-1", 1.0, 1.6137974, 0.5038225}, {"C0-2", "FC0-2", 1.0, 1.6277859, 0.5352764},
+                        {"Q6", "FQ8", 1.0, 0.0030491, -0.0836412}};
     for (const Ref& r : refs) {
         FluxGrid g = kFluxGrid; g.cell_um = r.cell;
         check(r, flux_coupling(L, r.owner, r.line, g), "from zero");
@@ -4600,6 +5041,7 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"layout_geometry", test_layout_geometry},
     {"layout_checks", test_layout_checks},
     {"layout_presets", test_layout_presets},
+    {"flux_common_mode", test_flux_common_mode},
     {"flux_reference", test_flux_reference},
     {"json_rfc", test_json_rfc},
     {"json_depth", test_json_depth},

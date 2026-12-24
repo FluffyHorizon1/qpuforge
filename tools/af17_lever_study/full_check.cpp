@@ -63,7 +63,7 @@ int main(int, char** argv) {
         const int j = cp.a == q.id ? cp.b : cp.b == q.id ? cp.a : -1; if (j < 0) continue;
         const FluxCoupling X = flux_coupling(L, "Q" + std::to_string(j), "FQ" + std::to_string(q.id), kFluxCrossGrid, kFluxMargin_um);
         const double num = std::abs(X.M_cm_signed_pH) + kBumpNeighbourFraction * mb[q.id], den = own[j].fine.M_cm_pH - kBumpOwnFraction * mb[j];
-        const double r = den > 0 ? num / den : 1e300;
+        const double r = den > 0 && num >= 0 ? num / den : 1e300;       // no M_cm on either side: not a number, never the smaller ratio
         std::printf("pick-up FQ%d -> Q%d: M_cm %+.4f pH (M %.4f), ratio %.2f %%\n", q.id, j, X.M_cm_signed_pH, X.M_pH, 100 * r);
         if (r > wx) { wx = r; wname = "FQ" + std::to_string(q.id) + " -> Q" + std::to_string(j); }
     }

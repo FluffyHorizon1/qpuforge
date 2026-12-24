@@ -136,7 +136,7 @@ inline FabGates fab_gates(const ChipLayout& L, const MeshOptions* flux_mo = null
             if (n.rfind("FQ", 0) != 0) continue;
             int id = -1;
             try { id = std::stoi(n.substr(2)); } catch (...) { continue; }
-            const FluxCoupling F = flux_coupling(L, id, *flux_mo);
+            const FluxCoupling F = flux_coupling(L, id, *flux_mo, 150, 0, false);      // the flux in the loop only
             G.flux_qubits++;
             if (!F.ok) { G.flux_too_far++; G.flux_note = n + ": " + F.note; if (G.worst_flux.empty()) G.worst_flux = n; G.max_I_half_mA = std::max(G.max_I_half_mA, 1e300); continue; }
             if (F.I_half_mA > G.max_I_half_mA) { G.max_I_half_mA = F.I_half_mA; G.worst_flux = "Q" + std::to_string(id); }

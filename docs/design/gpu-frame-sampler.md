@@ -48,7 +48,8 @@ the same device path.
   order. A shot whose run list does not fit (32 entries) is sampled again on the CPU with `sample_shot`, which gives
   the same result because its stream depends only on (seed, shot).
 - Users: `run_memory_frame` (every option: heralds with any weight rule, impact injection, veto, streaming decoder,
-  per-shot records) and `run_surgery_decoders` / `run_surgery_frame`. `run_stream_profile` still samples on the CPU.
+  per-shot records) and `run_surgery_decoders` / `run_surgery_frame`. `run_stream_profile` and `run_correlated_profile`
+  still sample on the CPU.
 - Selection: `FrameRunOptions::gpu`, and the `gpu` argument of `run_surgery_frame` / `run_surgery_decoders` (1 on, 0
   off, -1: on if `QPUFORGE_FRAME_GPU=1`). If the device cannot be used the run samples on the CPU and says so on stderr.
 
@@ -56,7 +57,9 @@ the same device path.
 
 The GPU path gives the same result **bit for bit**:
 
-- `gpu_frame_equivalence` (CTest, GPU builds), 243 checks:
+- `gpu_frame_equivalence` (CTest, GPU builds), 243 checks when it last ran on a device. The correlated union-find
+  decoder and the tally `SurgeryResult::worse_than` were added to the surgery cases later (three checks more), and have
+  not run on a device yet:
   - eight memory setups without hooks (Alpha-1 v1.1 leakage variants incl. DQLR with transfer, memory X, 50 rounds
     without leakage removal, Beta-1 d = 5, Gamma-1 d = 7);
   - ten memory setups with hooks: heralds with footprint, detector-rule and derived weights, a low-fidelity herald not
@@ -64,7 +67,7 @@ The GPU path gives the same result **bit for bit**:
     with decay and dephasing (p_shot 0.5, a burst that ends within the shot), with a calibrated veto; heralds + impacts
     + veto on Alpha-1 v1.1 d = 3, heralds + impacts on Beta-1 d = 5 (5k-20k shots each, up to 9929 impacted shots);
   - three surgery operations with leakage on (d = 3 ZZ measurement, d = 3 CNOT, XX through a routing strip of 3),
-    5000 shots each, every surgery decoder.
+    5000 shots each, every surgery decoder (the two-pass ones on the ZZ measurement).
 
   Shot by shot: flips, leakage-injection counts, leaked-time sums, the heralded bits in order and the herald counts,
   against `sample_shot` with the same hooks. End to end: every `MemoryResult` field except the wall-clock times (herald,

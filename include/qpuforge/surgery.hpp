@@ -1818,7 +1818,9 @@ inline CorrelatedProfile run_correlated_profile(const SurgerySetup& M, long shot
     enum { Plain, First, Hint, Second, Whole, kParts };
     struct Part { long decoded{0}, both{0}, any_plain{0}, any_correlated{0}; UFOpCounts plain; CorrelatedCounts counts; std::vector<CorrelatedProfile::Hist> h; };
     const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
-    std::vector<Part> part(static_cast<std::size_t>(nblocks));
+    // everything counted is an integer, so the order in which the threads add up does not matter
+    Part total;
+    total.h.assign(kParts * nmod, {});
     std::vector<std::vector<int>> obs_bits;
     for (int k : M.obs) obs_bits.push_back(M.exp.observables[std::size_t(k)].bits);
 #pragma omp parallel
@@ -1828,10 +1830,10 @@ inline CorrelatedProfile run_correlated_profile(const SurgerySetup& M, long shot
         std::vector<int> fired, other_fired;
         UFScratch plain_ws;
         CorrelatedScratch cws;
+        Part P;
+        P.h.assign(kParts * nmod, {});
 #pragma omp for schedule(dynamic, 1)
         for (long b = 0; b < nblocks; ++b) {
-            Part& P = part[std::size_t(b)];
-            P.h.assign(kParts * nmod, {});
             const long s_end = std::min(shots, (b + 1) * kFrameBlock);
             for (long s = b * kFrameBlock; s < s_end; ++s) {
                 rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
@@ -1875,16 +1877,18 @@ inline CorrelatedProfile run_correlated_profile(const SurgerySetup& M, long shot
                 }
             }
         }
+#pragma omp critical(qpuforge_correlated_profile)
+        {
+            total.decoded += P.decoded; total.both += P.both; total.any_plain += P.any_plain; total.any_correlated += P.any_correlated;
+            add_uf(total.plain, P.plain); add(total.counts, P.counts);
+            for (std::size_t i = 0; i < P.h.size(); ++i) for (const auto& vk : P.h[i]) total.h[i][vk.first] += vk.second;
+        }
     }
     CorrelatedProfile R;
     R.shots = shots;
-    std::vector<CorrelatedProfile::Hist> h(kParts * nmod);
-    for (const Part& P : part) {
-        R.decoded += P.decoded; R.both += P.both; R.any_plain += P.any_plain; R.any_correlated += P.any_correlated;
-        add_uf(R.plain, P.plain); add(R.counts, P.counts);
-        for (std::size_t i = 0; i < P.h.size(); ++i) for (const auto& vk : P.h[i]) h[i][vk.first] += vk.second;
-    }
-    auto take = [&](int k) { return std::vector<CorrelatedProfile::Hist>(h.begin() + long(std::size_t(k) * nmod), h.begin() + long(std::size_t(k + 1) * nmod)); };
+    R.decoded = total.decoded; R.both = total.both; R.any_plain = total.any_plain; R.any_correlated = total.any_correlated;
+    R.plain = total.plain; R.counts = total.counts;
+    auto take = [&](int k) { return std::vector<CorrelatedProfile::Hist>(total.h.begin() + long(std::size_t(k) * nmod), total.h.begin() + long(std::size_t(k + 1) * nmod)); };
     R.plain_cycles = take(Plain); R.first_cycles = take(First); R.hint_cycles = take(Hint); R.second_cycles = take(Second); R.correlated_cycles = take(Whole);
     return R;
 }

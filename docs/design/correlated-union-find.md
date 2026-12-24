@@ -373,8 +373,8 @@ Test group `correlated_uf` (label `qec`), `surgery_joint`, and the thread-count 
   histogram of the cost profile against a shot-by-shot recount, on the two designs and on a model in which no two prices
   are equal, with two passes and with four. There the other operations of a pass are those that
   `UnionFindDecoder::decode_counted` gives outside the profile.
-- **Mutations.** Sixty-three deliberate faults in the new code (a wrong order, tie, weight, mark, count, cost or draw)
-  each fail the group. This was a one-off check of the tests, not a CTest entry.
+- **Mutations.** Eighty deliberate faults in the new code (a wrong order, tie, weight, mark, count, cost, draw or
+  channel number) each fail the group or `fault_enumeration`. This was a one-off check of the tests, not a CTest entry.
 - **Determinism.** The digest of `tests/test_determinism.cpp` covers the new decoder, unfiltered hints, four passes,
   options per decoder, the cost profile and both sweeps at 1, 2, 3, 4 and 8 threads.
 - **Command line** (CTest). `--decoder correlated-uf` alone and in `all`. The program prints the hints that the run's

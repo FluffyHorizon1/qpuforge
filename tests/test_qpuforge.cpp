@@ -1729,7 +1729,7 @@ static void test_fault_enumeration() {
         for (const auto& c : outcomes) {
             const auto& v = c.second;
             bool ok = v.size() == 1 || v.size() == 3 || v.size() == 15;
-            for (std::size_t i = 0; i < v.size(); ++i)
+            for (std::size_t i = 0; ok && i < v.size(); ++i)
                 for (std::size_t j = 0; j < i; ++j) {
                     std::vector<int> dets;
                     std::set_symmetric_difference(v[i]->dets.begin(), v[i]->dets.end(), v[j]->dets.begin(), v[j]->dets.end(), std::back_inserter(dets));

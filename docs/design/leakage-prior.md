@@ -324,7 +324,9 @@ single difference of two to three standard errors in the tables of sections 2 an
 
 - **First order.** One excitation at a time, as for the derived herald weights.
 - **Independent faults with the signatures of a circuit without leakage.** The two points of "What an edge model cannot
-  hold". The prior has the right probability for each consequence and the wrong joint statistics.
+  hold". The prior has the right probability for each consequence and the wrong joint statistics. A consequence that a
+  later leaked readout overrides stays on the edge of its full signature, also when a herald reports that readout. This
+  concerns mainly DQLR that transfers the leakage.
 - **A leaked readout counts as a certain flip** if the bit's noiseless value is 0. In the sampler the bit reads 1, which
   is no flip if earlier faults have already turned that stabiliser's value. The longer the memory, the more often that
   is so, and the prior is then too high for these edges. `leakage_defects` has the effect, an edge probability cannot.

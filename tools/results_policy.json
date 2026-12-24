@@ -56,7 +56,9 @@
     "results/parallel_window_study.json",
     "results/parallel_window_study.txt",
     "results/correlated_uf_study.json",
-    "results/correlated_uf_study.txt"
+    "results/correlated_uf_study.txt",
+    "results/surgery_stream_study.json",
+    "results/surgery_stream_study.txt"
   ],
   "gds": [
     {

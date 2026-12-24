@@ -84,6 +84,16 @@ decode time. As software they are no faster than exact joint matching. Cycle fig
 in streaming windows. Study: `examples/correlated_uf_study.cpp` -> `results/correlated_uf_study.{txt,json}`,
 `docs/design/correlated-union-find.md`.
 
+Windowed decoding of lattice-surgery operations (`surgery_stream.hpp`): the sliding and parallel windows of the
+union-find decoder on the joint graph of an operation, so that its early rounds are decoded while later ones are still
+being measured. It says when each outcome is final, how its error grows with less look-ahead, and what waiting for a
+merge outcome costs. Beta-1 physics, d = 5, ZZ on |00>, 200,000 shots: a merge outcome decided with the last merged
+round is wrong 1.20 times as often as with batch union-find, one round later 1.05 times, one round earlier 2.41 times.
+For a step that one patch waits for, one round after the merge is the best moment to decide at d = 5; with more
+patches waiting it is the end of the merge. Decision times are the two cost models of
+`docs/design/streaming-union-find-fpga.md`; nothing was synthesised, and no gate that acts on an outcome is simulated.
+Study: `examples/surgery_stream_study.cpp` -> `results/surgery_stream_study.{txt,json}`.
+
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
 missing value or a malformed number is a usage error (exit 1), reported before any file is read.
 
@@ -591,6 +601,16 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `loss_tangent` is null. Applying it changes no Alpha-1 v1.1 number; it exercises the reader, the provenance checks and
   `materials apply --out` on a real design now, before the DFT bridge writes sidecars. Two `materials` checks (36 in the
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
+- `surgery_stream.hpp`: `surgery_stream_decoder` (the joint graph of a `SurgerySetup` in sliding or parallel windows),
+  `surgery_arrival` (when each classical bit, detector and round has been measured, from the compiled program),
+  `surgery_stream_info` (the rounds whose edges carry each observable, the windows that commit them, and when its
+  prediction is final) and `run_surgery_stream` (any number of window layouts against batch union-find on the shots of
+  `run_surgery_decoders`, with decision times from the decoder cost models on any number of units). Test group
+  `surgery_stream` (22 checks, about 3 s, label `qec`), smoke run of the study, design note
+  `docs/design/windowed-surgery-decoding.md`.
+- `StreamingUnionFind`: the window graphs keep an edge's observable mask (up to 8 observables; before, one bit). The
+  sliding layout takes an `offset`, which sets where its commit boundaries fall in the shot, and `committing_window()`
+  names the window that commits an edge. With offset 0 and one-bit edges nothing changes.
 
 ### Fixed
 - A model formed from measured data kept parts of the design's report. `model_from_measurement` put the measured values
@@ -603,6 +623,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   noise model already did. A readout error that was not measured stays the design's. No program prints these reports, and
   the noise model and the hardware gates never read the fields, so no output and no committed result moves. Twelve new
   checks in `characterisation` (22 in the group) and two in `flux_line` (25).
+- `StreamingUnionFind` (parallel windows): the constructor refuses a commit region shorter than the longest edge span.
+  An edge that reached over a whole commit region was dropped by the seams on both sides, so no window committed it
+  and a fault on it was decoded as two. The memory experiments' edges span one round, so nothing that ran before is
+  refused.
 - `calibrate_chip_cz` rewrites every calibrated pair's `zz_idle_kHz` but left `ChipReport::max_abs_zz_kHz` at the value
   `analyze` had formed before the calibration. On Alpha-1 v1.1 the summary read 5.000 kHz, the coupler's typed
   residual, where the calibrated pairs reach 4.465 kHz. It is now recomputed after the write-back over every pair of
@@ -957,6 +981,8 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
 - `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
   `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
   `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
+- `unionfind.hpp`: the sequential constructor of `StreamingUnionFind` has a last parameter `offset` (default 0: the
+  windows as before).
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

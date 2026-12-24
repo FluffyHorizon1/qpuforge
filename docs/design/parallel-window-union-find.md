@@ -183,5 +183,6 @@ The rest of the table, including d = 3 and 5, is the text file.
   numerical, shot by shot against batch union-find, on the syndromes the study names.
 - The decoder still runs on a whole shot. The window order is the one a stream would deliver; rounds are not read
   from a device.
-- Lattice-surgery graphs are not windowed here.
+- Lattice-surgery graphs are not windowed here. `windowed-surgery-decoding.md` does that, with this layout and with the
+  sliding one.
 - The first-window commit of Skoric et al. (2d rounds) and Tan et al.'s seam offset of 0 are not implemented.

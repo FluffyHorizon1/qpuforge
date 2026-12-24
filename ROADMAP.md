@@ -13,7 +13,7 @@ assumptions listed in each design spec. They are design targets, not measured pe
 
 | Phase | Chip | Purpose | Simulation gate | Hardware gate |
 |---|---|---|---|---|
-| 0 — Tooling | atomforge, qpuforge v0.1–v0.4 | Materials and processor emulation, validated physics | done (807 validation checks) | n/a |
+| 0 — Tooling | atomforge, qpuforge v0.1–v0.4 | Materials and processor emulation, validated physics | done (1198 validation checks) | n/a |
 | **Alpha** | **AF-17 (Alpha-1 v1.1)** | First error-correction-ready chip: distance-3 surface code, 17 qubits | passed (designs/alpha1-v11); mask DRC and the metal-connectivity check are clean in the model, but the connectivity has open review findings (docs/design/mask-connectivity.md) and no foundry DRC has been run: not fabrication-ready | open: fabricate and characterise |
 | **Beta** | **BF-49 (Beta-1 rev C)** | Show logical error falling with code size: distance 5, 49 qubits | criteria met in simulation; mask DRC and the metal-connectivity check clean in the model, with open review findings on the connectivity; control-line budget missed by the flux line (9.7× vs 10×); foundry DRC not yet run: not fabrication-ready (designs/beta1) | open |
 | **Gamma** | **GF-97 (Gamma-1)** + 2×d5 | Distance 7; logical operations (lattice surgery); real-time decoding | memory criteria met in simulation; mask DRC and the metal-connectivity check clean in the model, with open review findings on the connectivity; control-line budget missed by the flux line (9.7× vs 10×); foundry DRC not yet run: not fabrication-ready (designs/gamma1). Lattice-surgery ZZ, XX and CNOT simulated at d = 3, 5 (results/surgery_study.txt) | planned |
@@ -192,8 +192,7 @@ the chip in the same data file.
   S between offset patches and a U bus along two patches, with the CZ orders in the route chosen by a model of hook
   errors: an S band only d deep keeps the full distance, a U bus must be 2d − 1 deep. Still open: a layout and
   control-line routing for these chips (none exists), the CNOT through bent routes and a router for more patches, a U at
-  full distance with a bus d deep, windowed decoding of surgery operations, a synthesis of the decoder, and real-time
-  feed-forward of the corrections.
+  full distance with a bus d deep, a synthesis of the decoder, and real-time feed-forward of the corrections.
 - Real-time decoding at < 1 µs per round: FPGA first, then an ASIC. The exact software decoder is the reference.
   Done in software: a weighted union-find decoder (`DecodeMethod::UnionFind`), within 1.13× of the exact decoder's
   logical error at d = 3 and 5 (`results/decoder_study.txt` for Gamma-1), and its streaming (sliding-window)
@@ -234,6 +233,13 @@ the chip in the same data file.
   largest backlog seen in 50,000 shots was 1205 rounds (1337 with a 20-round window); with parallel cluster growth it
   was 4.7 rounds (7.6). These are the largest values seen, not bounds. Open: synthesis, to test the model's timing
   assumptions.
+- Windowed decoding of lattice-surgery operations (`surgery_stream.hpp`, `docs/design/windowed-surgery-decoding.md`):
+  the sliding and parallel windows of the union-find decoder on the joint graph of an operation, when each outcome is
+  final, and what waiting for a merge outcome costs. With Beta-1 physics at d = 5 a merge outcome decided one round after
+  the merge ends is wrong 1.05x as often as with batch union-find, and for a step that one patch waits for that is the best
+  moment to decide; with more patches waiting it is the end of the merge. The decision times are the decoder's cost model.
+  Open: a gate that acts on the outcome (a T gate by injection), the path from the decoder back to the control system, and
+  a synthesis.
 - An impact veto: per-shot impact injection, a sliding space-time window veto calibrated to a false-veto rate, and the
   floor with shot-by-shot discard or a latched hold. See `docs/design/impact-veto.md`.
 - Linear-time fault enumeration: setup cost linear in the number of rounds (Gamma-1, d = 7, 50 rounds: 1.3 s against

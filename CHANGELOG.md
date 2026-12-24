@@ -55,10 +55,11 @@ does not commit its lower buffer; Tan et al.'s seam offset of 0 is not represent
 
 A leakage prior in the detector error model (`qpuforge qec --leak-prior`, off by default): the faults that leakage
 causes, as edge probabilities, so that a shot without a herald is decoded with them in mind too. At ten times Gamma-1's
-leakage it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by 15.2% when the data
-qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of derived herald weights the
-figures are 2.8%, not resolved, 4.3% and 10.5%. At the chip's own leakage no change is resolved. Study:
-`examples/leak_prior_study.cpp` -> `results/leak_prior_study.{txt,json}`.
+leakage and with exact matching it lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3, 5 and 7, and by
+15.2% at d = 5 when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top of
+derived herald weights the figures are 2.8%, not resolved, 4.3% and 10.5%. At the chip's own leakage no change is
+resolved at d = 3 and 5; d = 7 was not decoded there. Study: `examples/leak_prior_study.cpp` ->
+`results/leak_prior_study.{txt,json}`.
 
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
 missing value or a malformed number is a usage error (exit 1), reported before any file is read.
@@ -414,8 +415,8 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   - `apply_leakage_prior(M)`, `build_leakage_prior`, `LeakagePrior` (`MemorySetup::leak_prior`): every consequence of
     leakage, with the probability that it happens in a shot, combined with the Pauli faults on the edges of the model;
     the decoder is rebuilt. `apply_leakage_prior(M, &heralds)` keeps only what silent readouts leave of it, for a
-    decoder that uses those heralds; other uses of such a setup are refused. A herald on top of a prior replaces what
-    the weights hold for its readout.
+    decoder that uses those heralds; other uses of such a setup are refused. With derived weights a herald on top of a
+    prior replaces what the weights hold for its readout; the fixed factors multiply the weights as before.
   - `leakage_defects` and `expected_defects`: the detection events that leakage causes, followed one excitation at a
     time, and those that an edge model predicts. `frame_detail::leak_faults`, `leak_events`.
   - `ShotRecord::leaked`: the leakage excitations of every shot, so that a comparison on the same shots can be split

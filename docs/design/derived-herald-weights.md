@@ -93,7 +93,8 @@ Two cases need care.
 - **Weights are only lowered.** `decode_scaled` is exact only when edges get cheaper. Combining independent faults never
   makes an edge dearer: 1 − 2p'_e = (1 − 2p_e) ∏ (1 − 2π_c q_e) over the heralds that touch it, so
   min(p'_e, 1 − p'_e) ≥ p_e, also after the edge is applied. The decoder still clamps the probability at p_e, against
-  rounding.
+  rounding. With a leakage prior (`leakage-prior.md`) an edge gains (π_c − ρ_c) q_e / (1 − 2 ρ_c q_e) instead of
+  π_c q_e. After a nearly certain herald its complement can then be below p_e, and the clamp keeps p_e.
 
 Exact matching uses `decode_scaled` on the re-weighted graph, and union-find takes the new lengths, as for the fixed
 rule. The streaming decoder now takes them too (`StreamOptions::scaled`): each window that holds a re-weighted edge

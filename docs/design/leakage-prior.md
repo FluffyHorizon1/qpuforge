@@ -15,11 +15,12 @@ before it reaches a measure qubit, stay invisible to the decoder. That note list
 
 This note puts the faults of leakage into the model itself and measures what that is worth.
 
-In short: at ten times Gamma-1's leakage the prior lowers the failures without heralds by 4.5%, 2.6% and 5.3% at d = 3,
-5 and 7, and by 15.2% when the data qubits leak and only the reset removes leakage, so that it lasts for rounds. On top
-of derived herald weights the figures are 2.8%, not resolved, 4.3% and 10.5%. At the chip's own leakage no change is
-resolved. What limits it is the form of the model: independent edges cannot hold that the faults of one leakage
-excitation come together.
+In short: at ten times Gamma-1's leakage and with exact matching the prior lowers the failures without heralds by 4.5%,
+2.6% and 5.3% at d = 3, 5 and 7, and at d = 5 by 15.2% when the data qubits leak and only the reset removes leakage, so
+that it lasts for rounds. On top of derived herald weights the figures are 2.8%, not resolved, 4.3% and 10.5%. At the
+chip's own leakage no change is resolved at d = 3 and 5; d = 7 was not decoded with the prior there, because its
+failures are too few. Where leakage lasts, the form of the model is the likely limit: independent edges cannot hold that
+the faults of one leakage excitation come together.
 
 ## What is added
 
@@ -67,14 +68,18 @@ leakage that ends before it reaches a measure qubit, stays in full.
 
 **A herald on top of a prior.** The weights now hold leakage at readout c already, with a probability ρ_c: Z_c, the
 herald model's probability that the qubit is leaked there, for the blind prior, and what silent readouts leave of it for
-the herald-aware one (`LeakagePrior::rho`). A herald on c replaces ρ_c by its posterior π_c
+the herald-aware one (`LeakagePrior::rho`). With derived weights a herald on c replaces ρ_c by its posterior π_c
 (`derived-herald-weights.md`): an edge with the conditional fault probability q gains (π_c − ρ_c) q / (1 − 2 ρ_c q) and
-not π_c q. A herald that says nothing (f = r) then changes nothing, which the tests check.
+not π_c q. A herald that says nothing (f = r) then changes nothing, which the tests check. The fixed factors do not take
+ρ_c out (see Limits).
 
-**Which one to use.** `qpuforge qec --leak-prior` puts the blind prior into every run, with and without heralds. In the
-cases measured below the herald-aware prior was never better and mostly worse, and one model then serves all runs. The
-herald-aware prior is in the library. Its weights are only right for a decoder that uses heralds of that fidelity and
-false rate; every function that decodes with the setup's own model refuses it otherwise.
+**Which one to use.** `qpuforge qec --leak-prior` puts the blind prior into the runs with and without heralds and into
+the impact veto; the burst profile and the state-vector check are decoded without it. On Gamma-1, with all shots of a
+case counted, the herald-aware prior is nowhere better on a resolved difference and in two of the four repeated cases
+worse, and with the blind one the same model serves the runs with and without heralds. With stronger measure-qubit
+leakage the order can be the other way round (see Limits). The herald-aware prior is in the library. Its weights are
+only right for a decoder that uses heralds of that fidelity and false rate; every function that decodes with the setup's
+own model refuses it otherwise.
 
 ## What an edge model cannot hold
 
@@ -123,7 +128,7 @@ are taken not to overlap.
   decoder graph moves or gets heavier, a second prior on the same setup and a setup without a decoder are refused, and a
   setup without a leakage model is left alone;
 - a herald that never fires gives the blind prior; with the leakage-removing reset ρ_c = s Z_c; heralds that say nothing
-  (f = r) change none of 80,000 decodings, on either prior;
+  (f = r) change none of 80,000 decodings with derived weights, on either prior;
 - edges that only leakage has: with leakage as the only noise the prior brings every edge of the graph. The herald model
   and the footprints of the fixed factors reach them, and heralds lower the failures on the same syndromes by more than
   four paired errors with the derived weights and with the fixed factors;
@@ -132,8 +137,8 @@ are taken not to overlap.
   heralds with a streaming decoder that was built before the prior, or whose edges carry other logical bits;
 - decoding at d = 5 (10 rounds, CZ leakage 2e-3, 20,000 shots, the same syndromes), with exact matching and with
   union-find. With data-qubit leakage the blind prior lowers the failures by more than four paired errors, and on top of
-  derived herald weights by more than three (the herald-aware prior by more than two). With measure-qubit leakage no
-  prior costs three paired errors;
+  derived herald weights by more than three (the herald-aware prior by more than two). With measure-qubit leakage the
+  check only bounds the cost, no prior may cost three paired errors; it does not show that there is none (see Limits);
 - one streaming window over the whole shot gives the batch union-find count on the model with the prior.
 
 The counts the group prints are not in `results/test_output.txt`, which predates it. The thread-count determinism digest
@@ -145,7 +150,8 @@ state-vector check alone.
 ## Results on Gamma-1
 
 `results/leak_prior_study.txt`: memory-Z, 14 rounds, herald fidelity 0.95 and false-herald rate 1e-3, CZ leakage as
-calibrated (×1) and ×10. The runs without a prior use the seeds of `decoder_study2` and give its failure counts.
+calibrated (×1) and ×10. In sections 2 and 3 the runs without a prior use the seeds of `decoder_study2` and give its
+failure counts.
 
 ### The models against the sampler
 
@@ -161,11 +167,14 @@ the two models from the sampled detection events; the error is that of the sampl
 | 7 | ×1 | 0.1208 | 0.2315 ± 0.0015 | −0.5% ± 0.6% | +54% |
 | 7 | ×10 | 1.1841 | 2.2076 ± 0.0038 | +1.1% ± 0.2% | +55% |
 
-- **The excitation model matches the sampler** at the chip's own leakage, within the error of the run. At ten times the
-  leakage it is 1.1 to 1.6% too high: it is first order, and the excitations of a shot then overlap (1.18 per shot at
-  d = 7).
-- **The edge model predicts 54 to 59% more detection events than leakage causes**, at every distance and at both rates.
-  That is what the independent form costs.
+- **The excitation model matches the sampler** at the chip's own leakage, within two standard errors (1.7, 0.3 and 0.8
+  at d = 3, 5 and 7). At ten times the leakage it is 1.1 to 1.6% too high: it is first order, and the excitations of a
+  shot then overlap (1.18 per shot at d = 7).
+- **On Gamma-1 as designed the edge model predicts 54 to 59% more detection events than leakage causes**, at every
+  distance and at both rates. That is what the independent form costs. Where the leakage of data qubits lasts it costs
+  more: the edge model adds 1.8 to 1.9 times what the excitation model adds with the reset alone, and 2.0 times with the
+  DQLR transfer. With DQLR that dumps the leakage it is 1.5 times, against 1.6 on Gamma-1 as designed by the same
+  measure (sections 2 and 3, with the chip's Pauli noise).
 
 ### Failures with and without the prior
 
@@ -234,9 +243,12 @@ Section 4 repeats four of these points with fresh seeds and more shots, with exa
 - **On top of derived herald weights it saves fewer failures**: 2.8% at d = 3, 4.3% at d = 7 and 10.5% with leaking data
   qubits. At d = 5 no change is resolved. The heralds already tell the decoder about most leaked measure qubits. On
   their own they lower the failures by 17, 33 and 42% at d = 3, 5 and 7 and by 29% with leaking data qubits.
-- **At the chip's own leakage no change is resolved** with exact matching (tables above): d = 3 has 1111 failures
-  without and 1111 with the prior in 100,000 shots, d = 5 has 225 and 224. The paired errors are 0.4% and 1.0% of these
-  failures: a change as large as at ×10 would have shown, one ten times smaller would not.
+- **At the chip's own leakage no change is resolved** with exact matching at d = 3 and 5 (tables above): d = 3 has 1111
+  failures without and 1111 with the prior in 100,000 shots, d = 5 has 225 and 224. The paired errors are 0.4% and 1.0%
+  of these failures: a change as large as at ×10 would have shown at d = 3, but hardly at d = 5 (2.6% of 225 failures is
+  6 shots), and one ten times smaller at neither. With union-find, d = 3 has 6 failures fewer (−6 ± 2.4: 6 shots, all in
+  one direction); that point was not repeated. d = 7 was not decoded at the chip's own leakage: its 72 failures in
+  200,000 shots (`decoder_study2`) are too few to show a change of a few per cent.
 - **DQLR remains the better answer to data-qubit leakage.** At ×10 the reset alone has 1096 failures with derived
   heralds and the prior, DQLR that dumps the leakage 458 with neither.
 
@@ -259,7 +271,7 @@ failures of the same sets:
   not for the likelier logical outcome, near-ties between the two outcomes are frequent in a small code, and the prior
   tips them. This part says nothing about leakage.
 
-### The herald-aware prior is no better
+### The herald-aware prior is no better on Gamma-1
 
 Both on derived herald weights, both sets of section 4. The second column is what silent readouts leave of the blind
 prior's probability:
@@ -273,9 +285,11 @@ prior's probability:
 
 The herald-aware prior holds the right probability of a fault given that no readout heralded it. It still gives more
 failures at d = 3 and with leaking data qubits, by 6 standard errors, and probably at d = 7 (2.4); at d = 5 the two are
-level. At d = 3 three quarters of the difference is again in shots without leakage. The next section points to a reason
-for the rest: the right probability for each edge is not the best one for a decoder that takes the edges to be
-independent. The blind prior is also the simpler one, and is what `--leak-prior` applies.
+level. In the first set alone it was ahead at d = 5 (−16 ± 7.1); the repeat with eight times the shots does not confirm
+that (+24 ± 19.6). At d = 3 three quarters of the difference is again in shots without leakage. For leaking data qubits
+the next section points to a likely reason: the right probability for each edge is not the best one for a decoder that
+takes the edges to be independent. For Gamma-1 as designed it gives none: there the strength of the prior hardly matters
+(d = 5, no heralds). This is a result for these points, not a general ranking (see Limits).
 
 ### The strength of the prior
 
@@ -294,9 +308,10 @@ failures split as above:
 - **As designed the strength hardly matters** between ×3 and ×30 (2.2 to 2.9% fewer failures). The leakage rate need not
   be known well.
 - **With leaking data qubits a prior that is three to ten times too strong does better than the right one**:
-  −24.4% ± 1.3% and −26.1% ± 1.6% against −16.3% ± 1.0%. The faults of a long-lived excitation come in groups.
-  Independent edges with the right probabilities make such a group too unlikely, and a stronger prior makes up for part
-  of that. The price is paid in shots without leakage (+147 ± 16.3 at ×100), and at ×300 it outweighs the gain.
+  −24.4% ± 1.3% and −26.1% ± 1.6% against −16.3% ± 1.0%. A likely reason, not tested in the study: the faults of a
+  long-lived excitation come in groups, independent edges with the right probabilities make such a group too unlikely,
+  and a stronger prior makes up for part of that. The price is paid in shots without leakage (+147 ± 16.3 at ×100), and
+  at ×300 it outweighs the gain.
 
 ### How far these numbers can be read
 
@@ -314,8 +329,16 @@ single difference of two to three standard errors in the tables of sections 2 an
   is no flip if earlier faults have already turned that stabiliser's value. The longer the memory, the more often that
   is so, and the prior is then too high for these edges. `leakage_defects` has the effect, an edge probability cannot.
   Derived herald weights share this limit.
-- **The herald-aware prior was compared on Gamma-1 only.** That it is no better than the blind one there is a
-  measurement at these points, not a general ranking.
+- **Which prior is better depends on the chip.** The study compares the two on Gamma-1 only, where the herald-aware one
+  is not better. With stronger measure-qubit leakage and derived herald weights it is the other way round in trial runs
+  that are not part of the committed study (the d = 5 test chip of `leak_prior`, 2e-3 per CZ): the blind prior gives
+  more failures there than no prior, and the herald-aware one fewer than the blind one. `--leak-prior` applies the blind
+  prior in every case.
+- **Derived herald weights only.** The fixed factors, the default of `--herald`, do not take ρ_c out: they multiply
+  weights that the prior has already lowered. `qpuforge qec --herald --leak-prior` decodes this way; the study has no
+  run with it.
+- **The repeat (section 4) and the strength test (section 5) use exact matching.** With union-find there is one set of
+  shots per point, and on Gamma-1 as designed it resolves no gain at d = 5 and 7.
 - **Weights are only lowered by heralds.** After a nearly certain herald an edge is applied and keeps the complement of
   its probability. With a prior that complement can be smaller than the edge's own probability, and the decoder then
   keeps the latter (`decode_scaled` cannot raise a weight). This needs q (π_c + ρ_c) > 1. With the blind prior and an
@@ -324,8 +347,8 @@ single difference of two to three standard errors in the tables of sections 2 an
 - **One probability differs from the herald model's.** `leak_faults` counts the Z that a leaked qubit puts on its CZ
   partner only if the leakage stays. If the partner takes the leakage over, the sampler does not read the partner's
   frame again before that qubit is reset or randomised, so the Z has no effect. `leak_chain` (derived herald weights)
-  counts it in both branches. The committed results of `decoder_study2` depend on that, so correcting it is a separate
-  change.
+  counts it in both branches, and a herald on top of the prior inherits that. The committed results of `decoder_study2`
+  depend on it, so correcting it is a separate change.
 - **Memory experiments only.** `apply_leakage_prior` takes a `MemorySetup`. Lattice surgery (`surgery.hpp`) has its own
   setup and no leakage prior.
 - **Order of construction.** A streaming decoder has to be built after the prior is applied, from the changed model.

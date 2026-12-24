@@ -509,8 +509,9 @@ inline GHZResult run_ghz_fidelity(const Compiled& prog, const NoiseModel& nm, co
     }
     const int T = (opt.noisy || prog.dynamic) ? std::max(1, opt.trajectories) : 1;
     std::vector<double> P0(T), P1(T); std::vector<cplx> C(T);
+    emu_detail::FirstError failed;
 #pragma omp parallel for schedule(dynamic, 1)
-    for (int t = 0; t < T; ++t) {
+    for (int t = 0; t < T; ++t) try {
         std::mt19937_64 rng(opt.seed * 1000003ULL + std::uint64_t(t) * 7919ULL + 29ULL);
         std::uniform_real_distribution<double> U(0, 1);
         StateVector psi(n);
@@ -520,7 +521,8 @@ inline GHZResult run_ghz_fidelity(const Compiled& prog, const NoiseModel& nm, co
         execute(psi, prog, sim, nm, opt.noisy, rng);
         P0[t] = std::norm(psi.amps()[0]); P1[t] = std::norm(psi.amps()[ones]);
         C[t] = psi.amps()[0] * std::conj(psi.amps()[ones]);
-    }
+    } catch (...) { failed.keep(); }
+    failed.rethrow();
     GHZResult G; cplx c = 0;
     for (int t = 0; t < T; ++t) { G.populations += (P0[t] + P1[t]) / T; c += C[t] / double(T); }
     G.coherence = 2 * std::abs(c);

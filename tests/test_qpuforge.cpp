@@ -1126,7 +1126,8 @@ static void test_dynamic_circuits() {
     {   // an error in a trajectory reaches the caller, here for an operation that the emulator does not know
         auto Pb = load("qreg q[1]; creg c[1]; reset q[0]; h q[0]; measure q[0] -> c[0];");
         Pb.moments[0].ops[0].op = Op::U;
-        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 4, 1); }), "run() and run_records() of a program with an operation that is not native");
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 4, 1); }) && refused([&] { run_ghz_fidelity(Pb, nm, {0}); }),
+              "run(), run_records() or run_ghz_fidelity() accepts a program with an operation that is not native");
     }
     {   // a barrier does not use a measured qubit again (by hand: parse_qasm keeps no qubits with a barrier)
         Circuit late; late.n = 2; late.h(0); late.measure(0, 0); late.gates.push_back({Op::BARRIER, {0, 1}, {}, 0, -1, "barrier"}); late.measure(1, 1);

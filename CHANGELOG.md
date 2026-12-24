@@ -557,10 +557,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - Measurement records: a classical bit keeps the last measurement written to it, in the order of the circuit. `run()`
   gave the OR of the final measurements of a bit, and in a circuit that resets or reuses a qubit the last one in time
   won, which can be another one. `run_records()` returns the final measurements too; in a circuit that neither resets
-  nor reuses a qubit its records were all 0. An error inside a trajectory of `run_records()` reaches the caller; it ended
-  the program. `run()` counts any number of classical bits (those from 64 on were lost or mixed up with the first ones).
-  A measurement into a classical bit that the circuit does not have is refused. Group `dynamic_circuits` (85 checks, 3
-  before).
+  nor reuses a qubit its records were all 0. `run()` counts any number of classical bits (those from 64 on were lost or
+  mixed up with the first ones). A measurement into a classical bit that the circuit does not have is refused. An error
+  inside a trajectory of `run_records()` or `run_ghz_fidelity()` reaches the caller; it ended the program. Group
+  `dynamic_circuits` (85 checks, 3 before).
 - `qpuforge run` of a circuit that resets a qubit, or uses one again after its measurement, printed "state fidelity
   nan" and called the ideal output distribution uniform. It now says that there is no state fidelity and that each
   trajectory gives one shot. `qpuforge budget` printed a table of "nan" for such a circuit and now refuses it (exit 2),

@@ -230,7 +230,7 @@ Settings, and what they move:
 - **Tolerance**: both solves run to a relative residual of 1e-7. For the field, 1e-4 moves M_cm of Q8 by 0.3 % and
   1e-3 by 2 %. The charge solve holds both potentials; what it leaves on the etch (10⁻⁶ of the owner's charge) shows
   how far it has converged, and M_cm is not evaluated above 1 %. A solve that does not reach its tolerance is not
-  evaluated either.
+  evaluated either. A loose tolerance is not refused: with both solves at 1e-3 M_cm of Q8 is 8 % low, without a note.
 
 Checks of the method:
 
@@ -326,9 +326,10 @@ lines beside it then have to be counted too.
 **Two couplers stand for all**: the measure qubit's first along x (C5-1) and first along y (C5-2); the lower T1 limit
 counts. Until December 2026 the budget solved C5-1 alone. Along y the couplers have a larger M_cm. On 2 µm cells the
 development cells give 0.62 pH for the 12 along y against 0.56–0.57 pH for the 12 along x. The committed cells, where the
-y couplers' etch joins a qubit's cut-out, give 1.80–1.81 pH against 0.54–0.55 pH: from M_cm alone, a T1 limit of about a
-tenth of C5-1's. On the gate's grid the committed mask has 0.47 pH (2.3×) for C5-1 and 1.82 pH for C5-2, whose SQUID
-ground stands on a plaquette with two bumps: with their 0.75 pH the limit is 0.08×.
+y couplers' etch joins a qubit's cut-out, give 1.80–1.81 pH against 0.54–0.55 pH. Cells of 2 µm only show the pattern: on
+the mirrored chip C5-1 has 0.43 instead of 0.55 pH there, on 1 µm cells the two agree. On the gate's grid the committed
+mask has 0.47 pH (2.3×) for C5-1 and 1.82 pH for C5-2, whose SQUID ground stands on a plaquette with two bumps: with their
+0.75 pH the limit is 0.08×. Of that factor of 30, M_cm alone makes 15.
 
 **Bump model.** The combined line's drive gates against the bump inductance and the quadrant fractions:
 

@@ -44,6 +44,9 @@ struct Point {
 };
 static const std::vector<SurgeryDecoder> kDecoders = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF,
                                                       SurgeryDecoder::Correlated};
+// The correlated decoder of this study lowers every edge the first pass names (CorrelatedOptions::unfiltered), as it
+// did when the committed run was made. The rules that now filter those edges by default, and the union-find second
+// pass, are measured in correlated_uf_study.
 static std::string op_label(const std::string& op, const std::string& in) { return (op == "zz" ? "ZZ |" : op == "xx" ? "XX |" : "CNOT |") + in + ">"; }
 static Json decoder_json(const SurgeryResult& q) {
     Json j = Json::object();
@@ -156,7 +159,7 @@ int main(int argc, char** argv) {
         for (int k : M.obs) decoded += (decoded.empty() ? "" : ",") + E.observables[std::size_t(k)].name;
         if (decoded != jb.decoded) { std::fprintf(stderr, "%s |%s>: decodes %s, expected %s\n", jb.op.c_str(), jb.in.c_str(), decoded.c_str(), jb.decoded.c_str()); std::exit(1); }
         p.chip = chip; p.op = jb.op; p.input = jb.in; p.d = d; p.gap = gap; p.basis = jb.basis; p.seed = seed;
-        p.dec = run_surgery_decoders(M, opt.shots, seed, kDecoders);
+        p.dec = run_surgery_decoders(M, opt.shots, seed, kDecoders, -1, CorrelatedOptions::unfiltered());
         p.r = p.dec[0];
         p.faults = M.n_faults;
         p.qubits = E.circuit.n; p.couplers = int(D.couplings.size());

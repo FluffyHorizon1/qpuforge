@@ -2,7 +2,10 @@
 
 Status: implemented and merged into `main` in PR #35 (`HeraldSpec::derived`, `HeraldModel`, `frame_detail::leak_chain`,
 `build_herald_model`, `prepare_herald_model` in `include/qpuforge/qec.hpp`). The fixed-factor rules of
-`heralded-leakage.md` are unchanged and remain the default.
+`heralded-leakage.md` are unchanged and remain the default. Two probabilities of the chain were corrected after that
+merge: the Z that a leaked qubit puts on its CZ partner counts only if the leakage stays, and the heralded readout is an
+assignment. The text describes the corrected model. The numbers taken from `results/decoder_study2.*` are still those of
+the run before the correction and are being regenerated.
 
 ## Purpose
 
@@ -23,11 +26,15 @@ weights from it.
 |---|---|---|
 | CZ leaks | with the pair's probability the moving qubit leaves the subspace; its partner is randomised | an excitation starts on the mover; the partner gets X and Z, each with probability 1/2 |
 | single-qubit gate leaks | probability `leak_1q` | an excitation starts; no other effect |
-| CZ with one leaked qubit | random Z on the partner; with probability `transport` the leakage moves to the partner and the first qubit returns randomised | Z on the partner with probability 1/2; with probability `transport` the excitation moves and the old qubit gets X and Z, each 1/2 |
-| measurement of a leaked qubit | reads \|1⟩ | the bit is flipped if its noiseless value is 0, unchanged if it is 1, and flipped with probability 1/2 if it is not deterministic |
+| CZ with one leaked qubit | random Z on the partner; with probability `transport` the leakage moves to the partner and the first qubit returns randomised | with probability `transport` the excitation moves and the old qubit gets X and Z, each 1/2; otherwise it stays and the partner gets Z with probability 1/2 |
+| measurement of a leaked qubit | reads \|1⟩, whatever its Pauli frame says | the bit is flipped if its noiseless value is 0, unchanged if it is 1, and flipped with probability 1/2 if it is not deterministic |
 | reset | removes leakage if the reset is leakage-removing | the excitation ends, with no error |
 | DQLR pulse | removes a data qubit's leakage with probability `dqlr_eff`; the qubit returns randomised | the excitation ends (or moves to the measure qubit, see `data-leakage-herald.md`); X and Z on the data qubit, each 1/2 |
 | seepage | ends the leakage at 2/T1; the qubit returns randomised | the same, accumulated between two operations of the qubit |
+
+The sampler draws the random Z of a CZ whether or not the leakage then moves. If it moves, that Z has no effect: the
+partner is now leaked, its operations are skipped, and its Pauli frame is not read again before the qubit is reset or
+randomised. The chain therefore has the Z only in the branch in which the leakage stays.
 
 The chain is first order in the leakage probabilities: it never has two leaked qubits at once. With that, the position
 of the excitation is a Markov chain over (qubit, time), and three passes give everything a herald needs.
@@ -61,6 +68,23 @@ mechanisms) gives the detectors and the logical bit that each one flips. A conse
 is a decoder-graph edge. Consequences on the same edge are combined as independent faults,
 p ← p(1 − q) + q(1 − p). The result is, per readout bit c, the list `HeraldModel::cond[c]` of
 (edge, P(fault on that edge | qubit leaked at c)).
+
+**The heralded readout is an assignment.** Given that the qubit is leaked at readout c, the bit reads 1 whatever the
+Pauli frame says. So its own flip is certain when its noiseless value is 0, and a consequence that would flip bit c in a
+circuit without leakage does not flip it. This matters most for the DQLR transfer (`data-leakage-herald.md`): the
+removal pulse returns the data qubit randomised just before the round of the heralded readout, and in a circuit without
+leakage a Pauli on it can flip the bit of the measure qubit that now holds the leakage. The backward pass finds these
+consequences by carrying the measured operator back through the circuit along with the excitation. For each of them
+`build_herald_model` takes the flip out by toggling the detectors of bit c in the signature:
+
+- nothing is left: flipping bit c was its only effect, and it is skipped;
+- a decoder-graph edge is left: the consequence goes on that edge;
+- something else is left (three or four detectors): it stays on the edge of its full signature, which stands for the same
+  Pauli and so for the same correction. The model reports the probability of these consequences as `unmoved_mass`.
+
+A leakage prior in the detector error model has every consequence with its full signature, because it knows of no herald.
+`HeraldModel::cond_as_prior` keeps the consequences in that form for the herald-aware prior, which has to rescale the
+edges on which the prior put them.
 
 Edges whose conditional probability is below `min_prob` (5e-3) are left out: each would add less than π_c × 5e-3 to
 its edge's fault probability, and every re-weighted edge adds two terminals to the exact decoder's per-shot graph
@@ -141,21 +165,29 @@ footprint, which the fixed rule leaves alone, are lowered too (at ×1 the fifth 
 output goes from 4.65 to 4.43). A herald that is probably true does more than erase: the measurement edge is applied.
 
 And the data edges are not treated alike. The partner of the CZ where the leakage started is randomised (X and Z, each
-with probability 1/2), and each later CZ of the leaked qubit puts a Z on its partner with probability 1/2. The Hadamard
-that follows an X-type CZ turns such a Z into a bit flip, so for the X-type qubit the errors build up through the
-round: the partner of the last CZ is the likeliest to carry one and the partner of the first the least (0.388, 0.278,
-0.169 and 0.062 at ×10, in near-equal steps), because the leakage can have started at any of the four CZs and only the
-partners from that CZ on are affected. For the Z-type qubit the Z errors on its data partners are not seen by the
-detectors of the memory-Z experiment. Its data edges come mainly from the X that the randomisation puts on the partner
-of the CZ where the leakage started, so they follow the leak probabilities of its four pairs, not the order of the CZs.
-The study does not print which partner an edge belongs to; this reading follows from the leakage model and the per-pair
-leak probabilities, not from the study output.
+with probability 1/2), and each later CZ at which the qubit stays leaked puts a Z on its partner with probability 1/2.
+The Hadamard that follows an X-type CZ turns such a Z into a bit flip, so for the X-type qubit the errors build up
+through the round: the partner of the last CZ is the likeliest to carry one and the partner of the first the least
+(0.388, 0.278, 0.169 and 0.062 at ×10, in near-equal steps), because the leakage can have started at any of the four
+CZs and only the partners from that CZ on are affected. For the Z-type qubit the Z errors on its data partners are not
+seen by the detectors of the memory-Z experiment. Its data edges come mainly from the X that the randomisation puts on
+the partner of the CZ where the leakage started, so they follow the leak probabilities of its four pairs, not the order
+of the CZs. The study does not print which partner an edge belongs to; this reading follows from the leakage model and
+the per-pair leak probabilities, not from the study output.
 
 ## Validation
 
 `herald_weights` (tests/test_qpuforge.cpp), d = 5 test chip, 10 rounds, measure-qubit CZ leakage 2e-3, leakage-removing
 reset, 20,000 shots, checks:
+- that the chain gives the known answers on a circuit of two qubits: Z on the partner with probability
+  (1 − `transport`)/2 at a CZ where the leakage may stay, and none at a CZ where it moved;
 - that the model's true heralds per shot (the sum of the priors times the fidelity) are within 5% of the sampler's;
+- the heralded readout against the sampler, with leakage as the only noise and a herald on every leaked readout and on no
+  other. For every readout with noiseless value 0 that feeds two detectors, the bit's own flip is certain in the model as
+  in the sampler. Given one excitation, each of the bit's two detectors fires in the model, averaged over these readouts,
+  within 0.2 of the sampled frequency (see "Independent faults on a graph" under Limits). The consequences that lose
+  their flip of the heralded bit are exactly those that flip it when they are propagated forward through the circuit
+  without leakage;
 - that the 8-round look-back leaves less than 0.05 of a herald unexplained, and that the conditional probability on
   consequences without a graph edge is below 2% of the probability kept;
 - that on the same syndromes the derived weights give at most 1.02 times the failures of the fixed factors and fewer
@@ -239,9 +271,16 @@ run only (McNemar), and z = difference / error:
   decoded exactly as before, so the leakage that the readout misses (5% at fidelity 0.95) and all data-qubit leakage
   before it reaches a measure qubit stay invisible to the decoder.
 - **Independent faults on a graph.** The consequences of one leak are correlated (the partners of one leaked measure
-  qubit all get their Z errors in the same round). The matching graph takes each edge's marginal probability and
-  drops the correlation. Consequences that flip more than two detectors would be dropped; none occur in the six
-  circuits of section 1 (`model_dropped_mass` is 0 for all of them).
+  qubit all get their Z errors in the same round), and the places where it can have started exclude each other. The
+  matching graph takes each edge's marginal probability and drops both. That is why the two detectors of a heralded bit
+  fire more often in the model than in the sampler: on average by up to 0.15 in the three cases that `herald_weights` and
+  `dqlr_herald` compare. Consequences that flip more than two detectors would be dropped; none occur in the six circuits
+  of section 1 (`model_dropped_mass` is 0 for all of them).
+- **The heralded bit and the other faults.** The model takes the flip of the heralded bit out of the consequences of the
+  leakage, not out of the ordinary faults of the detector error model. An ordinary fault that would flip that bit does
+  not flip it in a leaked readout either, but its edge stays where it is. So a certain own flip tells the decoder more
+  than the readout knows: a leaked readout says nothing about the errors before it, which an erased edge (probability
+  1/2) would express. Whether erasing the edge decodes better is not part of the committed study.
 - **The herald parameters are taken as known.** The fidelity and the false-herald rate enter π_c directly. A wrong
   false-herald rate changes every weight; the sensitivity has not been measured.
 - **Window.** Leakage that began more than `max_rounds` rounds before the herald is not attributed. On Gamma-1 as

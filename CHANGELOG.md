@@ -433,7 +433,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   comparison with its paired standard error.
 - `examples/decoder_study2.cpp` and `results/decoder_study2.{txt,json}`; `docs/design/derived-herald-weights.md`,
   `data-leakage-herald.md`, `streaming-union-find-fpga.md`.
-- Tests: groups `herald_weights` (8 checks), `dqlr_herald` (7) and `stream_ops` (6), label `qec`: 21 checks. The
+- Tests: groups `herald_weights` (12 checks), `dqlr_herald` (14) and `stream_ops` (6), label `qec`: 32 checks. The
   thread-count determinism digest also covers the herald model, derived weights through the batch and the streaming
   decoder, DQLR with heralding, the operation profile, and the per-shot records of two runs. CLI guards for the two new
   options, and `cli_herald_stream` (below).
@@ -468,6 +468,19 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- Derived herald weights (`HeraldSpec::derived`): two probabilities of the leakage chain did not match the frame
+  sampler. `frame_detail::leak_chain` counted the Z that a leaked qubit puts on its CZ partner also when the leakage
+  moves to that partner. The partner is then leaked, and its Pauli frame is not read again before it is reset or
+  randomised, so that Z has no effect; it now belongs to the branch in which the leakage stays, as in `leak_faults` and
+  `leak_events`. And the heralded readout is now an assignment, as in the sampler. Its own flip is certain when its
+  noiseless value is 0; it was diluted by consequences that the assignment overrides, that Z among them. A consequence
+  that would flip the heralded bit in a circuit without leakage is placed without that flip
+  (`LeakChain::Consequence::replaced`; `HeraldModel::unmoved_mass` counts those that then have no graph edge and stay
+  where they were). `HeraldModel::cond_as_prior` keeps the placement without leakage for the herald-aware leakage
+  prior. The derived weights change, and with them the runs with derived weights in `results/decoder_study2.{txt,json}`
+  (being regenerated). `decoder_study2` also writes `model_unmoved_mass`. Test group `herald_weights` has 12 checks (4
+  new) and `dqlr_herald` 14 (7 new): the chain on a circuit with known answers, the heralded readout against the
+  sampler, and the chain summed over all readouts against `leak_faults`.
 - Parallel-window union-find (#83 follow-up): `--decoder uf-parallel` with a `--buffer` or `--gap` near `INT_MAX`
   overflowed the window arithmetic (undefined behaviour: first-layer windows that held no detector, or a layout loop
   that ran until memory ran out). The constructor now lays the windows out with commit, buffer and gap capped at the

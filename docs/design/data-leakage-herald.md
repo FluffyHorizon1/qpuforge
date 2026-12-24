@@ -1,9 +1,11 @@
 # Design note: heralding data-qubit leakage through DQLR
 
 Status: implemented and merged into `main` in PR #35 (`LeakageSpec::dqlr_transfer`, `NoiseModel::dqlr_transfer`,
-`FrameProgram::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived --dqlr-herald`).
-Off by default. The measured result is negative: with heralds the transfer is nowhere resolved ahead of DQLR that dumps
-the leakage, and it is resolved behind it in five of the eight cases studied: see "Results".
+`FrameProgram::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived
+--dqlr-herald`). Off by default. The herald model behind the numbers below was corrected after their run
+(`derived-herald-weights.md`); they are being regenerated. The measured result is negative: with heralds the transfer
+is nowhere resolved ahead of DQLR that dumps the leakage, and it is resolved behind it in five of the eight cases
+studied: see "Results".
 
 ## The problem
 
@@ -56,8 +58,10 @@ transfer. For a heralded readout of measure qubit m in round r + 1, the backward
 - m leaked at one of its own CZs in round r + 1, with the consequences of `derived-herald-weights.md`;
 - a data partner d was leaked and transferred after round r. The pass then continues backwards on d: through round r,
   and through earlier rounds with probability 1 − `dqlr_eff` for each removal that must have failed, until it finds
-  the CZ where the leakage started. Every CZ of d in that window puts Z on the measure qubit on the other side with
-  probability 1/2, weighted by the probability that d was leaked there; the transfer itself randomises d.
+  the CZ where the leakage started. Every CZ of d in that window at which the leakage stays on d puts Z on the measure
+  qubit on the other side with probability 1/2, weighted by the probability that d was leaked there. The transfer itself
+  randomises d. A Pauli it leaves there can flip bits of the next round, but not the heralded one: a leaked qubit reads
+  |1⟩ whatever its Pauli frame says, and the model takes that flip out (`derived-herald-weights.md`).
 
 So the data qubit's edges are re-weighted over the window its leakage can have lasted, and the measure qubit's edges
 over the round it carried the excitation. With `dqlr_eff` = 0.98 almost all of the weight is on the round before the
@@ -72,6 +76,13 @@ round, which is half of what the herald points at.
 CZ at 2e-3, leakage-removing reset and DQLR, 20,000 shots, checks:
 - that the true heralds per shot of the sampler and of the model agree to within 5% with the transfer, and to within
   15% with the dump, where only leakage that reaches a measure qubit by transport is seen;
+- the heralded readout against the sampler, as in `herald_weights` (`derived-herald-weights.md`), for data-qubit leakage
+  with the reset alone and with the transfer: the bit's own flip is certain in both, and its two detectors fire, averaged
+  over the readouts, within 0.2 (reset alone) and 0.1 (transfer) of the sampled frequency;
+- the chain against the leakage faults computed without any herald (`frame_detail::leak_faults`): with the transfer every
+  excitation is read exactly once, so the consequences found for each readout, weighted with the probability that its
+  qubit is leaked and added up over the readouts, must give the probability per shot of every consequence. They do to
+  within 0.5%;
 - that with the transfer more than 0.8 true heralds arrive per leakage event, and more than five times as many as with
   the dump;
 - that the transfer leaves the measure qubits leaked more than five times as long as the dump, and the data qubits less

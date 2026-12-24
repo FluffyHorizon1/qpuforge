@@ -244,10 +244,12 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   stressed measure-qubit leakage, heralds cut failures from 928 to 694 (exact) and from 984 to 763 (union-find) on
   the same syndromes.
 * Derived herald weights (d = 5 test chip): the leakage model's count of true heralds per shot is within 5% of the
-  sampler's, its 8-round look-back leaves less than 0.05 of a herald unexplained, and on the same syndromes the derived
-  weights give at most 1.02 times the failures of the fixed factors and fewer than 0.8 times those without heralds,
-  with exact matching and with union-find. One streaming window over the whole shot reproduces the batch decoder with
-  heralds exactly, and the per-shot records show the same syndrome on every shot of the three runs.
+  sampler's, its 8-round look-back leaves less than 0.05 of a herald unexplained, and a leaked readout with noiseless
+  value 0 is flipped with certainty in the model as in the sampler (measure- and data-qubit leakage, with and without
+  the DQLR transfer). On the same syndromes the derived weights give at most 1.02 times the failures of the fixed
+  factors and fewer than 0.8 times those without heralds, with exact matching and with union-find. One streaming window
+  over the whole shot reproduces the batch decoder with heralds exactly, and the per-shot records show the same syndrome
+  on every shot of the three runs.
 * DQLR with heralding: sampler and model agree on the true heralds per shot to within 5%, the heralds lower that
   scheme's failures by more than 30%, and the flag alone (without DQLR) leaves every shot unchanged.
 * Operation counters: counted and plain decoding agree on 3,000 syndromes, the pre-decoder's corrections clear every

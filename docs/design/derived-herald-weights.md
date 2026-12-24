@@ -195,9 +195,9 @@ reset, 20,000 shots, checks:
 - that the per-shot records (`ShotRecord`) hold every failure and that the three runs (no heralds, fixed, derived) see
   the same syndrome on every shot.
 
-The counts the group prints are not in `results/test_output.txt`, which predates it. The fixed-factor counts of the
-same setup and seed are, from the `heralds` group: 928 failures without heralds and 694 with (exact matching), 984 and
-763 (union-find).
+`results/test_output.txt` was recorded before the herald model was corrected. The counts with derived weights that it
+shows for this group come from the earlier model and will change when it is next regenerated. The others hold: 928
+failures without heralds and 694 with the fixed factors (exact matching), 984 and 763 (union-find).
 
 `dqlr_herald` checks the chain through the DQLR transfer (`data-leakage-herald.md`). The thread-count determinism
 digest includes the model, a derived-weight run (batch and streaming) and that run's per-shot record.

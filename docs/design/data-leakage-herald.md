@@ -91,8 +91,9 @@ CZ at 2e-3, leakage-removing reset and DQLR, 20,000 shots, checks:
 - that the per-shot records hold every failure, and that the dump and the transfer see the same syndrome on more than
   10% of the shots but not on all of them.
 
-The counts the group prints are not in `results/test_output.txt`, which predates it. The thread-count determinism
-digest includes a run with the transfer.
+`results/test_output.txt` was recorded before the herald model was corrected: the counts with heralds that it shows for
+this group come from the earlier model and will change when it is next regenerated. The thread-count determinism digest
+includes a run with the transfer.
 
 ## Results
 

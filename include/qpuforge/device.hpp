@@ -492,7 +492,9 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
         const double cc = c.C_fF * 1e-15;
         C[std::size_t(i) * n + i] += cc; C[std::size_t(j) * n + j] += cc;
         C[std::size_t(i) * n + j] -= cc; C[std::size_t(j) * n + i] -= cc;
-        designed.insert({std::min(i, j), std::max(i, j)});
+        // without capacitance a fixed coupling is no coupler: a CZ there would never end
+        if (c.C_fF != 0 || D.tunable_coupler()) designed.insert({std::min(i, j), std::max(i, j)});
+        else R.warnings.push_back("pair Q" + std::to_string(c.a) + "-Q" + std::to_string(c.b) + ": coupling without capacitance, not a coupler");
     }
     const std::vector<double> Ci = inverse(C, n);
     auto ci = [&](int i, int j) { return Ci[std::size_t(i) * n + j]; };

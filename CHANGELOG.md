@@ -488,7 +488,7 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   fewer (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and
   whether it fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement
   needs no SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work
-  limit keeps it to every k-th qubit as a seed. Thirteen checks in `compiler` (17 in the group).
+  limit keeps it to every k-th qubit as a seed. Thirteen checks in `compiler`.
 
   What moves: GHZ-n on a line of n qubits takes no SWAP; a GHZ state across the whole chip takes 3 SWAPs instead of 5 on
   the 17-qubit presets, 9 instead of 13 on Beta-1 and 11 instead of 19 on Gamma-1; QFT-6 takes 12 instead of 13 on the
@@ -504,6 +504,14 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   - `results/run_ghz5_{tunable,fixed}.txt` (`qpuforge run` of GHZ-5 on a 3×3 chip): no SWAP instead of one, state fidelity
     0.961 → 0.977 with tunable couplers and 0.848 → 0.942 with fixed ones. They now have a row in
     `results/PROVENANCE.md`, and the fast tier of `tools/check_reproducibility.py` regenerates them.
+- Device model: a fixed coupling without capacitance (`"C_fF": 0`, one way to write a dead coupler in a chip file) is
+  no coupler any more. It counted as one whose CZ never ends or, where the rest of the capacitance network leaves the
+  pair a stray coupling, takes milliseconds or longer. Circuits were laid out across it, the mean CZ error of the
+  report was infinite or above 1, and a distance-3 memory experiment gave a logical error rate as if the gate worked.
+  `analyze` now names the pair in the warnings and does not count it as designed: circuits go around it, `compile()`
+  throws where nothing leads around it, and a memory experiment that needs it is refused. On chips with tunable
+  couplers nothing changes; there the coupler element carries the gate. No committed design has such a coupling. Three
+  checks in `compiler` (20 in the group).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an

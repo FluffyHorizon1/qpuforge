@@ -354,6 +354,32 @@ static void test_compiler() {
         try { k3 = compile(T, H).n_swaps; } catch (const std::runtime_error&) {}
         CHECK(k3 == 1, "three qubits on a line of four beside a pair: %d SWAPs, 1 expected (-1: refused)", k3);
     }
+    {   // a dead coupler: a fixed coupling without capacitance connects nothing. A line of five with a sixth qubit beside the
+        // middle one, the last coupler of the line dead: in the order of the line GHZ-5 needs no SWAP but a CZ that never
+        // ends. On a 2x3 chip the rest of the capacitance network leaves the pair a stray coupling, a CZ of 2 ms.
+        auto line = small_chip(1, 6), grid = small_chip(2, 3), cut = small_chip(1, 5);
+        for (auto& c : line.couplings) {
+            if (std::min(c.a, c.b) == 4) { c.a = 2; c.b = 5; }
+            if (std::min(c.a, c.b) == 3) c.C_fF = 0;
+        }
+        for (auto& c : grid.couplings) if (std::min(c.a, c.b) == 1 && std::max(c.a, c.b) == 2) c.C_fF = 0;
+        for (auto& c : cut.couplings) if (std::min(c.a, c.b) == 1) c.C_fF = 0;
+        for (const auto& [D, a, b] : {std::tuple{&line, 3, 4}, std::tuple{&grid, 1, 2}}) {
+            const auto R = analyze(*D);
+            const auto G = chip_graph(*D, R);
+            const auto P = compile(ghz(5), G);
+            int across = 0;
+            for (const auto& m : P.moments) for (const auto& g : m.ops) across += g.op == Op::CZ && std::min(g.q[0], g.q[1]) == a && std::max(g.q[0], g.q[1]) == b;
+            CHECK(!G.adjacent(a, b) && G.t_cz_ns.size() + 1 == D->couplings.size() && across == 0 && P.duration_ns < 1000 && R.mean_err_2q < 0.01,
+                  "dead coupler Q%d-Q%d of %zu: %zu connections, GHZ-5 with %d SWAPs in %.4g ns, %d CZ across it; mean e_2q %.2g", a, b, D->couplings.size(), G.t_cz_ns.size(),
+                  P.n_swaps, P.duration_ns, across, R.mean_err_2q);
+        }
+        const auto Rc = analyze(cut);
+        bool threw = false, warned = false;
+        try { (void)compile(ghz(5), chip_graph(cut, Rc)); } catch (const std::runtime_error&) { threw = true; }
+        for (const auto& w : Rc.warnings) warned = warned || w.find("pair Q1-Q2: coupling without capacitance") == 0;
+        CHECK(threw && warned, "a line of five with a dead coupler in the middle: GHZ-5 refused: %d, named in the warnings: %d", int(threw), int(warned));
+    }
     {   // the default work limit leaves every qubit of the largest preset's lattice as a seed: a GHZ state across the 97
         // qubits of a distance-7 patch
         const auto S = rotated_surface_code(7);

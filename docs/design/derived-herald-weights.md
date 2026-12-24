@@ -114,7 +114,8 @@ Two cases need care.
 - **Weights are only lowered.** `decode_scaled` is exact only when edges get cheaper. Combining independent faults never
   makes an edge dearer: 1 − 2p'_e = (1 − 2p_e) ∏ (1 − 2π_c q_e) over the heralds that touch it, so
   min(p'_e, 1 − p'_e) ≥ p_e, also after the edge is applied. The decoder still clamps the probability at p_e, against
-  rounding.
+  rounding. With a leakage prior (`leakage-prior.md`) an edge gains (π_c − ρ_c) q_e / (1 − 2 ρ_c q_e) instead of
+  π_c q_e. After a nearly certain herald its complement can then be below p_e, and the clamp keeps p_e.
 
 Exact matching uses `decode_scaled` on the re-weighted graph, and union-find takes the new lengths, as for the fixed
 rule. The streaming decoder now takes them too (`StreamOptions::scaled`): each window that holds a re-weighted edge
@@ -265,7 +266,8 @@ run only (McNemar), and z = difference / error:
   as evidence, and two heralds caused by the same excitation are counted as two independent ones. With the
   leakage-removing reset this is nearly exact, because a measure qubit's leakage does not survive its reset. Without
   it, a qubit that stays leaked for several rounds is heralded several times and its faults are over-weighted.
-- **No leakage prior without a herald.** The detector error model has no leakage faults. A shot without heralds is
+- **No leakage prior without a herald**, unless it is added: `leakage-prior.md` (`--leak-prior`, off by default) puts
+  the faults of leakage into the detector error model. Without it that model has none. A shot without heralds is then
   decoded exactly as before, so the leakage that the readout misses (5% at fidelity 0.95) and all data-qubit leakage
   before it reaches a measure qubit stay invisible to the decoder.
 - **Independent faults on a graph.** The consequences of one leak are correlated (the partners of one leaked measure

@@ -48,11 +48,13 @@ constant of 30–100 ns costs each CZ of the Alpha-1 v1.1 cycle 1.3e-3 when the 
 | Linear-time setup | `qec.hpp` | Single-fault enumeration is linear in the number of rounds (per-qubit tails from each measurement cut): Gamma-1 d = 7 at 50 rounds in 1.3 s against 42 s for the 0.4 routine, identical output |
 | Derived herald weights | `qec.hpp` | `HeraldSpec::derived`, `qpuforge qec --herald --herald-weights derived` (opt-in; the fixed factors stay the default): the weights of the edges a herald points at come from the frame simulator's leakage model (one excitation followed through the circuit: where it started, what it did to each CZ partner, how long the removal scheme lets it last) instead of fixed factors. Gamma-1, 14 rounds, same syndromes, exact matching, failures without heralds / fixed factors / derived: d = 5 at the chip's leakage 225 / 226 / 207, d = 7 at 10x leakage 375 / 227 / 198 (200,000 shots; derived against fixed, shot by shot, -29 ± 8.3). At d = 3 and the chip's leakage the fixed factors are worse than no heralds (1177 against 1111, +66 ± 13.0 shot by shot); the derived weights are better (1092, -19 ± 6.2) |
 | Data-qubit leakage herald | `qec.hpp` | `LeakageSpec::dqlr_transfer`, `qpuforge qec --leakage-removal lrr+dqlr --herald --herald-weights derived --dqlr-herald`: DQLR leaves a data qubit's leakage on its measure qubit, whose next 3-state readout heralds it. Measured result: negative. The heralds remove 36-59% of that scheme's failures at 10x leakage, but with heralds the transfer is never better than DQLR that dumps the leakage on a resolved difference. Compared shot by shot, the dump is better in all four cases at 10x leakage (d = 7, data qubits leaking: 94 failures against 146, +52 ± 14.1) and in one of the four at the chip's own leakage; the other three are level or not resolved. A measure qubit leaked for a round costs more than the herald recovers. Off by default |
+| Leakage prior | `qec.hpp` | `apply_leakage_prior`, `qpuforge qec --leak-prior` (opt-in): the faults that leakage causes, as edge probabilities of the detector error model, so that a shot without a herald is decoded with them in mind; with derived weights a herald then replaces what the weights hold for its readout. Gamma-1 at ten times its leakage, 14 rounds, exact matching, the same syndromes, failures without heralds, without / with the prior: d = 3 9410 / 8986 (−4.5% ± 0.4% in 500,000 shots; two fifths of the gain in shots without any leakage), d = 5 5379 / 5238 (−2.6% ± 0.5% in 900,000 shots), d = 7 1837 / 1739 (−5.3% ± 1.0% in 1,000,000 shots). With the data qubits as the leaking partners and the reset alone, where leakage lasts for rounds, d = 5: 4967 / 4214 (−15.2% ± 0.8% in 300,000). On top of derived herald weights the four changes are −2.7%, −0.6% (not resolved), −4.2% and −10.4%. At the chip's own leakage no change is resolved at d = 3 and 5 (d = 5: 225 / 224; d = 7 was not decoded there). Independent edges cannot hold that the faults of one excitation come together: on Gamma-1 as designed the model predicts 1.54 to 1.59 times the detection events that leakage causes. See `results/leak_prior_study.txt` |
 | Decoder operation model | `unionfind.hpp`, `qec.hpp` | Operation counters in the union-find decoders (`UFOpCounts`; the plain decode pays nothing), `run_stream_profile`, and two stated hardware cost models at 250 MHz (`UFCostModel`). **A model, not hardware.** Gamma-1 d = 7 at its own noise, window 10 / commit 5, cycles per committed round (mean / 99.9th / max) against a round of 183 cycles: serial block-RAM design 142 / 2083 / 22157, largest backlog seen 1205 rounds; parallel cluster growth 10.8 / 58 / 173, largest backlog seen 4.7 rounds (in 50,000 shots, about 1.9 s of chip time; not bounds). An isolated-pair pre-decoder clears 30% of those windows (31% of those with defects), does not shorten the tail of the cost per window and costs logical errors at d = 7 (85 -> 115 failures on the same syndromes, +30 ± 7.1) |
 | Parallel-window union-find | `unionfind.hpp`, `qec.hpp` | First-layer windows with open time boundaries, decoded from the syndrome as measured, then seams with closed time boundaries (`ParallelWindows`, `qpuforge qec --decoder uf-parallel`). `ListSchedule` runs them on K identical units. **A model of the schedule, not hardware.** The constructor refuses a buffer or gap shorter than an edge span, a seam in which a detector cut off at its closed time boundary has no path to the boundary (graphs with measurement errors only), and any edge committed twice. Commit, buffer and gap default to the code distance. Gamma-1, d = 7, 10,000 shots: batch union-find 18 failures, layout 7/7/7 has 19 (+1 +/- 1.0), a one-round buffer has 46 (+28 +/- 5.7). See `results/parallel_window_study.txt` |
 
-Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decoder_study.cpp`); for the last three rows
-[`results/decoder_study2.txt`](results/decoder_study2.txt) (`examples/decoder_study2.cpp`). Design notes:
+Study: [`results/decoder_study.txt`](results/decoder_study.txt) (`examples/decoder_study.cpp`); for the derived weights, the
+data-qubit herald and the operation model [`results/decoder_study2.txt`](results/decoder_study2.txt)
+(`examples/decoder_study2.cpp`). Design notes:
 [`docs/design/`](docs/design/).
 
 ### Unreleased: lattice surgery
@@ -101,6 +103,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ./build/flux_distortion_study  # flux-line requirements -> results/flux_distortion_study.{txt,json}
 ./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
 ./build/parallel_window_study  # parallel-window union-find -> results/parallel_window_study.{txt,json}
+./build/leak_prior_study       # leakage in the decoder's model -> results/leak_prior_study.{txt,json}
 python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data (also: gamma)
 ```
 
@@ -129,6 +132,7 @@ qpuforge synth-chip chip.json data.json --seed 3 --cache results/cz_cache.json  
 qpuforge hwgate chip.json data.json --phase alpha --out report.json             # hardware gate from measured data
 qpuforge cz chip.json --cache results/cz_cache.json --out cal.json      # pulse-level CZ calibration of every pair
 qpuforge qec chip.json --leakage-removal lrr+dqlr --cache results/cz_cache.json  # leakage removal (also lrr, dqlr, none)
+qpuforge qec chip.json --herald --herald-weights derived --leak-prior --cache results/cz_cache.json  # leakage-aware decoding: heralds and a leakage prior
 qpuforge gds chip.json chip.gds --cells cells.json --synthesize         # layout synthesis + DRC + GDSII (without --synthesize, an existing cells.json is reused)
 qpuforge new chip.json --surface 3 --arch tunable           # any surface-code chip
 qpuforge new chip.json --grid 3x3 --arch tunable --g-MHz 4  # grid / line / ring chips
@@ -253,8 +257,13 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * DQLR with heralding: sampler and model agree on the true heralds per shot to within 5%, the heralds lower that
   scheme's failures by more than 30%, and the flag alone (without DQLR) leaves every shot unchanged.
 * Operation counters: counted and plain decoding agree on 3,000 syndromes, the pre-decoder's corrections clear every
-  syndrome, and the profile runner fails on exactly the shots on which `run_memory_frame` fails. (The counts these
-  three groups print are not in `results/test_output.txt`, which predates them.)
+  syndrome, and the profile runner fails on exactly the shots on which `run_memory_frame` fails.
+* Leakage prior (d = 3 test chip): with leakage as the only noise the first-order excitation model is within 2.5% of
+  the sampler's detection events in nine leakage configurations. The prior's total on the edges agrees with a direct
+  count of single excitations within 2%, and within 5% when readouts that stay silent are taken into account. With
+  derived weights, heralds that carry no information change no decoding. At d = 5 with leaking data qubits the prior
+  lowers the failures by more than four paired standard errors. (The counts this group prints are not in
+  `results/test_output.txt`, which predates it.)
 * Impact veto: impacts without excess noise leave every shot unchanged; a calibrated threshold holds its false-veto
   rate on fresh data; the veto catches 69% of chip-wide impacts at d = 5 and removes most of their excess error.
 * Memory-X: noiseless runs are deterministic, the detector error model is graph-like, and every single fault is
@@ -333,9 +342,9 @@ are 1σ Monte Carlo errors. The Beta-1 and Gamma-1 rows use different estimators
 * Leakage is modelled at the frame level (flags, phase scrambling, transport, seepage, removal), not with 3-level
   dynamics in the QEC circuits. Heralds come from the measure qubits' 3-state readout only; data-qubit leakage is seen
   when it reaches a measure qubit (by transport, or by the DQLR transfer, which with heralds is never better than DQLR
-  that dumps the leakage on a resolved difference). The derived
-  herald weights are first order in the leakage, treat each herald on its own, and add no leakage prior to shots
-  without heralds (`docs/design/derived-herald-weights.md`).
+  that dumps the leakage on a resolved difference). The derived herald weights are first order in the leakage and treat
+  each herald on its own (`docs/design/derived-herald-weights.md`). The leakage prior (`--leak-prior`, off by default) is
+  first order too, and has the faults of one excitation as independent faults (`docs/design/leakage-prior.md`).
 * The FPGA figures for the streaming decoder are operation counts of the software decoder priced by two assumed
   hardware models (`docs/design/streaming-union-find-fpga.md`). Nothing was synthesised or run on hardware.
 * **No layout in this repository is fabrication-ready.** All three chips are DRC- and connectivity-clean in the model;
@@ -387,7 +396,8 @@ See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on t
    its cost model, and its tail under bursts. For lattice surgery: routes with bends and a router for more than three
    patches, a correlated decoder fast enough for real time, and a layout for the patches and their routing region.
 4. A herald of data-qubit leakage that does not leave a measure qubit leaked for a round (a second readout after the
-   DQLR pulse), and a leakage prior in the detector error model for shots without heralds.
+   DQLR pulse), and a decoder that keeps the faults of one leakage excitation together (the leakage prior has them as
+   independent edges, docs/design/leakage-prior.md).
 5. Materials loop: atomforge → DFT for junction barriers, oxides and TLS defects. Loss tangents → Q → T1.
 6. Dear ImGui/ImPlot front-end; GPU kernels for 30+ qubit statevector emulation.
 

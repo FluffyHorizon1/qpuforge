@@ -898,9 +898,9 @@ static int cmd_qec(const Args& a) {
     }
     const bool leak_prior = a.flag("--leak-prior");
     if (leak_prior) std::printf("leakage prior: the decoder's error model holds the faults that leakage causes%s\n", nm.leakage ? "" : " (leakage is not simulated: nothing to add)");
-    // The setup of the memory runs and of the veto. The prior is the blind one, for the runs with heralds too: a herald
-    // replaces what the weights hold for its readout, and in the measured cases the herald-aware prior was no better
-    // (docs/design/leakage-prior.md).
+    // The setup of the memory runs and of the veto. The prior is the blind one, for the runs with heralds too. With derived
+    // weights a herald replaces what the weights hold for its readout; the fixed factors multiply them. On Gamma-1 the
+    // herald-aware prior was no better; on another chip it can be (docs/design/leakage-prior.md).
     auto make_setup = [&](int r, char basis) {
         auto M = prepare_memory(D, R, nm, r, basis);
         if (herald && fro.herald.derived) prepare_herald_model(M);

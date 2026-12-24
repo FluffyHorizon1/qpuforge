@@ -11,7 +11,9 @@ on:
 # SKIP_REGULAR_EXPRESSION marks it skipped) and the job emits a notice.
 # gpu_frame_digest is not run without a device: QPUFORGE_FRAME_GPU=1 then
 # falls back to the CPU. An apt failure installing nvidia-cuda-toolkit fails
-# the job; it is not that skip.
+# the job; it is not that skip. A toolkit install that succeeds but leaves no
+# nvcc also fails the job (a broken install, #90 follow-up); the only skip is
+# the missing device.
 permissions:
   contents: read
 
@@ -31,6 +33,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Toolchain
         id: cuda
@@ -57,10 +61,12 @@ jobs:
           fi
           echo "/usr/lib/nvidia-cuda-toolkit/bin" >> "$GITHUB_PATH"
           export PATH="/usr/lib/nvidia-cuda-toolkit/bin:$PATH"
+          # The package installed, so nvcc must exist. A missing nvcc is a broken
+          # toolkit install: fail, do not skip as if there were no toolkit.
           if ! command -v nvcc >/dev/null 2>&1; then
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::gpu: skipped (nvidia-cuda-toolkit installed but nvcc is not on PATH)"
-            exit 0
+            echo "::error::nvidia-cuda-toolkit installed but nvcc is not on PATH (looked in /usr/lib/nvidia-cuda-toolkit/bin and PATH). This is a broken toolkit install, not the no-device skip."
+            exit 1
           fi
           echo "present=true" >> "$GITHUB_OUTPUT"
           nvcc --version

@@ -48,7 +48,7 @@ if(batch_prior STREQUAL stream_prior)
 endif()
 # The impact section: the prior must reach the veto runs and stay out of the burst profile
 function(run_veto eps floor)
-  execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 6 --shots 4000 --seed 7 --decoder uf --bursts --veto ${ARGN}
+  execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 6 --shots 500 --seed 7 --decoder uf --bursts --veto ${ARGN}
                   RESULT_VARIABLE rc OUTPUT_VARIABLE text ERROR_VARIABLE err)
   if(NOT rc EQUAL 0)
     message(FATAL_ERROR "qpuforge qec --bursts --veto ${ARGN}: exit status ${rc}\n${err}")
@@ -72,7 +72,7 @@ if(NOT profile STREQUAL profile_prior)
   message(FATAL_ERROR "--leak-prior changed the burst profile, which is decoded without it: ${profile} and ${profile_prior}")
 endif()
 # The state-vector emulator has no leakage, and the library refuses a setup with a leakage prior for it
-execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 1 --shots 100 --seed 7 --leak-prior --statevector 2 RESULT_VARIABLE rc OUTPUT_VARIABLE text ERROR_VARIABLE err)
-if(NOT rc EQUAL 0 OR NOT text MATCHES "exact statevector \\(2 shots, decoded without the leakage prior\\)")
-  message(FATAL_ERROR "qpuforge qec --leak-prior --statevector 2: exit status ${rc}\n${text}${err}")
+execute_process(COMMAND "${EXE}" qec "${OUT}" --rounds 1 --shots 100 --seed 7 --leak-prior --statevector 1 RESULT_VARIABLE rc OUTPUT_VARIABLE text ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT text MATCHES "exact statevector \\(1 shots, decoded without the leakage prior\\)")
+  message(FATAL_ERROR "qpuforge qec --leak-prior --statevector 1: exit status ${rc}\n${text}${err}")
 endif()

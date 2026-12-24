@@ -378,6 +378,8 @@ list(APPEND QPUFORGE_TESTS "flux_line:pulse")
 list(APPEND QPUFORGE_TESTS "cz_spectators:pulse")
 # q36 follow-ups (#85): simultaneous neighbouring CZ and flux-tail spectator effect; the opt-in term at Ls = 4 (slow, below); each reads a copy of results/cz_cache.json
 list(APPEND QPUFORGE_TESTS "cz_spectator_followups:pulse" "cz_spectator_ls4:pulse")
+# q36 item 5: both gates of two neighbouring pairs in one register, flux-line tails in time; one chip pair at 4 levels (slow, below)
+list(APPEND QPUFORGE_TESTS "cz_simultaneous:pulse" "cz_simultaneous_chip:pulse")
 # q17 FEM reference cross-check scaffold (fem.hpp): Elmer / Palace importers; synthetic fixtures in tests/data/fem
 list(APPEND QPUFORGE_TESTS "fem:layout")
 foreach(t ${QPUFORGE_TESTS})
@@ -390,7 +392,7 @@ endforeach()
 # Sanitizer builds (-fsanitize in CMAKE_CXX_FLAGS, as the CI asan+ubsan jobs): cz_spectators and cz_spectator_followups run
 # their reduced mode, the same checks on fewer points (see test_cz_spectators). Normal builds run the full workload.
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-  set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
+  set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 cz_simultaneous cz_simultaneous_chip PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
 endif()
 # End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
@@ -634,7 +636,7 @@ endif()
 # job excludes it, and sanitizers-nightly runs it. Regular jobs run `ctest -LE smoke`, so `slow`
 # does not drop the full measure there.
 set_property(TEST layout_presets frame_vs_statevector determinism_env surgery_routing
-             cz_spectators cz_spectator_ls4 pulse_cz determinism surgery_joint
+             cz_spectators cz_spectator_ls4 cz_simultaneous_chip pulse_cz determinism surgery_joint
              APPEND PROPERTY LABELS slow)
 if(TEST gate_lines_measure)
   set_property(TEST gate_lines_measure APPEND PROPERTY LABELS slow)

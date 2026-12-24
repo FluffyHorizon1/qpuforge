@@ -4712,6 +4712,233 @@ static void test_cz_spectator_ls4() {
     }
 }
 
+// Issue #36 item 5 (docs/design/cz-spectators.md "Simultaneous CZs, both gates simulated"): both gates of two neighbouring
+// pairs in one register (simulate_simultaneous_cz) and flux-line tails followed in time (spectator_flux_line_drive). Each
+// piece is checked against an independent route: simulate_cz_spectators, simulate_cz_drive (fluxline.hpp), a tensor product
+// of two pair gates, the same chain read from its other end, and closed forms of the line response.
+// One CZ pair X and its neighbour Y of the Alpha-1 v1.1 chip as simulate_simultaneous_cz wants them. a_link: X's qubit on the link.
+struct NeighbourCase { CZSystem X; CZPulse Px; double f_xa{0}, a_xa{0}; NeighbourPair N; };
+static NeighbourCase neighbour_case(const SpectatorFixture& F, int xm, int xt, int x_link, int ym, int yt, int y_link) {
+    const auto *CX = F.calib(xm, xt), *CY = F.calib(ym, yt);
+    if (!CX || !CY || F.g12_of(x_link, y_link) == 0) throw std::invalid_argument("neighbour_case: not two linked calibrated pairs");
+    const int y_other = y_link == ym ? yt : ym;
+    NeighbourCase c;
+    c.X = cz_system_of(*CX, F.qr(xm).alpha, F.qr(xt).alpha, F.D0.coupler); c.Px = CX->pulse;
+    // every frequency from the calibrations (the chip report's differ in the ninth digit)
+    c.f_xa = x_link == xm ? CX->f_mover : CX->f_target; c.a_xa = F.qr(x_link).alpha;
+    c.N.x_anchor = x_link == xm ? 0 : 1;
+    c.N.f_link = y_link == ym ? CY->f_mover : CY->f_target; c.N.a_link = F.qr(y_link).alpha;
+    c.N.f_other = y_link == ym ? CY->f_target : CY->f_mover; c.N.a_other = F.qr(y_other).alpha;
+    c.N.g12_link = F.g12_of(x_link, y_link); c.N.g12_y = CY->g12_MHz * 1e-3; c.N.Py = CY->pulse;
+    return c;
+}
+// Largest difference of two computational blocks; a dressed state's sign is arbitrary, so off-diagonal entries by magnitude.
+static double block_distance(const std::vector<cplx>& A, const std::vector<cplx>& B) {
+    if (A.size() != B.size()) return 1e9;
+    const std::size_t d = std::size_t(std::lround(std::sqrt(double(A.size()))));
+    double m = 0;
+    for (std::size_t i = 0; i < d; ++i) for (std::size_t j = 0; j < d; ++j) {
+        const auto &a = A[i * d + j], &b = B[i * d + j];
+        m = std::max(m, i == j ? std::abs(a - b) : std::abs(std::abs(a) - std::abs(b)));
+    }
+    return m;
+}
+
+static void test_cz_simultaneous() {
+    std::puts("[pulse] q36 item 5: drives of every element, two CZs in one register, flux-line tails in time");
+    const bool reduced = std::getenv("QPUFORGE_SANITIZER_REDUCED") != nullptr;
+    const double dt = reduced ? 0.7 : 0.1;
+    if (reduced) std::puts("  reduced mode (sanitizer build): ramp step 0.7 ns, quarter flat tops");
+    const SpectatorFixture F("simultaneous");
+    const CZCalibration *C = F.calib(5, 1), *Cn = F.calib(4, 7);
+    CHECK(C != nullptr && Cn != nullptr, "Alpha-1 v1.1 has the pairs 5-1 and 4-7");
+    if (!C || !Cn) return;
+    auto shorten = [&](CZPulse p) { if (reduced) p.t_flat *= 0.25; return p; };
+    const CZSystem Sp = cz_system_of(*C, F.qr(5).alpha, F.qr(1).alpha, F.D0.coupler);
+    const CZPulse P = shorten(C->pulse);
+    auto refused = [](auto&& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; };
+
+    // (1) idle states from the sparse blocks = the dense route; a resonant pair (no state above half weight) falls back to it
+    {
+        SpectatorCZSystem S; S.pair = Sp; S.spec = {F.spec(8, 0)}; S.Ls = 3; S.Lsc = 4; S.max_excitations = 7;
+        const auto a = spectator_dressed(S, S.pair.flux1_idle, S.pair.fluxc_idle), b = spectator_dressed_sparse(S);
+        double dE = 0, dw = 0, dv = 0;
+        bool blocks = a.block == b.block && a.nq == b.nq;
+        for (std::size_t c = 0; c < a.E.size(); ++c) {
+            double o = 0;
+            for (std::size_t r = 0; r < a.vec[c].size(); ++r) o += a.vec[c][r] * b.vec[c][r];
+            dE = std::max(dE, std::abs(a.E[c] - b.E[c])); dw = std::max(dw, std::abs(a.weight[c] - b.weight[c])); dv = std::max(dv, 1 - std::abs(o));
+        }
+        std::printf("  idle states, sparse vs dense (dim %d): |dE| %.1e GHz, |dweight| %.1e, 1 - overlap %.1e\n", S.dim(), dE, dw, dv);
+        CHECK(blocks && dE < 1e-11 && dw < 1e-9 && dv < 1e-12, "sparse idle states vs spectator_dressed: %.1e %.1e %.1e", dE, dw, dv);
+        // a spectator tuned onto the mover through its coupler alone (g12 = 0): scan for the most even mixture
+        SpectatorCZSystem D; D.pair = Sp; D.Ls = 2; D.Lsc = 2;
+        SpectatorDressed da;
+        SpectatorQubit resonant;
+        double wmin = 1;
+        double centre = 0;
+        for (const double step : {4e-3, 0.5e-3}) {
+            const double from = centre;
+            for (int m = -5; m <= 5; ++m) {
+                const double df = from + step * m;
+                D.spec = {make_spectator(-1, 0, F.qr(5).f01, F.qr(5).alpha, F.qr(5).f01 + df, F.qr(5).alpha, F.D0.coupler, 0.0)};
+                const auto x = spectator_dressed(D, D.pair.flux1_idle, D.pair.fluxc_idle);
+                const double w = *std::min_element(x.weight.begin(), x.weight.end());
+                if (w < wmin) { wmin = w; da = x; resonant = D.spec[0]; centre = df; }
+            }
+        }
+        D.spec = {resonant};
+        const auto db = spectator_dressed_sparse(D);
+        CHECK(wmin < 0.5 && da.E.size() == db.E.size(), "the resonant spectator is hybridised (smallest weight %.3f)", wmin);
+        double dr = 0; for (std::size_t c = 0; c < da.E.size(); ++c) dr = std::max(dr, std::abs(da.weight[c] - db.weight[c]));
+        CHECK(dr < 1e-9, "hybridised idle states: sparse and dense weights differ by %.1e", dr);
+    }
+    // (2) the drive of one pulse = simulate_cz_spectators, dense and Chebyshev; with the spectator moving as well, #93's flux_q_move
+    {
+        double worst = 0, moved = 0;
+        for (const bool dense : {true, false}) {
+            SpectatorCZSystem S; S.pair = Sp; S.spec = {F.spec(4, 1)}; S.Ls = dense ? 2 : 3; S.Lsc = dense ? 2 : 4; S.max_excitations = dense ? 0 : 7;
+            S.propagator = dense ? SpectatorPropagator::dense : SpectatorPropagator::chebyshev;
+            const auto a = simulate_cz_spectators(S, P, dt), b = simulate_cz_spectators_drive(S, spectator_pulse_drive(S, {{0, 1, P}}, dt));
+            const double d = std::max({block_distance(a.M, b.M), std::abs(a.err_2q_equiv - b.err_2q_equiv), std::abs(a.leak_full - b.leak_full), std::abs(a.duration_ns - b.duration_ns)});
+            auto Sm = S; Sm.spec[0].flux_q_move = Cn->pulse.flux1_int;
+            auto W = spectator_pulse_drive(S, {{0, 1, P}}, dt);
+            const auto st = cz_pulse_steps(P, dt);
+            for (std::size_t i = 0; i < W.flux.size() && i < st.size(); ++i) W.flux[i][4] += st[i].second * Cn->pulse.flux1_int;
+            const auto am = simulate_cz_spectators(Sm, P, dt), bm = simulate_cz_spectators_drive(S, W);
+            const double dm = std::max(block_distance(am.M, bm.M), std::abs(am.err_2q_equiv - bm.err_2q_equiv));
+            std::printf("  one pulse as a drive vs simulate_cz_spectators, %s (dim %d): %.1e parked, %.1e with the spectator moving\n", dense ? "dense" : "Chebyshev", S.dim(), d, dm);
+            CHECK(W.flux.size() == st.size(), "the drive has simulate_cz's steps");
+            worst = std::max({worst, d, dm}); moved = std::max(moved, block_distance(a.M, am.M));
+        }
+        CHECK(worst < 1e-9, "a drive built from one pulse vs simulate_cz_spectators: %.1e", worst);
+        CHECK(moved > 1e-6, "moving the spectator changes the gate (%.1e), so the comparison above sees it", moved);
+    }
+    // (3) link cut: the register is the tensor product of the two pair gates (3 levels everywhere, the full product basis)
+    auto three = [&](NeighbourCase c) { c.X.L1 = c.X.Lc = c.X.L2 = 3; c.Px = shorten(c.Px); c.N.Py = shorten(c.N.Py); return c; };
+    const auto c1 = three(neighbour_case(F, 5, 1, 1, 4, 7, 4));
+    {
+        const auto r = simulate_simultaneous_cz(c1.X, c1.Px, c1.f_xa, c1.a_xa, c1.N, F.D0.coupler, 3, 3, 0, dt, 0.0);
+        CZSystem Y = pair_system(c1.N.f_link, c1.N.a_link, c1.N.f_other, c1.N.a_other, F.D0.coupler, c1.N.g12_y);
+        Y.L1 = Y.Lc = Y.L2 = 3;
+        auto gate = [&](const CZSystem& S, CZPulse p, double shift) {
+            p.flux1_int += shift;
+            auto W = cz_ideal_drive(S, p, dt);
+            const double pad = r.both.duration_ns - W.duration();
+            if (pad > 1e-9) { W.h.push_back(pad); W.f1.push_back(S.flux1_idle); W.fc.push_back(S.fluxc_idle); }
+            return simulate_cz_drive(S, W);
+        };
+        const auto gx = gate(c1.X, c1.Px, r.shift_x), gy = gate(Y, c1.N.Py, r.shift_y);
+        std::vector<cplx> T(256);
+        for (std::size_t i = 0; i < 16; ++i) for (std::size_t j = 0; j < 16; ++j) T[i * 16 + j] = gx.M[i >> 2][j >> 2] * gy.M[i & 3][j & 3];
+        const double d = block_distance(r.both.M, T), dl = std::abs((1 - r.leak_both) - (1 - gx.leakage) * (1 - gy.leakage));
+        std::printf("  link cut (dim %d): both gates vs the tensor product %.1e, leakage %.1e, carry-over %.1e / %.1e Phi0, x_anchor-y_link phase %.1e rad\n",
+                    r.dim, d, dl, r.shift_x, r.shift_y, r.cphase_xy);
+        CHECK(c1.N.link_is_mover() && r.dim == 2187, "case 5-1 with 4-7: 4 is its pair's mover, dim %d", r.dim);
+        CHECK(d < 1e-8 && dl < 1e-9, "two uncoupled gates vs the product of simulate_cz_drive: %.1e, leakage %.1e", d, dl);
+        CHECK(std::abs(r.shift_x) < 1e-6 && std::abs(r.shift_y) < 1e-6 && std::abs(r.cphase_xy) < 1e-7, "no carry-over and no phase across a cut link: %.1e %.1e %.1e", r.shift_x, r.shift_y, r.cphase_xy);
+    }
+    // (4) the same chain from its other end: X and Y swap roles (here 4-7's neighbour is linked through a target, not a mover)
+    {
+        const auto c2 = three(neighbour_case(F, 4, 7, 4, 5, 1, 1));
+        const auto a = simulate_simultaneous_cz(c1.X, c1.Px, c1.f_xa, c1.a_xa, c1.N, F.D0.coupler, 3, 3, 7, dt);
+        const auto b = simulate_simultaneous_cz(c2.X, c2.Px, c2.f_xa, c2.a_xa, c2.N, F.D0.coupler, 3, 3, 7, dt);
+        const double d = std::max({std::abs(a.err_both - b.err_both), std::abs(a.err_x - b.err_y), std::abs(a.err_y - b.err_x), std::abs(a.err_idle - b.err_idle), std::abs(a.leak_both - b.leak_both),
+                                   std::abs(a.leak_x - b.leak_y), std::abs(a.leak_y - b.leak_x), std::abs(a.d_err - b.d_err)});
+        std::printf("  chain read from either end (dim %d / %d): largest difference in errors and leakages %.1e, phase %.3e vs %.3e rad\n", a.dim, b.dim, d, a.cphase_xy, b.cphase_xy);
+        CHECK(!c2.N.link_is_mover() && a.dim == b.dim, "4-7 with 5-1: linked through a target; dims %d and %d", a.dim, b.dim);
+        CHECK(d < 1e-7 && std::abs(a.cphase_xy - b.cphase_xy) < 1e-7, "swapping the two pairs must not change the physics: %.1e, phase %.1e", d, std::abs(a.cphase_xy - b.cphase_xy));
+        CHECK(std::abs(a.cphase_xy) > 1e-7, "with the link on, the two gates see each other (phase %.1e rad)", a.cphase_xy);
+    }
+    // (5) flux lines: no distortion, a static offset, a tail that never decays, and a real tail
+    {
+        SpectatorCZSystem S; S.pair = Sp; S.spec = {F.spec(8, 0)}; S.Ls = 2; S.Lsc = 2; S.spectator_coupling = 0; S.propagator = SpectatorPropagator::dense;
+        auto distance = [](const SpectatorDrive& a, const SpectatorDrive& b) {
+            if (a.h.size() != b.h.size()) return 1e9;
+            double m = 0;
+            for (std::size_t i = 0; i < a.h.size(); ++i) { m = std::max(m, std::abs(a.h[i] - b.h[i])); for (std::size_t e = 0; e < a.flux[i].size(); ++e) m = std::max(m, std::abs(a.flux[i][e] - b.flux[i][e])); }
+            return m;
+        };
+        FluxLineSpec none, offset, frozen, longer, tail;
+        offset.static_offset = 1e-3; frozen.tails.push_back({1e-3, 1e9}); longer.tails.push_back({1e-3, 1e18}); tail.tails.push_back({1e-3, 200.0});
+        CZPulse Po = P; Po.flux1_int *= 1.001; Po.fluxc_on *= 1.001;
+        const double d0 = distance(spectator_flux_line_drive(S, P, none, dt), spectator_pulse_drive(S, {{0, 1, P}}, dt));
+        const double d1 = distance(spectator_flux_line_drive(S, P, offset, dt), spectator_pulse_drive(S, {{0, 1, Po}}, dt));
+        const double d2 = std::max(distance(spectator_flux_line_drive(S, P, frozen, dt, 1e9), spectator_flux_line_drive(S, P, offset, dt)),
+                                   distance(spectator_flux_line_drive(S, P, longer, dt, 1e9), spectator_flux_line_drive(S, P, offset, dt)));
+        CHECK(d0 < 1e-14 && d1 < 1e-14 && d2 < 1e-9, "flux line: ideal %.1e, static offset %.1e, endless tail as an offset %.1e", d0, d1, d2);
+        // flat top of the real tail: 1 + a exp(-t / tau) I, I = int_0^t_rise u'(x) exp(x / tau) dx in closed form (u = sin^2)
+        const double pad = 20;
+        const auto W = spectator_flux_line_drive(S, P, tail, dt, 0.5, pad);
+        const double tau = 200, w = PI / P.t_rise, I = 0.5 * w * w * (std::exp(P.t_rise / tau) + 1) / (1 / (tau * tau) + w * w);
+        double t = 0, dy = 0, after = 0;
+        int flat = 0;
+        for (std::size_t i = 0; i < W.h.size(); ++i) {
+            const double mid = t + 0.5 * W.h[i], y = W.flux[i][0] / P.flux1_int;
+            if (mid > P.t_rise && mid < P.t_rise + P.t_flat) { dy = std::max(dy, std::abs(y - 1 - 1e-3 * std::exp(-mid / tau) * I)); ++flat; }
+            if (mid > P.duration()) after = std::max(after, std::abs(y));
+            t += W.h[i];
+        }
+        CHECK(flat > 10 && dy < 1e-8 && std::abs(W.duration() - P.duration() - pad) < 1e-9, "tail on the flat top vs the closed form: %.1e over %d steps", dy, flat);
+        CHECK(after > 1e-5 && after < 1e-3, "flux left after the pulse %.1e of the step", after);
+        // that drive through the register with a decoupled spectator = fluxline.hpp's pair propagator on the same fluxes
+        CZDrive Wp; Wp.h = W.h;
+        for (const auto& f : W.flux) { Wp.f1.push_back(f[0]); Wp.fc.push_back(f[1]); }
+        const auto r = simulate_cz_spectators_drive(S, W);
+        const auto rp = simulate_cz_drive(Sp, Wp);
+        double dF = 0; for (std::size_t s = 0; s < r.fid_sigma.size(); ++s) dF = std::max({dF, std::abs(r.fid_sigma[s] - rp.fidelity), std::abs(r.leak_sigma[s] - rp.leakage)});
+        std::printf("  1e-3 / 200 ns tail: flat top vs closed form %.1e, %.1e of the step left after the pulse; decoupled register vs simulate_cz_drive %.1e\n", dy, after, dF);
+        CHECK(dF < 1e-10, "a tailed drive with a decoupled spectator vs simulate_cz_drive: %.1e", dF);
+    }
+    // (6) inputs that do not describe a chain, a drive or a target are refused; truncation defaults to 4 levels everywhere
+    {
+        const auto S = neighbour_chain(neighbour_case(F, 5, 1, 1, 4, 7, 4).X, c1.f_xa, c1.a_xa, c1.N, F.D0.coupler);
+        CHECK(S.levels() == std::vector<int>(7, 4) && S.max_excitations == 9, "neighbour_chain: 4 levels per qubit and coupler, summed to at most 9");
+        auto bad = S; bad.spec[0].anchor = 2;
+        SpectatorDrive W; W.h = {1.0}; W.flux = {{0.0, 0.0, 0.0}};
+        CHECK(refused([&] { spectator_detail::couplings(bad); }), "a spectator anchored on itself");
+        CHECK(refused([&] { simulate_cz_spectators_drive(S, W); }), "a step without a flux per element");
+        W.flux = {spectator_idle_flux(S)};
+        CHECK(refused([&] { simulate_cz_spectators_drive(S, W, {0.0, 0.0}); }), "a target of the wrong size");
+        W.flux[0][3] = std::nan("");
+        CHECK(refused([&] { simulate_cz_spectators_drive(S, W); }), "a flux that is not a number");
+        CHECK(refused([&] { spectator_pulse_drive(S, {{7, 1, P}}); }), "a pulse on an element that does not exist");
+        FluxLineSpec L; L.tails.push_back({1e-3, -5.0});
+        CHECK(refused([&] { spectator_flux_line_drive(S, P, L); }), "a tail with a negative time constant");
+        const auto c = neighbour_case(F, 5, 1, 1, 4, 7, 4);
+        auto run = [&](int Ls, int nmax) { simulate_simultaneous_cz(c.X, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, Ls, 3, nmax, 0.7); };
+        CHECK(refused([&] { run(2, 7); }) && refused([&] { run(3, 2); }), "two levels for a gate that needs |2>, or a cap below the computational states");
+        // the additive carry-over takes a chain: only the neighbour attached to the pair counts
+        auto one = S, two = S;
+        for (auto* q : {&one, &two}) { q->Ls = q->Lsc = 2; q->max_excitations = 6; }
+        one.spec.resize(1);
+        double d1 = 0, d2 = 0;
+        carry_pulse(one, P, &d1, true); carry_pulse(two, P, &d2, true);
+        CHECK(d1 != 0 && d1 == d2, "additive carry-over of a chain: %.3e vs %.3e Phi0", d1, d2);
+    }
+}
+
+// The chip pair with the largest crosstalk of results/cz_simultaneous.txt (11-8 with 5-1: on its flat top 5 sits about 40 MHz
+// above 8), 4 levels everywhere. Coarser than the study (levels <= 8, 0.2 ns), which moves the crosstalk by 0.1%. This pins the
+// model, not the chip: the study's scan over 8's frequency shows how much the number moves within +-10 MHz.
+static void test_cz_simultaneous_chip() {
+    std::puts("[pulse] q36 item 5: CZs 11-8 and 5-1 of Alpha-1 v1.1 at the same time, 4 levels per qubit");
+    const bool reduced = std::getenv("QPUFORGE_SANITIZER_REDUCED") != nullptr;
+    if (reduced) std::puts("  reduced mode (sanitizer build): 3 levels per neighbour, levels <= 6, 0.7 ns; committed values not compared");
+    const SpectatorFixture F("simultaneous_chip");
+    const auto c = neighbour_case(F, 11, 8, 8, 5, 1, 5);
+    const auto r = reduced ? simulate_simultaneous_cz(c.X, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, 3, 3, 6, 0.7)
+                           : simulate_simultaneous_cz(c.X, c.Px, c.f_xa, c.a_xa, c.N, F.D0.coupler, 4, 4, 8, 0.2);
+    std::printf("  dim %d: error both %.3e, 11-8 alone %.3e, 5-1 alone %.3e, idle %.1e; crosstalk %+.3e (leakage %+.3e, rest %+.1e), phase %.2e rad\n",
+                r.dim, r.err_both, r.err_x, r.err_y, r.err_idle, r.d_err, r.d_leak, r.d_ctrl, r.cphase_xy);
+    CHECK(r.both.min_weight > 0.9, "the idle states are well defined (smallest weight %.3f)", r.both.min_weight);
+    CHECK(std::abs(r.d_err - r.d_leak - r.d_ctrl) < 1e-15 && std::abs(r.d_err - (r.err_both - r.err_x - r.err_y + r.err_idle)) < 1e-15, "crosstalk adds up");
+    if (reduced) return;
+    // results/cz_simultaneous.txt: 3.296e-5 of extra error, all of it leakage
+    CHECK(std::abs(r.d_err / 3.296e-5 - 1) < 0.02 && std::abs(r.d_leak / 3.293e-5 - 1) < 0.02, "crosstalk %.4e (leakage %.4e) vs the committed study 3.296e-5 (3.293e-5)", r.d_err, r.d_leak);
+    CHECK(std::abs(r.d_ctrl) < 1e-6, "the crosstalk is leakage: %.1e of it is not", r.d_ctrl);
+}
+
 // q17 (docs/design/q17-q18-feasibility.md): FEM reference cross-check scaffold. Importers for Elmer and Palace
 // exports, the qpuforge.fem_crosscheck.v0 format, and the model-vs-reference deviation, which is reported against the
 // stated tolerance and never enforced. Fixtures in tests/data/fem are SYNTHETIC (no solver run); no solver is needed.
@@ -4863,6 +5090,8 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"cz_spectators", test_cz_spectators},
     {"cz_spectator_followups", test_cz_spectator_followups},
     {"cz_spectator_ls4", test_cz_spectator_ls4},
+    {"cz_simultaneous", test_cz_simultaneous},
+    {"cz_simultaneous_chip", test_cz_simultaneous_chip},
     {"fem", test_fem},
 };
 

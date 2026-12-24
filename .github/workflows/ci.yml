@@ -304,7 +304,9 @@ jobs:
           #     single-threaded pulse propagation); at -O0 --coverage its first section
           #     alone took over 400 s locally, so it would hit the 600 s cap. The PR
           #     sanitizer jobs still run it (reduced mode).
-          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups)$"
+          #   cz_simultaneous: two CZs in one register (q36 item 5), heavier than
+          #     cz_spectator_followups in Release. Same exclusion, same reduced mode.
+          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups|cz_simultaneous)$"
         run: |
           # Per-test TIMEOUT properties beat `ctest --timeout`, so rewrite them to the
           # 600 s cap. parallel_windows is in COVERAGE_EXCLUDE: it exceeded this cap at -O0.
@@ -357,7 +359,7 @@ jobs:
             echo "- ctest labels \`smoke\` and \`slow\` (same as the PR sanitizer jobs; \`slow\` from #69)"
             echo "- gate_lines fixture cluster: gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1"
             echo "- fill-proof strip gates: gate_ground_strip, gate_strip_measure"
-            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows, cz_spectator_followups"
+            echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows, cz_spectator_followups, cz_simultaneous"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report

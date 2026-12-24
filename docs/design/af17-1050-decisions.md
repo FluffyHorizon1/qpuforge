@@ -23,8 +23,8 @@ figures (`af17-control-line-levers.md`).
    - every bump joint superconducting, and none missing next to a flux line;
    - control signals come straight down onto their pads, not along the face of the chip across an opening.
 4. **Couplers.** A coupler's T1 limit counts its own flux line only, as the gate does now. With the qubit lines beside
-   it counted as well, C5-8 would have 4.7 times the longest design T1 and C5-1 10.2 (about 9 at 8 or 12 µm; limit 10), C6-3 44.5 and C5-7
-   55.3.
+   it counted as well, C5-8 would have 4.7 times the longest design T1 and miss the limit of 10; C5-1 would have 10.2
+   (about 9 at 8 or 12 µm), C6-3 44.5 and C5-7 55.3.
 
 ## What the design reaches
 
@@ -41,7 +41,7 @@ Both chips modelled, 10 µm apart and aligned. T1 is in units of the design T1, 
   couplers at least 12.8 (C6-3). At 8 µm with 5 µm of shift the current is at most 1.97 mA (Q12; the five qubits with
   the highest current were run). The margin at these corners is 6 %, no more than single entries of the error budget.
 - **A missing bump.** One ground bump per qubit carries a third to a half of the return current. Without it T1 is at
-  least 12.4 at 10 µm. At 12 µm four qubits fall just below the limit: Q4 9.7, Q8 9.9, Q7 and Q5 10.0. Without a pad
+  least 12.4 at 10 µm. At 12 µm four qubits fall just below the limit: Q4 9.71, Q8 9.87, Q7 9.98, Q5 9.998. Without a pad
   bump of a coupler it is at least 14.9 at 10 µm (C6-3); 12 µm was not run.
 - **Second solver.** A separate one covers six qubits and two pairs at 10 µm without shift: T1 within 7 %, and 3.7 and
   3.6 % for the two pairs. The tolerance corners, the couplers' T1 and the missing bumps rest on one solver.

@@ -28,6 +28,11 @@
 #endif
 
 using namespace qpuforge;
+// For LeakSanitizer (the asan+ubsan job with clang): LLVM's OpenMP runtime does not free what it holds for a team of
+// threads when a larger team follows, as in the check of run() with 160 threads. Any OpenMP program shows it. Only what
+// the runtime allocates for itself is left out; a leak of the library or of a test is still reported.
+extern "C" const char* __lsan_default_suppressions() { return "leak:___kmp_allocate\n"; }
+
 static int g_fail = 0, g_pass = 0;
 #define CHECK(cond, ...) do { if (cond) { ++g_pass; } else { ++g_fail; std::printf("  FAIL %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
@@ -284,6 +289,7 @@ static void test_compiler() {
         const auto R = analyze(D);
         const auto G = chip_graph(D, R);
         double worst = 0; int swaps = 0;
+        long swaps_centre = 0, swaps_identity = 0; int worse = 0, moved = 0, miscounted = 0;
         for (int trial = 0; trial < 12; ++trial) {
             Circuit C; C.n = nl;
             for (int k = 0; k < 40; ++k) {
@@ -300,6 +306,18 @@ static void test_compiler() {
             const auto ref = simulate_logical(C);
             const auto P = compile(C, G);
             swaps += P.n_swaps;
+            {   // the default layout against the two it is chosen over: the placement from the chip's centre alone (all there
+                // was before the search) and the identity
+                std::vector<std::pair<int, int>> meas; bool dynamic = false;
+                const auto low = compile_detail::lower(C, meas, dynamic);
+                std::vector<int> identity(nl); std::iota(identity.begin(), identity.end(), 0);
+                const auto centre = compile_detail::greedy_layout(nl, low, G, compile_detail::chip_centre(G));
+                const long kc = compile_detail::routed_swaps(low, G, centre), ki = compile_detail::routed_swaps(low, G, identity);
+                swaps_centre += kc; swaps_identity += ki;
+                if (P.n_swaps > kc || P.n_swaps > ki) ++worse;
+                if (P.n_swaps == kc && P.layout_initial != centre) ++moved;   // the centre placement stays unless another one saves a SWAP
+                if (compile_detail::routed_swaps(low, G, P.layout_initial) != P.n_swaps) ++miscounted;   // the search counts what the router does
+            }
             const auto sim = sim_index(P);
             StateVector out(int(P.active.size()));
             std::mt19937_64 r2(1);
@@ -313,8 +331,199 @@ static void test_compiler() {
             }
             worst = std::max(worst, 1 - std::norm(ov));
         }
-        std::printf("  %dx%d chip, %d logical qubits: worst infidelity %.2e over 12 random circuits (%d SWAPs inserted)\n", rows, cols, nl, worst, swaps);
+        std::printf("  %dx%d chip, %d logical qubits: worst infidelity %.2e over 12 random circuits (%d SWAPs inserted; %ld from the chip's centre alone, %ld with the identity layout)\n",
+                    rows, cols, nl, worst, swaps, swaps_centre, swaps_identity);
         CHECK(worst < 1e-10, "compiled circuit infidelity %.3e", worst);
+        CHECK(worse == 0 && moved == 0 && miscounted == 0,
+              "%dx%d chip, of 12 circuits: the default layout needed more SWAPs than the centre placement or the identity in %d, gave up the centre placement without saving a SWAP in "
+              "%d; the search's count differs from the router's in %d",
+              rows, cols, worse, moved, miscounted);
+    }
+    auto lowered = [](const Circuit& C) { std::vector<std::pair<int, int>> meas; bool dynamic = false; return compile_detail::lower(C, meas, dynamic); };
+    auto from_centre = [&](const Circuit& C, const ChipGraph& G) {
+        const auto low = lowered(C);
+        return compile_detail::routed_swaps(low, G, compile_detail::greedy_layout(C.n, low, G, compile_detail::chip_centre(G)));
+    };
+    auto graph_of = [](int n, const std::set<std::pair<int, int>>& pairs) {   // a coupling graph without a chip around it
+        ChipGraph G; G.n = n; G.adj.assign(std::size_t(n), {});
+        for (auto [a, b] : pairs) { G.adj[std::size_t(a)].push_back(b); G.adj[std::size_t(b)].push_back(a); G.t_cz_ns[{a, b}] = 40; }
+        G.finalize();
+        return G;
+    };
+    {   // a chain on a line. From the centre alone the placement lays the chain out towards one end and strands its tail
+        // on the other side: 3 SWAPs for GHZ-5 on five qubits. The identity is tried before the other placements, so the
+        // chain lies in order although the placement from another qubit may need no SWAP either.
+        int most = 0; long centre5 = -1; bool stranded = true, in_order = true;
+        for (int n = 3; n <= 9; ++n) {
+            std::set<std::pair<int, int>> pairs;
+            for (int q = 0; q + 1 < n; ++q) pairs.insert({q, q + 1});
+            const auto G = graph_of(n, pairs);
+            const auto P = compile(ghz(n), G);
+            most = std::max(most, P.n_swaps);
+            for (int q = 0; q < n; ++q) in_order = in_order && P.layout_initial[std::size_t(q)] == q;
+            const long kc = from_centre(ghz(n), G);
+            if (n == 5) centre5 = kc;
+            if (n >= 4) stranded = stranded && kc > 0;
+        }
+        std::printf("  GHZ-n on a line of n qubits, n = 3..9: at most %d SWAPs (from the centre alone: %ld at n = 5, some from n = 4 on: %s)\n", most, centre5,
+                    stranded ? "yes" : "no");
+        CHECK(most == 0 && in_order && centre5 == 3 && stranded,
+              "GHZ-n on a line of n qubits needs up to %d SWAPs, in the order of the line: %d; from the centre alone %ld at n = 5, some from n = 4 on: %d", most, int(in_order), centre5,
+              int(stranded));
+    }
+    {   // the search finds what neither the centre placement nor the identity gives
+        const auto D = small_chip(3, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const Circuit C = ghz(5);
+        const auto low = lowered(C);
+        std::vector<int> identity(C.n); std::iota(identity.begin(), identity.end(), 0);
+        const long kc = from_centre(C, G), ki = compile_detail::routed_swaps(low, G, identity);
+        const long full = compile_detail::routed_swaps(low, G, compile_detail::auto_layout(C.n, low, G));
+        std::printf("  GHZ-5 on a 3x3 chip: %ld SWAPs (centre alone %ld, identity %ld)\n", full, kc, ki);
+        CHECK(compile(C, G).n_swaps == full && full == 0 && kc == 1 && ki == 2, "GHZ-5 on a 3x3 chip: %ld SWAPs, centre alone %ld, identity %ld", full, kc, ki);
+        // a circuit that the centre placement routes without a SWAP keeps that placement, although the identity needs none either
+        const auto low3 = lowered(ghz(3));
+        const std::vector<int> identity3{0, 1, 2}, centre3 = compile_detail::greedy_layout(3, low3, G, compile_detail::chip_centre(G));
+        const long kc3 = compile_detail::routed_swaps(low3, G, centre3), ki3 = compile_detail::routed_swaps(low3, G, identity3);
+        CHECK(kc3 == 0 && ki3 == 0 && centre3 != identity3 && compile(ghz(3), G).layout_initial == centre3,
+              "GHZ-3 on a 3x3 chip does not keep the centre placement (%ld SWAPs, identity %ld)", kc3, ki3);
+    }
+    {   // a search cut down to every k-th seed, which is what a very large chip or a very long circuit gets. QFT-6 on a
+        // 2x3 chip: the placements from its six qubits need 12, 17, 12, 10, 13 and 10 SWAPs (qubit 1 is the centre) and
+        // the identity 13, so every second seed (0, 2, 4) gives 12, every third (0, 3) gives 10, and seed 0 alone 12
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const Circuit C = qft(6);
+        const auto low = lowered(C);
+        std::vector<int> identity(C.n); std::iota(identity.begin(), identity.end(), 0);
+        const long kc = from_centre(C, G), ki = compile_detail::routed_swaps(low, G, identity);
+        // the search's measure of a candidate from every qubit: six times 6^2 x 6 for the placement and 256 for each of the
+        // 39 two-qubit gates (15 controlled phases at two, three SWAPs at three) and of the centre placement's 17 SWAPs
+        const double all = compile_detail::layout_candidate_work(C.n, low, G, kc) * G.n;
+        auto cut = [&](double limit) { return compile_detail::routed_swaps(low, G, compile_detail::auto_layout(C.n, low, G, limit)); };
+        const long full = cut(all), second = cut(all / 1.5), third = cut(all / 2.5), one = cut(0);
+        std::printf("  QFT-6 on a 2x3 chip: %ld SWAPs (centre alone %ld, identity %ld); every second seed %ld, every third %ld, one seed %ld\n", full, kc, ki, second, third, one);
+        CHECK(compile(C, G).n_swaps == full && full == 10 && kc == 17 && ki == 13 && all == 87312 && second == 12 && third == 10 && one == 12,
+              "QFT-6 on a 2x3 chip: %ld SWAPs, centre alone %ld, identity %ld, every second seed %ld, every third %ld, one seed %ld; %.0f steps, 87312 expected", full, kc, ki, second,
+              third, one, all);
+        // the placements from qubits 3 and 5 both need 10: the first of them is taken
+        CHECK(compile(C, G).layout_initial == compile_detail::greedy_layout(C.n, low, G, 3), "QFT-6 on a 2x3 chip: not the first of the placements with the fewest SWAPs");
+        // a layout that is asked for is not searched: the centre placement, the default before the search, as a manual one and the identity as "trivial"
+        CompileOptions manual, trivial; manual.layout = "manual"; trivial.layout = "trivial";
+        manual.manual_layout = compile_detail::greedy_layout(C.n, low, G, compile_detail::chip_centre(G));
+        const auto Pm = compile(C, G, manual), Pt = compile(C, G, trivial);
+        CHECK(Pm.n_swaps == kc && Pm.layout_initial == manual.manual_layout && Pt.n_swaps == ki && Pt.layout_initial == identity,
+              "QFT-6 on a 2x3 chip: %d SWAPs with the centre placement as a manual layout (%ld), %d with the trivial one (%ld)", Pm.n_swaps, kc, Pt.n_swaps, ki);
+    }
+    {   // a chip in two pieces, a line of three and a line of four: a circuit that fits one piece compiles. The centre
+        // placement alone and the identity both put it across the gap, where compile() throws, as it still does for a
+        // circuit that fits neither piece.
+        const auto G = graph_of(7, {{0, 1}, {1, 2}, {3, 4}, {4, 5}, {5, 6}});
+        int k4 = -1; bool on_the_four = false; long kc = -2, ki = -2;
+        try {
+            const auto P = compile(ghz(4), G);
+            k4 = P.n_swaps; on_the_four = std::all_of(P.layout_initial.begin(), P.layout_initial.end(), [](int q) { return q >= 3; });
+            kc = from_centre(ghz(4), G); ki = compile_detail::routed_swaps(lowered(ghz(4)), G, {0, 1, 2, 3});
+        } catch (const std::runtime_error&) {}
+        bool threw = false;
+        try { (void)compile(ghz(5), G); } catch (const std::runtime_error&) { threw = true; }
+        CHECK(k4 == 0 && on_the_four && kc == -1 && ki == -1 && threw,
+              "chip in two pieces: GHZ-4 with %d SWAPs (-1: refused), on the line of four: %d; centre alone %ld, identity %ld (-1: not routable); GHZ-5 refused: %d", k4,
+              int(on_the_four), kc, ki, int(threw));
+        // a placement on a piece too small for the circuit does not displace one that routes: three qubits that all interact,
+        // on a line of four with a pair beside it
+        const auto H = graph_of(6, {{0, 1}, {1, 2}, {2, 3}, {4, 5}});
+        Circuit T; T.n = 3; T.cx(0, 1); T.cx(1, 2); T.cx(0, 2); T.measure_all();
+        int k3 = -1;
+        try { k3 = compile(T, H).n_swaps; } catch (const std::runtime_error&) {}
+        CHECK(k3 == 1, "three qubits on a line of four beside a pair: %d SWAPs, 1 expected (-1: refused)", k3);
+    }
+    {   // The work limit thins out the seeds, and on a chip in pieces the ones that are left can all lie where the circuit does
+        // not fit. Then the others are tried up to the first that routes. A star of four qubits (0 to 3) and a line of six,
+        // GHZ-5: the centre is qubit 0, and neither its placement nor the identity can be routed.
+        const auto G = graph_of(10, {{0, 1}, {0, 2}, {0, 3}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}});
+        const auto low = lowered(ghz(5));
+        const double all = compile_detail::layout_candidate_work(5, low, G, -1) * G.n;
+        auto from = [&](int seed) { return compile_detail::greedy_layout(5, low, G, seed); };
+        auto swaps = [&](const std::vector<int>& l2p) { return compile_detail::routed_swaps(low, G, l2p); };
+        const auto best = compile_detail::auto_layout(5, low, G), first = compile_detail::auto_layout(5, low, G, 1.0),
+                   fifth = compile_detail::auto_layout(5, low, G, all / 4.5);
+        CHECK(compile_detail::chip_centre(G) == 0 && swaps(from(0)) == -1 && swaps(from(3)) == -1 && swaps({0, 1, 2, 3, 4}) == -1 && swaps(from(4)) == 3,
+              "star of four and line of six, GHZ-5: centre %d, SWAPs from it %ld, from qubit 3 %ld, from qubit 4 %ld", compile_detail::chip_centre(G), swaps(from(0)),
+              swaps(from(3)), swaps(from(4)));
+        CHECK(swaps(best) == 0 && best == from(7) && first == from(4) && fifth == from(5),
+              "star of four and line of six, GHZ-5: %ld SWAPs from all seeds, %ld with qubit 0 as the only seed, %ld with qubits 0 and 5 (-1: not routable)", swaps(best),
+              swaps(first), swaps(fifth));
+        // where no placement can be routed, the one from the centre is returned and compile() throws
+        bool threw = false;
+        try { (void)compile(ghz(7), G); } catch (const std::runtime_error&) { threw = true; }
+        const auto low7 = lowered(ghz(7));
+        CHECK(threw && compile_detail::auto_layout(7, low7, G, 1.0) == compile_detail::greedy_layout(7, low7, G, 0), "GHZ-7 on a star of four and a line of six: refused %d", int(threw));
+        // the same with the default limit: the 48 odd ones of 96 qubits are a line, 47 even ones another, qubit 94 is alone.
+        // A chain of 48 qubits, run 2,000 times, reaches the limit; every second qubit is a seed, and none of these routes.
+        std::set<std::pair<int, int>> pairs;
+        for (int q = 0; q + 2 < 96; ++q) if (q != 92) pairs.insert({q, q + 2});
+        const auto L = graph_of(96, pairs);
+        Circuit C; C.n = 48;
+        for (int k = 0; k < 2000; ++k) for (int q = 0; q + 1 < C.n; ++q) C.cx(q, q + 1);
+        const auto long_low = lowered(C);
+        const long k = compile_detail::routed_swaps(long_low, L, compile_detail::auto_layout(C.n, long_low, L));
+        const double work = compile_detail::layout_candidate_work(C.n, long_low, L, -1) * L.n;
+        CHECK(work > 2e9 && work < 4e9 && k >= 0, "a chain of 48 on the odd ones of 96 qubits: %ld SWAPs (-1: not routable), work of all seeds %.3g", k, work);
+    }
+    {   // Gates on one qubit change neither the placement nor the SWAP count. The search reads only what interactions() keeps
+        // of a circuit, and that is the same with a thousand of them on every qubit.
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const auto Q = qft(6);
+        Circuit padded; padded.n = 6; padded.nclbits = Q.nclbits;
+        for (int k = 0; k < 1000; ++k) for (int q = 0; q < 6; ++q) padded.u(q, gates::RX(0.1 + q));
+        for (const auto& g : Q.gates) { padded.gates.push_back(g); if (g.op != Op::MEASURE) padded.h(g.q[0]); }
+        const auto low = lowered(Q), padded_low = lowered(padded);
+        const auto I = compile_detail::interactions(6, low), J = compile_detail::interactions(6, padded_low);
+        long two = 0; double weight = 0;
+        for (const auto& g : low) two += g.q.size() == 2;
+        for (const double t : I.tot) weight += t;
+        CHECK(padded_low.size() > low.size() + 6000 && I.n2q == two && long(I.pairs.size()) == two && weight == 2.0 * double(two) && J.pairs == I.pairs && J.w == I.w && J.tot == I.tot,
+              "QFT-6 with %zu gates, padded with %zu: the search keeps %zu and %zu pairs, %ld two-qubit gates", low.size(), padded_low.size(), I.pairs.size(), J.pairs.size(), two);
+        const auto P = compile(Q, G), R = compile(padded, G);
+        CHECK(P.n_swaps == 10 && R.n_swaps == 10 && R.layout_initial == P.layout_initial, "QFT-6 on a 2x3 chip: %d SWAPs, padded %d", P.n_swaps, R.n_swaps);
+    }
+    {   // a dead coupler: a fixed coupling without capacitance connects nothing. A line of five with a sixth qubit beside the
+        // middle one, the last coupler of the line dead: in the order of the line GHZ-5 needs no SWAP but a CZ that never
+        // ends. On a 2x3 chip the rest of the capacitance network leaves the pair a stray coupling, a CZ of 2 ms.
+        auto line = small_chip(1, 6), grid = small_chip(2, 3), cut = small_chip(1, 5);
+        for (auto& c : line.couplings) {
+            if (std::min(c.a, c.b) == 4) { c.a = 2; c.b = 5; }
+            if (std::min(c.a, c.b) == 3) c.C_fF = 0;
+        }
+        for (auto& c : grid.couplings) if (std::min(c.a, c.b) == 1 && std::max(c.a, c.b) == 2) c.C_fF = 0;
+        for (auto& c : cut.couplings) if (std::min(c.a, c.b) == 1) c.C_fF = 0;
+        for (const auto& [D, a, b] : {std::tuple{&line, 3, 4}, std::tuple{&grid, 1, 2}}) {
+            const auto R = analyze(*D);
+            const auto G = chip_graph(*D, R);
+            const auto P = compile(ghz(5), G);
+            int across = 0;
+            for (const auto& m : P.moments) for (const auto& g : m.ops) across += g.op == Op::CZ && std::min(g.q[0], g.q[1]) == a && std::max(g.q[0], g.q[1]) == b;
+            CHECK(!G.adjacent(a, b) && G.t_cz_ns.size() + 1 == D->couplings.size() && across == 0 && P.duration_ns < 1000 && R.mean_err_2q < 0.01,
+                  "dead coupler Q%d-Q%d of %zu: %zu connections, GHZ-5 with %d SWAPs in %.4g ns, %d CZ across it; mean e_2q %.2g", a, b, D->couplings.size(), G.t_cz_ns.size(),
+                  P.n_swaps, P.duration_ns, across, R.mean_err_2q);
+        }
+        const auto Rc = analyze(cut);
+        bool threw = false, warned = false;
+        try { (void)compile(ghz(5), chip_graph(cut, Rc)); } catch (const std::runtime_error&) { threw = true; }
+        for (const auto& w : Rc.warnings) warned = warned || w.find("pair Q1-Q2: coupling without capacitance") == 0;
+        CHECK(threw && warned, "a line of five with a dead coupler in the middle: GHZ-5 refused: %d, named in the warnings: %d", int(threw), int(warned));
+    }
+    {   // the default work limit leaves every qubit of the largest preset's lattice as a seed: a GHZ state across the 97
+        // qubits of a distance-7 patch
+        const auto S = rotated_surface_code(7);
+        std::set<std::pair<int, int>> pairs;
+        for (const auto& st : S.stabs) for (int k : st.support) { const int q = S.data[std::size_t(k)].qubit; pairs.insert({std::min(st.qubit, q), std::max(st.qubit, q)}); }
+        const auto G = graph_of(S.n_qubits(), pairs);
+        const long kc = from_centre(ghz(G.n), G); const int k = compile(ghz(G.n), G).n_swaps;
+        std::printf("  GHZ-%d on a distance-7 patch: %d SWAPs (centre alone %ld)\n", G.n, k, kc);
+        CHECK(G.n == 97 && k == 11 && kc == 19, "GHZ-%d on a distance-7 patch: %d SWAPs, centre alone %ld", G.n, k, kc);
     }
 }
 
@@ -532,17 +741,16 @@ measure q -> c;
         pair.measure(1, 1);
         const auto bell = simulate_logical(pair);
         CHECK(std::abs(std::norm(bell.amps()[0]) - 0.5) < 1e-12 && std::abs(std::norm(bell.amps()[3]) - 0.5) < 1e-12, "a Bell pair after resets, with barriers between its measurements: %.3f, %.3f", std::norm(bell.amps()[0]), std::norm(bell.amps()[3]));
-        // run() counts the outcomes of at most 64 classical bits: the highest one is right, one more is refused
+        // run() counts the outcomes of any number of classical bits: the highest one of 64 and of 65
         const auto nm = noise_model(D, analyze(D));
         const auto outcome = [&](int bits, const std::string& more = "") {   // with more after the measurement of the last bit
             RunOptions o; o.noisy = false; o.trajectories = 1;
             const auto R1 = run(compile(parse_qasm("qreg q[1]; creg c[" + std::to_string(bits) + "]; x q[0]; measure q[0] -> c[" + std::to_string(bits - 1) + "];" + more), G), nm, o);
             return R1.counts.size() == 1 ? R1.counts.begin()->first : std::string("?");
         };
-        const auto over = refusal([&] { (void)outcome(65); });
-        const std::string last = outcome(64), both = outcome(64, "measure q[0] -> c[0];");   // the second circuit measures in mid-circuit
-        CHECK(last == "1" + std::string(63, '0') && both == "1" + std::string(62, '0') + "1" && over.find("at most 64 classical bits, the circuit has 65") != std::string::npos,
-              "64 bits: %s and %s; 65 bits: '%s'", last.c_str(), both.c_str(), over.c_str());
+        const std::string last = outcome(64), next = outcome(65), both = outcome(65, "measure q[0] -> c[0];");   // the third circuit measures in mid-circuit
+        CHECK(last == "1" + std::string(63, '0') && next == "1" + std::string(64, '0') && both == "1" + std::string(63, '0') + "1",
+              "64 bits: %s, 65 bits: %s and %s", last.c_str(), next.c_str(), both.c_str());
         // more qubits than a statevector takes, and an edge that is not in the circuit
         Compiled P29; P29.n_phys = 3; P29.layout_final = {0, 1, 2}; P29.active.assign(29, 0);
         const auto wide = refusal([] { (void)simulate_logical(ghz(29)); });
@@ -740,6 +948,47 @@ static void test_xeb() {
         }
         std::printf("  %2d cycles (avg of %d circuits): state fidelity %.4f   normalised XEB %.4f\n", cycles, inst, F, X);
     }
+    // (c) the most likely outcome run() names. Of equally likely ones it is the first as a bit string, whatever the hash map
+    // of the ideal distribution lists first; one that is more likely by more than one part in 1e9 is named.
+    {
+        RunOptions o; o.trajectories = 20; o.shots_per_traj = 50;
+        Circuit H3; H3.n = 3; for (int q = 0; q < 3; ++q) H3.h(q);
+        Circuit bells; bells.n = 4; for (int q : {0, 2}) { bells.h(q); bells.cx(q, q + 1); }
+        Circuit above; above.n = 1; above.u(0, gates::RY(PI / 2 + 1e-6));   // P(1) - P(0) = 1e-6
+        Circuit within; within.n = 1; within.u(0, gates::RY(PI / 2 + 1e-10));
+        Circuit one; one.n = 2; one.u(1, gates::X());
+        for (Circuit* C : {&H3, &bells, &above, &within, &one}) C->measure_all();
+        const std::vector<std::pair<Circuit, std::string>> cases = {{ghz(2), "00"}, {ghz(3), "000"}, {ghz(4), "0000"}, {ghz(5), "00000"}, {H3, "000"}, {bells, "0000"},
+                                                                   {above, "1"}, {within, "0"}, {one, "10"}};
+        std::string wrong;
+        for (const auto& [C, expected] : cases) {
+            const auto r = run(compile(C, G), nm, o);
+            const auto it = r.counts.find(expected);
+            const double seen = it == r.counts.end() ? 0.0 : double(it->second) / double(r.shots);
+            if (r.ideal_top != expected || r.p_ideal_top != seen || r.shots != 1000) wrong += " " + r.ideal_top + " for " + expected;
+        }
+        CHECK(wrong.empty(), "named as the most likely outcome:%s", wrong.c_str());
+    }
+#ifdef _OPENMP
+    // (d) the counts do not depend on the number of threads, also with more than 64. run() used to keep them in 64 maps, and
+    // two threads that shared one lost shots, crashed or hung in about one run of six on four cores. Left out where the
+    // caller asks for one thread (OMP_NUM_THREADS=1), as the coverage job does because its counters slow many threads down.
+    if (const int threads = omp_get_max_threads(); threads > 1) {
+        const auto P = compile(ghz(5), G);
+        RunOptions o; o.trajectories = 200; o.shots_per_traj = 8000;
+        omp_set_num_threads(1);
+        const auto one = run(P, nm, o);
+        omp_set_num_threads(160);
+        int differ = 0; long fewest = one.shots;
+        for (int k = 0; k < 20; ++k) {
+            const auto many = run(P, nm, o);
+            differ += many.counts != one.counts || many.shots != one.shots || many.xeb != one.xeb || many.fidelity != one.fidelity;
+            fewest = std::min(fewest, many.shots);
+        }
+        omp_set_num_threads(threads);
+        CHECK(one.shots == 1600000 && differ == 0, "160 threads: %d of 20 runs differ from the run with one thread, %ld to %ld shots", differ, fewest, one.shots);
+    }
+#endif
 }
 
 static void test_dynamic_circuits() {
@@ -765,6 +1014,160 @@ static void test_dynamic_circuits() {
     const double p1 = double(r2.counts.count("1") ? r2.counts.at("1") : 0) / r2.shots, sem = std::sqrt(0.05 * 0.95 / r2.shots);
     std::printf("  reset error: measured %.4f, expected %.4f +- %.4f\n", p1, 0.05, sem);
     CHECK(std::abs(p1 - 0.05) < 4 * sem, "reset error rate");
+    CHECK(r.dynamic && r.ideal_top.empty() && r.p_ideal_top == 0 && std::isnan(r.fidelity) && std::isnan(r.xeb) && std::isnan(r.xeb_ideal),
+          "no ideal outcome, fidelity or XEB for a circuit that resets a qubit and uses it again");
+
+    // What the classical bits hold in the end, without noise: a bit keeps the last measurement written to it in the order
+    // of the circuit. All outcomes of a line are equally likely, and the first is what run() calls the ideal one.
+    const auto load = [&](const std::string& body) { return compile(parse_qasm("OPENQASM 2.0; " + body), G); };
+    const std::string zeros(64, '0');
+    struct Case { const char* what; std::string qasm; std::vector<std::string> bits; bool dynamic; };
+    const std::vector<Case> cases = {
+        {"final measurements", "qreg q[2]; creg c[2]; x q[0]; measure q -> c;", {"01"}, false},
+        {"final measurements of a Bell pair", "qreg q[2]; creg c[2]; h q[0]; cx q[0],q[1]; measure q -> c;", {"00", "11"}, false},
+        {"three equal qubits", "qreg q[3]; creg c[3]; h q; measure q -> c;", {"000", "001", "010", "011", "100", "101", "110", "111"}, false},
+        {"some bits written, not in order", "qreg q[3]; creg c[5]; x q[0]; h q[2]; measure q[0] -> c[3]; measure q[2] -> c[0];", {"01000", "01001"}, false},
+        {"two different qubits, bits crossed", "qreg q[2]; creg c[2]; x q[0]; h q[1]; cx q[1],q[0]; measure q[0] -> c[1]; measure q[1] -> c[0];", {"01", "10"}, false},
+        {"a bit written twice, last a 0", "qreg q[2]; creg c[1]; x q[0]; measure q[0] -> c[0]; measure q[1] -> c[0];", {"0"}, false},
+        {"a bit written twice, last a 1", "qreg q[2]; creg c[1]; x q[0]; measure q[1] -> c[0]; measure q[0] -> c[0];", {"1"}, false},
+        {"70 classical bits", "qreg q[2]; creg c[70]; x q[0]; measure q[0] -> c[69]; measure q[1] -> c[5];", {"100000" + zeros}, false},
+        {"70 classical bits, qubit used again", "qreg q[2]; creg c[70]; x q[0]; measure q[0] -> c[69]; reset q[0]; measure q[0] -> c[5];", {"100000" + zeros}, true},
+        {"a bit written twice by one qubit", "qreg q[1]; creg c[1]; x q[0]; measure q[0] -> c[0]; reset q[0]; measure q[0] -> c[0];", {"0"}, true},
+        // the last measurement runs first: q[1] is free from the start, q[0] has a pulse before its measurement
+        {"a bit written twice, last one earlier in time", "qreg q[2]; creg c[1]; x q[0]; measure q[0] -> c[0]; measure q[1] -> c[0]; reset q[0];", {"0"}, true},
+        // without the first measurement the two h would undo each other
+        {"an earlier measurement still acts on its qubit", "qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[0];", {"0", "1"}, true},
+    };
+    for (const auto& k : cases) {
+        const auto Pk = load(k.qasm);
+        RunOptions ok; ok.trajectories = 300; ok.shots_per_traj = 300; ok.noisy = false;
+        const auto rk = run(Pk, nm, ok);
+        std::vector<std::string> counted, recorded;
+        for (const auto& kv : rk.counts) counted.push_back(kv.first);
+        std::set<std::string> seen;
+        for (const auto& rec : run_records(Pk, nm, 300, 7, false)) seen.insert(emu_detail::record_to_bits(rec, Pk.nclbits));
+        recorded.assign(seen.begin(), seen.end());
+        CHECK(Pk.dynamic == k.dynamic && rk.dynamic == k.dynamic, "%s: dynamic %d", k.what, int(Pk.dynamic));
+        CHECK(counted == k.bits, "run(), %s: %zu outcomes, first %s", k.what, counted.size(), counted.empty() ? "-" : counted[0].c_str());
+        CHECK(recorded == k.bits, "run_records(), %s: %zu outcomes, first %s", k.what, recorded.size(), recorded.empty() ? "-" : recorded[0].c_str());
+        CHECK(rk.ideal_top == (k.dynamic ? "" : k.bits[0]), "%s: ideal outcome '%s'", k.what, rk.ideal_top.c_str());
+        // 2^m times the sum over the ideal distribution squared, less one: m counts the bits that are written
+        if (!k.dynamic) {
+            const double m = double(Pk.measures.size()), want = std::pow(2.0, m) / double(k.bits.size()) - 1;
+            CHECK(std::abs(rk.xeb_ideal - want) < 1e-9, "%s: ideal XEB %.6f, expected %.6f", k.what, rk.xeb_ideal, want);
+        }
+    }
+    {   // outcomes that are not equally likely: P(1) = p = sin^2(0.9) = 0.614
+        RunOptions ou; ou.noisy = false;
+        const auto ru = run(load("qreg q[1]; creg c[1]; ry(1.8) q[0]; measure q[0] -> c[0];"), nm, ou);
+        const double p = std::pow(std::sin(0.9), 2), want = 2 * (p * p + (1 - p) * (1 - p)) - 1;
+        CHECK(ru.ideal_top == "1" && std::abs(ru.xeb_ideal - want) < 1e-9, "ideal outcome '%s', ideal XEB %.6f, expected '1' and %.6f", ru.ideal_top.c_str(), ru.xeb_ideal, want);
+    }
+    {   // one recorded measurement per classical bit, in the order of the circuit: the random draws of the readout errors follow it
+        std::vector<int> bits;
+        for (const auto& m : load("qreg q[3]; creg c[2]; measure q[0] -> c[1]; measure q[1] -> c[1]; measure q[2] -> c[0];").measures) bits.push_back(m.second);
+        CHECK(bits == (std::vector<int>{1, 0}), "%zu recorded measurements", bits.size());
+    }
+    {   // a qubit is measured where the routing has left it: with q[0] at the end of the line one of the two CX needs a SWAP
+        CompileOptions line; line.layout = "manual"; line.manual_layout = {0, 1, 2};
+        for (const char* end : {"", " reset q;"}) {
+            const auto Ps = compile(parse_qasm(std::string("OPENQASM 2.0; qreg q[3]; creg c[3]; cx q[0],q[1]; cx q[0],q[2]; x q[1]; measure q -> c;") + end), G, line);
+            RunOptions os; os.trajectories = 5; os.shots_per_traj = 5; os.noisy = false;
+            const auto rs = run(Ps, nm, os);
+            CHECK(Ps.n_swaps == 1 && rs.counts.size() == 1 && rs.counts.begin()->first == "010" && emu_detail::record_to_bits(run_records(Ps, nm, 1, 1, false)[0], 3) == "010",
+                  "after %d SWAPs%s: %s", Ps.n_swaps, end, rs.counts.begin()->first.c_str());
+        }
+    }
+    {   // the assignment error acts once on each recorded measurement, final ones included, unless readout noise is off
+        auto flip = nm; flip.only("readout");
+        std::fill(flip.ro01.begin(), flip.ro01.end(), 1.0); std::fill(flip.ro10.begin(), flip.ro10.end(), 1.0);
+        for (const char* q : {"qreg q[2]; creg c[2]; x q[0]; measure q -> c;", "qreg q[2]; creg c[2]; x q[0]; measure q -> c; reset q[0];",
+                              "qreg q[2]; creg c[2]; x q[0]; measure q[1] -> c[0]; measure q -> c;"}) {
+            const auto Pf = load(q);
+            RunOptions of; of.trajectories = 20;
+            const auto rf = run(Pf, flip, of);
+            int wrong = 0;
+            for (const auto& rec : run_records(Pf, flip, 20, 3)) wrong += emu_detail::record_to_bits(rec, 2) != "10";
+            CHECK(rf.counts.size() == 1 && rf.counts.begin()->first == "10" && wrong == 0, "every measurement reported inverted: %s, %d records wrong",
+                  rf.counts.begin()->first.c_str(), wrong);
+            auto quiet = flip; quiet.readout = false;
+            const auto rq = run(Pf, quiet, of);
+            CHECK(rq.counts.size() == 1 && rq.counts.begin()->first == "01" && emu_detail::record_to_bits(run_records(Pf, quiet, 1, 3)[0], 2) == "01", "readout noise off: %s",
+                  rq.counts.begin()->first.c_str());
+        }
+        // the error is that of the physical qubit, for the outcome it has: here only a 1 on Q2 is read wrongly
+        std::fill(flip.ro01.begin(), flip.ro01.end(), 0.0); std::fill(flip.ro10.begin(), flip.ro10.end(), 0.0);
+        flip.ro10[2] = 1;
+        CompileOptions on2; on2.layout = "manual"; on2.manual_layout = {2, 1};
+        for (const char* end : {"", " reset q;"}) {
+            const auto Pf = compile(parse_qasm(std::string("OPENQASM 2.0; qreg q[2]; creg c[2]; x q; measure q -> c;") + end), G, on2);
+            RunOptions of; of.trajectories = 5;
+            const auto rf = run(Pf, flip, of);
+            CHECK(rf.counts.size() == 1 && rf.counts.begin()->first == "10" && emu_detail::record_to_bits(run_records(Pf, flip, 1, 3)[0], 2) == "10", "a 1 on Q2 reads 0%s: %s",
+                  end, rf.counts.begin()->first.c_str());
+        }
+    }
+    {   // the probability of the ideal outcome is its share of the counts
+        const auto Pt = load("qreg q[2]; creg c[4]; h q[0]; cx q[0],q[1]; measure q[0] -> c[3]; measure q[1] -> c[1];");
+        const auto rt = run(Pt, nm, RunOptions{});
+        const long top = rt.counts.count("0000") ? rt.counts.at("0000") : 0;
+        CHECK(rt.ideal_top == "0000" && top > 0 && rt.p_ideal_top == double(top) / rt.shots, "P(%s) = %.4f, counted %ld of %ld", rt.ideal_top.c_str(), rt.p_ideal_top, top, rt.shots);
+    }
+    {   // Pauli frames: a measurement that is not recorded gets a classical bit of its own, after those of the circuit
+        const auto Pf = load("qreg q[1]; creg c[1]; x q[0]; measure q[0] -> c[0]; reset q[0]; measure q[0] -> c[0]; reset q[0]; measure q[0] -> c[0];");
+        const auto F = build_frame_program(Pf, nm);
+        std::vector<int> bits;
+        for (const auto& m : F.moments) for (const auto& op : m.ops) if (op.op == Op::MEASURE) bits.push_back(op.cbit);
+        CHECK(Pf.nclbits == 1 && F.nclbits == 3 && bits == (std::vector<int>{1, 2, 0}), "frame program: %d classical bits, %zu measurements", F.nclbits, bits.size());
+    }
+
+    // Functions that compare with the one ideal final state refuse a circuit that resets a qubit or uses one again
+    const auto refused = [](const std::function<void()>& f) { try { f(); } catch (const std::runtime_error&) { return true; } return false; };
+    CHECK(refused([&] { run_density_fidelity(P, nm); }), "run_density_fidelity of a circuit that resets a qubit and uses it again");
+    {   // an error in a trajectory reaches the caller, here for an operation that the emulator does not know
+        auto Pb = load("qreg q[1]; creg c[1]; reset q[0]; h q[0]; measure q[0] -> c[0];");
+        Pb.moments[0].ops[0].op = Op::U;
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 4, 1); }) && refused([&] { run_ghz_fidelity(Pb, nm, {0}); }),
+              "run(), run_records() or run_ghz_fidelity() accepts a program with an operation that is not native");
+    }
+    {   // a barrier does not use a measured qubit again (by hand: parse_qasm keeps no qubits with a barrier)
+        Circuit late; late.n = 2; late.h(0); late.measure(0, 0); late.gates.push_back({Op::BARRIER, {0, 1}, {}, 0, -1, "barrier"}); late.measure(1, 1);
+        CHECK(!compile(late, G).dynamic, "a barrier after a measurement counts as a use of the qubit");
+    }
+
+    // A measurement into a classical bit that does not exist is refused, in a circuit and in a program changed by hand
+    for (int c : {-1, 1}) {
+        Circuit out; out.n = 1; out.nclbits = 1; out.gates.push_back({Op::MEASURE, {0}, {}, 0, c, "measure"});
+        CHECK(refused([&] { compile(out, G); }), "compile() accepts a measurement into classical bit %d of 1", c);
+    }
+    for (const char* q : {"measure q[0] -> c[0];", "measure q[0] -> c[0]; reset q[0];"}) {
+        auto Pb = load(std::string("qreg q[1]; creg c[1]; ") + q);
+        Pb.nclbits = 0;
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 1, 1); }) && refused([&] { build_frame_program(Pb, nm); }),
+              "a program without classical bits runs '%s'", q);
+    }
+    {
+        auto Pb = load("qreg q[1]; creg c[1]; measure q[0] -> c[0];");
+        Pb.measures[0].second = -1;
+        CHECK(refused([&] { run(Pb, nm, RunOptions{}); }) && refused([&] { run_records(Pb, nm, 1, 1); }), "a final measurement into classical bit -1");
+    }
+
+    // GHZ fidelity without noise: no gate errors and a start in |000>, whatever the model says about thermal excitation
+    const auto P3 = compile(ghz(3), G);
+    RunOptions o3; o3.trajectories = 400; o3.shots_per_traj = 25;
+    const double noisy = run_ghz_fidelity(P3, nm, {0, 1, 2}, o3).fidelity;
+    long counted = 0;
+    const auto r3 = run(P3, nm, o3);
+    for (const auto& kv : r3.counts) counted += kv.second;
+    CHECK(r3.shots == 10000 && counted == 10000, "400 trajectories of 25 shots: %ld shots, %ld counted", r3.shots, counted);
+    o3.noisy = false;
+    auto hot = nm; std::fill(hot.P1_init.begin(), hot.P1_init.end(), 1.0);
+    const double ideal = run_ghz_fidelity(P3, hot, {0, 1, 2}, o3).fidelity;
+    CHECK(noisy < 0.999 && std::abs(ideal - 1) < 1e-9, "GHZ-3 fidelity %.6f with noise, %.9f without", noisy, ideal);
+    // |+> or |-> after a measurement, each with probability 1/2: every trajectory has fidelity 1, their average 1/2 (the
+    // mean of 400 signs is within 4 standard deviations of 0)
+    const double mixed = run_ghz_fidelity(load("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; h q[0];"), nm, {0}, o3).fidelity;
+    CHECK(std::abs(mixed - 0.5) < 0.5 * 4 / 20, "fidelity %.4f of an equal mixture of |+> and |->, expected 0.5", mixed);
 }
 
 static void test_surface_geometry() {
@@ -1942,7 +2345,38 @@ static void test_fault_enumeration() {
     std::puts("[faults] sparse and linear-time single-fault enumeration against the reference, fault by fault");
     long total = 0, differ = 0, differ_direct = 0; double t_ref = 0, t_direct = 0, t_fast = 0;
     auto same = [](const FaultSignature& a, const FaultSignature& b) {
-        return a.dets == b.dets && a.obs == b.obs && a.p == b.p && a.moment == b.moment && a.what == b.what;
+        return a.dets == b.dets && a.obs == b.obs && a.p == b.p && a.moment == b.moment && a.what == b.what && a.channel == b.channel;
+    };
+    // The numbers of the noise channels, from the program: one for each place with a chance of an error. The outcomes of a
+    // channel exclude each other and are 1, 3 or 15 Paulis closed under multiplication, so any two of them make a third.
+    // Two channels under one number are not closed; one channel under two numbers is one too many.
+    long channels = 0, channels_wrong = 0;
+    auto check_channels = [&](const FrameProgram& F, const std::vector<FaultSignature>& faults) {
+        long places = 0;
+        for (const auto& fm : F.moments) {
+            for (const auto& o : fm.ops) places += (o.op == Op::MEASURE || o.op == Op::RESET) && o.p > 0;
+            if (F.p1 > 0) places += long(fm.ctrl1.size());
+            for (const auto& c : fm.ctrl2) places += c.p > 0;
+            if (F.dqlr_err > 0) places += long(fm.dqlr.size());
+            for (const auto& t : fm.zz) places += t.pa + t.pb + t.pab > 0;
+            for (const auto& q : fm.deco) places += q.px + q.py + q.pz > 0;
+        }
+        std::map<int, std::vector<const FaultSignature*>> outcomes;
+        for (const auto& s : faults) outcomes[s.channel].push_back(&s);
+        channels += long(outcomes.size()); channels_wrong += std::abs(long(outcomes.size()) - places) + long(outcomes.count(-1));
+        for (const auto& c : outcomes) {
+            const auto& v = c.second;
+            bool ok = v.size() == 1 || v.size() == 3 || v.size() == 15;
+            for (std::size_t i = 0; ok && i < v.size(); ++i)
+                for (std::size_t j = 0; j < i; ++j) {
+                    std::vector<int> dets;
+                    std::set_symmetric_difference(v[i]->dets.begin(), v[i]->dets.end(), v[j]->dets.begin(), v[j]->dets.end(), std::back_inserter(dets));
+                    bool third = false;
+                    for (std::size_t k = 0; k < v.size(); ++k) third = third || (k != i && k != j && v[k]->dets == dets && v[k]->obs == (v[i]->obs != v[j]->obs));
+                    ok = ok && third && v[i]->moment == v[j]->moment && v[i]->what == v[j]->what;
+                }
+            channels_wrong += !ok;
+        }
     };
     auto compare_frame = [&](const FrameProgram& F, const MemoryExperiment& E) {
         const auto t0 = std::chrono::steady_clock::now();
@@ -1954,6 +2388,7 @@ static void test_fault_enumeration() {
         const auto t3 = std::chrono::steady_clock::now();
         t_ref += std::chrono::duration<double>(t1 - t0).count(); t_direct += std::chrono::duration<double>(t2 - t1).count();
         t_fast += std::chrono::duration<double>(t3 - t2).count();
+        check_channels(F, c);
         if (a.size() != b.size() || a.size() != c.size()) { differ += long(std::max(a.size(), c.size())); return; }
         for (std::size_t i = 0; i < a.size(); ++i) {
             ++total;
@@ -1993,6 +2428,7 @@ static void test_fault_enumeration() {
     std::printf("  time slices of a 6-round d=3 memory: %zu with equal CZ durations, %zu with unequal ones\n", slices_equal, slices_unequal);
     CHECK(total > 100000 && differ == 0, "linear-time fault enumeration differs from the reference on %ld of %ld faults", differ, total);
     CHECK(differ_direct == 0, "sparse fault enumeration differs from the reference on %ld of %ld faults", differ_direct, total);
+    CHECK(channels > 10000 && channels_wrong == 0, "%ld of %ld noise channels are numbered wrongly", channels_wrong, channels);
     CHECK(2 * slices_unequal > 3 * slices_equal, "the unequal-duration case does not exercise the many-slice regime (%zu vs %zu slices)", slices_unequal, slices_equal);
     // scaling: the work per fault (time slices processed, a deterministic count) must not grow with the number of
     // rounds (d = 5, 10 against 40 rounds); for the sparse version it grows about 4x. Wall-clock time is printed only.
@@ -2530,6 +2966,105 @@ static void test_characterisation() {
     bool threw = false;
     try { characterisation_from_json(Json::parse("{\"schema\": \"something.else\"}")); } catch (const std::exception&) { threw = true; }
     CHECK(threw, "a file with the wrong schema must be rejected");
+    // (d) the reports of model_from_measurement and synthesize_characterisation describe one chip: T2 and the gate errors
+    //     follow a changed value, and the summary is that of the entries
+    auto rel = [](double a, double b) { return a == b ? 0.0 : std::abs(a - b) / std::max(std::abs(a), std::abs(b)); };
+    auto summary_error = [&](const ChipReport& Q) {
+        double t1 = 0, t2 = 0, e1 = 0, e2q = 0, zz = 0; int n2 = 0;
+        for (const auto& q : Q.q) { t1 += q.T1_us; t2 += q.T2_us; e1 += q.err_1q; }
+        for (const auto& p : Q.pairs) { zz = std::max(zz, std::abs(p.zz_idle_kHz)); if (p.designed) { e2q += p.err_2q; ++n2; } }
+        const double n = double(Q.q.size());
+        return std::max({rel(Q.mean_T1_us, t1 / n), rel(Q.mean_T2_us, t2 / n), rel(Q.mean_err_1q, e1 / n), rel(Q.mean_err_2q, e2q / n2), rel(Q.max_abs_zz_kHz, zz)});
+    };
+    const auto Ra = analyze(D);
+    {   // a full data file: the summary is the measured chip's, not the design's
+        const auto Mv = model_from_measurement(D, Ra, Cv);
+        double t1 = 0, zz = 0;
+        for (const auto& q : Cv.qubits) t1 += q.T1_us / double(Cv.qubits.size());
+        for (const auto& p : Cv.pairs) zz = std::max(zz, std::abs(p.zz_kHz));
+        for (const auto& p : Ra.pairs) if (!p.designed) zz = std::max(zz, std::abs(p.zz_idle_kHz));
+        std::printf("  measured model, summary: mean T1 %.1f us (design %.1f), mean T2 %.1f (%.1f), mean e_1q %.2e (%.2e), mean e_2q %.2e (%.2e), max |ZZ| %.2f kHz (%.2f)\n",
+                    Mv.R.mean_T1_us, Ra.mean_T1_us, Mv.R.mean_T2_us, Ra.mean_T2_us, Mv.R.mean_err_1q, Ra.mean_err_1q, Mv.R.mean_err_2q, Ra.mean_err_2q,
+                    Mv.R.max_abs_zz_kHz, Ra.max_abs_zz_kHz);
+        CHECK(summary_error(Mv.R) < 1e-12 && rel(Mv.R.mean_T1_us, t1) < 1e-12 && Mv.R.max_abs_zz_kHz == zz,
+              "the measured model's summary is not its entries' (%.1e off)", summary_error(Mv.R));
+        CHECK(rel(Mv.R.mean_T1_us, Ra.mean_T1_us) > 1e-3 && rel(Mv.R.mean_T2_us, Ra.mean_T2_us) > 1e-3 && rel(Mv.R.mean_err_2q, Ra.mean_err_2q) > 1e-3,
+              "the scattered chip's summary equals the design's: nothing was compared");
+        double kept = 0;   // what was measured stands in the report as it stands in the file
+        for (std::size_t i = 0; i < Cv.qubits.size(); ++i) kept = std::max({kept, rel(Mv.R.q[i].err_1q, Cv.qubits[i].err_1q), rel(Mv.R.q[i].T2_us, Cv.qubits[i].T2e_us)});
+        for (std::size_t k = 0; k < Cv.pairs.size(); ++k) kept = std::max(kept, rel(Mv.R.pairs[k].err_2q, Cv.pairs[k].err_cz));
+        CHECK(kept == 0, "a measured gate error or T2 is changed by %.1e", kept);
+    }
+    {   // a partial file: half the T2, twice the gate times and a leakage of 1e-4 everywhere, and one gate error of each kind
+        Characterisation Cp; Cp.t_1q_ns = 2 * D.t_1q_ns;
+        for (const auto& q : Ra.q) { MeasuredQubit m; m.id = q.id; m.T2e_us = 0.5 * q.T2_us; if (Cp.qubits.empty()) m.err_1q = 1e-3; Cp.qubits.push_back(m); }
+        for (const auto& p : Ra.pairs) if (p.designed) { MeasuredPair m; m.a = p.a; m.b = p.b; m.t_cz_ns = 2 * p.t_cz_ns; m.leak_cz = 1e-4; if (Cp.pairs.empty()) m.err_cz = 5e-3; Cp.pairs.push_back(m); }
+        const auto Mp = model_from_measurement(D, Ra, Cp);
+        auto g = [&](int id) { const auto& q = Ra.q[std::size_t(D.index_of(id))]; return 0.5 / q.T1_us + 2 / q.T2_us; };   // 1/T1 + 1/T_phi with half the T2
+        const double t1 = 2 * D.t_1q_ns * 1e-3 / 3, c1 = 1e-3 - t1 * g(Ra.q[0].id);   // c1: the only measured control error of a one-qubit gate
+        double part = std::max({summary_error(Mp.R), rel(Mp.R.q[0].err_1q, 1e-3), rel(Mp.R.pairs[0].err_2q, 5e-3)});
+        for (std::size_t i = 0; i < Ra.q.size(); ++i) part = std::max({part, rel(Mp.R.q[i].T2_us, 0.5 * Ra.q[i].T2_us), rel(Mp.R.q[i].err_1q, c1 + t1 * g(Ra.q[i].id))});
+        for (std::size_t k = 1; k < Ra.pairs.size(); ++k) {
+            const auto& p = Ra.pairs[k];
+            part = std::max(part, rel(Mp.R.pairs[k].err_2q, D.err_2q_control + 1e-4 + 0.8 * p.t_cz_ns * 1e-3 * (g(p.a) + g(p.b))));
+        }
+        CHECK(part < 1e-9, "partly measured chip: an entry is %.1e off", part);
+        // a pair without a coupler has no gate error, and a design can count the flux noise of the CZ (Alpha-1 v1.0)
+        auto Re = Ra;
+        PairReport extra; extra.a = Ra.q[0].id; extra.b = Ra.q[1].id; extra.zz_idle_kHz = -7; Re.pairs.push_back(extra);
+        const auto Mx = model_from_measurement(D, Re, {});
+        CHECK(Mx.R.pairs.back().err_2q == 0 && rel(Mx.R.mean_err_2q, Ra.mean_err_2q) < 1e-12 && Mx.R.max_abs_zz_kHz == 7, "a pair without a coupler: e_2q %.1e, mean %.4e", Mx.R.pairs.back().err_2q, Mx.R.mean_err_2q);
+        const auto D1 = alpha1(3);
+        const auto R1 = analyze(D1);
+        const auto M1 = model_from_measurement(D1, R1, {});
+        CHECK(D1.cz_flux_noise && rel(M1.R.mean_err_2q, R1.mean_err_2q) < 1e-9, "Alpha-1 v1.0 without measured data: the mean e_2q moves by %.1e", rel(M1.R.mean_err_2q, R1.mean_err_2q));
+    }
+    {   // only T1 was measured. The design's own T1 changes nothing: T2 and the gate errors are formed as analyze forms them
+        Characterisation Ct;
+        for (const auto& q : Ra.q) { MeasuredQubit m; m.id = q.id; m.T1_us = q.T1_us; Ct.qubits.push_back(m); }
+        const auto Ms = model_from_measurement(D, Ra, Ct);
+        double same = summary_error(Ms.R);
+        for (std::size_t i = 0; i < Ra.q.size(); ++i) same = std::max({same, rel(Ms.R.q[i].T2_us, Ra.q[i].T2_us), rel(Ms.R.q[i].err_1q, Ra.q[i].err_1q)});
+        for (std::size_t k = 0; k < Ra.pairs.size(); ++k) same = std::max(same, rel(Ms.R.pairs[k].err_2q, Ra.pairs[k].err_2q));
+        CHECK(same < 1e-9, "the design's own T1 as the only measurement moves an entry by %.1e", same);
+        // Half of it adds 1/T1 to each decay rate: 1/(2 T1) to 1/T2, t_1q/(3 T1) to e_1q and 0.4 t_CZ (1/T1a + 1/T1b) to e_2q
+        for (auto& m : Ct.qubits) m.T1_us *= 0.5;
+        const auto Mh = model_from_measurement(D, Ra, Ct);
+        double err = summary_error(Mh.R);
+        auto g1 = [&](int id) { return 1.0 / Ra.q[std::size_t(D.index_of(id))].T1_us; };
+        for (std::size_t i = 0; i < Ra.q.size(); ++i)
+            err = std::max({err, rel(1 / Mh.R.q[i].T2_us - 1 / Ra.q[i].T2_us, 0.5 * g1(Ra.q[i].id)),
+                            rel(Mh.R.q[i].err_1q - Ra.q[i].err_1q, D.t_1q_ns * 1e-3 / 3 * g1(Ra.q[i].id))});
+        for (std::size_t k = 0; k < Ra.pairs.size(); ++k) {
+            const auto& p = Ra.pairs[k];
+            if (p.designed) err = std::max(err, rel(Mh.R.pairs[k].err_2q - p.err_2q, 0.4 * p.t_cz_ns * 1e-3 * (g1(p.a) + g1(p.b))));
+        }
+        CHECK(err < 1e-9, "half the T1 as the only measurement: T2, e_1q, e_2q or the summary is %.1e off", err);
+    }
+    {   // the virtual chip's truth report: a file without estimation noise states its entries, and a hidden dephasing of
+        // 8 us adds 1/8 to every 1/T2 of the truth and nothing to the file
+        SynthOptions st; st.seed = 5; st.est_noise = 0; st.zz_est_kHz = 0; st.rounds = {1}; st.shots = 10; st.both_bases = false;
+        ChipReport T0, Th;
+        const auto F0 = synthesize_characterisation(D, Ra, st, &T0);
+        st.hidden_dephasing_us = 8;
+        const auto Fh = synthesize_characterisation(D, Ra, st, &Th);
+        double file = 0, shift = 0;
+        for (std::size_t i = 0; i < T0.q.size(); ++i) {
+            const auto& f = F0.qubits[i]; const auto& q = T0.q[i];
+            file = std::max({file, rel(f.T1_us, q.T1_us), rel(f.T2e_us, q.T2_us), rel(f.err_1q, q.err_1q), rel(f.T2e_us, Fh.qubits[i].T2e_us)});
+            shift = std::max(shift, std::abs(8 * (1 / Th.q[i].T2_us - 1 / q.T2_us) - 1));
+        }
+        std::size_t k = 0;
+        for (const auto& p : T0.pairs) if (p.designed) { file = std::max({file, rel(F0.pairs[k].err_cz, p.err_2q), rel(F0.pairs[k].zz_kHz, p.zz_idle_kHz)}); ++k; }
+        CHECK(k == F0.pairs.size() && file < 1e-12, "the truth report's entries are not what a noiseless file states (%.1e off)", file);
+        CHECK(shift < 1e-9, "hidden dephasing: 1/T2 of the truth moves by the wrong amount (%.1e off)", shift);
+        double gates = 0;   // ... t_1q / 24 us to its e_1q and 0.1 t_CZ / us to its e_2q
+        for (std::size_t i = 0; i < T0.q.size(); ++i) gates = std::max(gates, rel(Th.q[i].err_1q - T0.q[i].err_1q, D.t_1q_ns * 1e-3 / 24));
+        for (std::size_t j = 0; j < T0.pairs.size(); ++j) if (T0.pairs[j].designed) gates = std::max(gates, rel(Th.pairs[j].err_2q - T0.pairs[j].err_2q, 0.1 * T0.pairs[j].t_cz_ns * 1e-3));
+        CHECK(gates < 1e-9, "hidden dephasing: a gate error of the truth moves by the wrong amount (%.1e off)", gates);
+        CHECK(summary_error(T0) < 1e-12 && summary_error(Th) < 1e-12 && Th.mean_T2_us < T0.mean_T2_us && rel(T0.mean_T1_us, Ra.mean_T1_us) > 1e-3,
+              "the truth reports' summaries are not their entries' (%.1e, %.1e off)", summary_error(T0), summary_error(Th));
+    }
 }
 
 // ---------------------------------------------------------------- v0.4: designs
@@ -5022,24 +5557,294 @@ static SingleFaults surgery_single_faults_joint(const std::vector<SurgeryFault>&
     return r;
 }
 
-// Every tally of run_surgery_decoders, recounted shot by shot outside it: the same per-shot sampling
-// (frame_detail::sample_shot seeded from frame_shot_seed), each decoder called directly with its own method.
-struct SurgeryRecount { std::vector<std::vector<long>> err, differ; std::vector<long> any, fixed, broken; };
-static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoder>& modes) {
-    const auto& F = M.frame;
+// The two-pass decoder written out again for the recounts below: passes on the other type's graph from
+// UnionFindDecoder::decode, passes on the joint graph from MatchingDecoder::decode_scaled, and the rules for the hints
+// from the text of surgery.hpp (HintSupport, CorrelatedOptions). Nothing here goes through decode_correlated. It takes
+// the rows of the correlation tables in the order they are stored; correlation_table_check checks that order.
+struct TwoPassReference {
+    using Scaled = std::vector<std::pair<int, double>>;
+    const SurgerySetup& M;
+    UFScratch other;                               // the last pass on the other type's graph
+    DecodeScratch joint;                           // the last pass on the joint graph
+    Scaled hints;                                  // the edges re-weighted for it, each once
+    std::vector<int> first;                        // correction of the first pass
+    // what the hint counts of this decode add up to
+    long transfers{0}, rows{0}, pairs{0}, fallback_rows{0}, fallback_pairs{0}, kept{0}, lowered{0}, erased{0};
+    // with count_passes: the union-find passes run and their operations (decode_counted on the same defects and hints)
+    bool count_passes{false};
+    long other_runs{0}, joint_runs{0};
+    UFOpCounts other_ops, joint_ops;
+    UFScratch other_counted, joint_counted;
+    explicit TwoPassReference(const SurgerySetup& m) : M(m) {}
+
+    static long long length(const UnionFindDecoder& T, const std::pair<int, double>& ef) {
+        return std::max(0LL, std::llround(UnionFindDecoder::kScale * ef.second * T.edge[std::size_t(ef.first)].w));
+    }
+    // the edges that a pass of U under `scaled` left behind: its correction, or every edge it grew fully. The latter are
+    // read off the growth counters against the lengths of that pass; an edge of length 0 is grown from the start and has
+    // no counter.
+    static std::vector<int> left_by(const UnionFindDecoder& U, const UFScratch& s, const Scaled& scaled, bool clusters) {
+        if (!clusters) return s.correction;
+        std::map<int, long long> len;
+        for (const auto& ef : scaled) len[ef.first] = length(U, ef);
+        std::vector<int> out;
+        for (const auto& kl : len) if (kl.second == 0) out.push_back(kl.first);
+        for (int k : s.grown) {
+            const auto it = len.find(k);
+            if (s.growth[std::size_t(k)] >= (it == len.end() ? U.edge[std::size_t(k)].len : it->second)) out.push_back(k);
+        }
+        return out;
+    }
+    // hints for the edges of T from the edges `left` of the pass before; `fired` are T's defects, ascending
+    Scaled take(const std::vector<int>& left, const CorrelationTable& table, const UnionFindDecoder& T, const std::vector<int>& fired, const CorrelatedOptions& opt) {
+        auto is_fired = [&](int v) { return std::binary_search(fired.begin(), fired.end(), v); };   // the boundary vertex is never in the list
+        std::map<int, double> best;                // edge -> its smallest factor
+        ++transfers;
+        for (int k : left) {
+            const auto& row = table[std::size_t(k)];
+            const long fired_ends = std::count_if(row.begin(), row.end(), [&](const std::pair<int, double>& ef) {
+                const auto& E = T.edge[std::size_t(ef.first)];
+                return is_fired(E.u) || is_fired(E.v);
+            });
+            ++rows; pairs += long(row.size());
+            if (opt.support == HintSupport::Group && fired_ends == 0 && !row.empty()) { ++fallback_rows; fallback_pairs += long(row.size()); }
+            std::set<int> taken;                   // vertices that did not fire and already carry an edge of this group
+            for (const auto& ef : row) {
+                const auto& E = T.edge[std::size_t(ef.first)];
+                std::vector<int> open;             // its ends that did not fire
+                for (int v : {E.u, E.v}) if (!is_fired(v)) open.push_back(v);
+                const bool one = open.size() < 2, both = open.empty() || (open.size() == 1 && open[0] == T.n_detectors());
+                if (opt.support == HintSupport::OneEnd && !one) continue;
+                if (opt.support == HintSupport::BothEnds && !both) continue;
+                if (opt.support == HintSupport::Group && fired_ends > 0 && !one) continue;
+                if (opt.exclusive) {
+                    if (std::any_of(open.begin(), open.end(), [&](int v) { return taken.count(v) > 0; })) continue;
+                    taken.insert(open.begin(), open.end());
+                }
+                ++kept;
+                const auto at = best.emplace(ef.first, ef.second).first;
+                at->second = std::min(at->second, ef.second);
+            }
+        }
+        Scaled out;
+        for (const auto& ef : best) {
+            const double f = opt.strength == 1.0 ? ef.second : 1.0 - opt.strength * (1.0 - ef.second);
+            if (f >= 1.0) continue;
+            out.push_back({ef.first, f});
+            ++lowered; erased += length(T, out.back()) == 0;
+        }
+        return out;
+    }
+    void count_pass(const UnionFindDecoder& T, const std::vector<int>& defects, UFScratch& s, UFOpCounts& ops, long& runs, const Scaled& scaled) {
+        if (!count_passes) return;
+        ++runs;
+        T.decode_counted(defects, s, ops, scaled.empty() ? nullptr : &scaled);
+    }
+    unsigned decode(const std::vector<int>& fired, const std::vector<int>& other_fired, DecodeMethod second, const CorrelatedOptions& opt = {}) {
+        hints.clear(); first.clear(); joint.uf.correction.clear();
+        transfers = rows = pairs = fallback_rows = fallback_pairs = kept = lowered = erased = other_runs = joint_runs = 0;
+        other_ops = joint_ops = UFOpCounts{};
+        if (fired.empty()) return 0;
+        const UnionFindDecoder& J = M.joint->union_find();
+        const UnionFindDecoder& O = *M.other_uf;
+        if (other_fired.empty()) { count_pass(J, fired, joint_counted, joint_ops, joint_runs, hints); return unsigned(M.joint->decode(fired, joint, second)); }
+        const bool own = opt.weights == HintWeights::Independent;
+        unsigned pred = 0;
+        Scaled back;                               // hints of the pass on the other type's graph: none for the first
+        for (int pass = 0; pass < opt.passes; pass += 2) {
+            if (pass > 0) back = take(left_by(J, joint.uf, hints, opt.cluster_hints), own ? M.correlated_back : M.correlated_back_relative, O, other_fired, opt);
+            O.decode(other_fired, other, back.empty() ? nullptr : &back);
+            count_pass(O, other_fired, other_counted, other_ops, other_runs, back);
+            if (pass == 0) first = other.correction;
+            hints = take(left_by(O, other, back, opt.cluster_hints), own ? M.correlated : M.correlated_relative, J, fired, opt);
+            pred = unsigned(M.joint->decode_scaled(fired, hints, joint, second));
+            count_pass(J, fired, joint_counted, joint_ops, joint_runs, hints);
+        }
+        return pred;
+    }
+};
+
+// The correlation tables of a setup against its fault list. For every pair of edges that share a mechanism the factor
+// is computed again, with the probability of an odd number of mechanisms from the product formula: each edge on its own,
+// and as far above the likeliest edge of the row as it is less likely. A row holds exactly the edges whose weight that
+// lowers, likeliest first, and edges of equal probability in the order of their index.
+struct TableCheck {
+    bool ok{true};
+    int own{0}, relative{0};                       // entries of the two kinds of table, both ways round
+    int ties{0}, not_by_factor{0}, only_relative{0};   // equal neighbours; rows that sorting by the factor would order differently; edges that only the relative weight lowers
+};
+static TableCheck correlation_table_check(const SurgerySetup& M, const std::vector<SurgeryFault>& faults) {
+    typedef std::pair<int, int> Key;
+    const UnionFindDecoder& J = M.joint->union_find();
+    const UnionFindDecoder& O = *M.other_uf;
+    std::map<int, std::vector<double>> on_other, on_joint;                 // edge -> its mechanisms
+    std::map<Key, std::vector<double>> on_both;                            // (other edge, joint edge) -> theirs
+    auto edge_of = [](const UnionFindDecoder& T, const std::vector<int>& d) { return d.empty() || d.size() > 2 ? -1 : T.edge_index(d[0], d.size() == 2 ? d[1] : -1); };
+    for (const auto& f : faults) {
+        const int o = edge_of(O, f.other), e = edge_of(J, f.dets);
+        if (o >= 0) on_other[o].push_back(f.p);
+        if (e >= 0) on_joint[e].push_back(f.p);
+        if (o >= 0 && e >= 0) on_both[{o, e}].push_back(f.p);
+    }
+    auto odd = [](const std::vector<double>& ps) { double q = 1; for (double p : ps) q *= 1 - 2 * p; return (1 - q) / 2; };
+    auto sum = [](std::vector<double> ps) { std::sort(ps.begin(), ps.end()); double s = 0; for (double p : ps) s += p; return s; };
+    TableCheck c;
+    struct Want { double both, cond; };
+    for (int way = 0; way < 2; ++way) {            // 0: given the other type's edge, 1: given the joint edge
+        const UnionFindDecoder& T = way == 0 ? J : O;
+        const auto& given = way == 0 ? on_other : on_joint;
+        std::vector<std::map<int, Want>> want((way == 0 ? O : J).edge.size());   // row -> edge -> p(both), p(edge | row)
+        std::vector<double> top(want.size(), 0.0);
+        for (const auto& kv : on_both) {
+            const int row = way == 0 ? kv.first.first : kv.first.second, edge = way == 0 ? kv.first.second : kv.first.first;
+            const double both = sum(kv.second), cond = both / odd(given.at(row));
+            want[std::size_t(row)][edge] = {both, cond};
+            top[std::size_t(row)] = std::max(top[std::size_t(row)], cond);
+        }
+        for (int kind = 0; kind < 2; ++kind) {     // 0: each edge on its own, 1: against the likeliest of the row
+            const CorrelationTable& table = way == 0 ? (kind == 0 ? M.correlated : M.correlated_relative) : (kind == 0 ? M.correlated_back : M.correlated_back_relative);
+            c.ok = c.ok && table.size() == want.size();
+            for (std::size_t r = 0; c.ok && r < table.size(); ++r) {
+                const auto& row = table[r];
+                // an edge at least as likely as not costs nothing (4e-12, so that its length rounds to 0)
+                auto alone = [](double p) { return p < 0.5 ? std::max(std::log((1 - p) / p), 4e-12) : 4e-12; };
+                auto weight = [&](const Want& w) { return kind == 0 ? alone(w.cond) : alone(top[r]) + std::log(top[r] / w.cond); };
+                std::size_t expected = 0;
+                for (const auto& kv : want[r]) expected += weight(kv.second) < T.edge[std::size_t(kv.first)].w;
+                c.ok = c.ok && row.size() == expected;
+                bool by_factor = true;
+                for (std::size_t i = 0; i < row.size(); ++i) {
+                    const auto it = want[r].find(row[i].first);
+                    if (it == want[r].end()) { c.ok = false; continue; }
+                    ++(kind == 0 ? c.own : c.relative);
+                    c.ok = c.ok && std::abs(row[i].second * T.edge[std::size_t(row[i].first)].w - weight(it->second)) < 1e-9;
+                    if (i == 0) continue;
+                    const auto before = want[r].find(row[i - 1].first);
+                    if (before == want[r].end()) continue;
+                    const double pa = before->second.both, pb = it->second.both;
+                    const bool tie = std::abs(pa - pb) <= 1e-12 * pa;
+                    c.ties += tie;
+                    c.ok = c.ok && pa >= pb * (1 - 2e-7) && (!tie || row[i - 1].first < row[i].first);   // 2e-7: probabilities are compared in single precision
+                    by_factor = by_factor && row[i - 1].second <= row[i].second;
+                }
+                c.not_by_factor += !by_factor;
+            }
+        }
+    }
+    c.only_relative = c.relative - c.own;          // the relative weight is the lower one unless the two probabilities add up to more than 1
+    return c;
+}
+
+// One shot of a surgery setup, sampled as run_surgery_decoders samples it (frame_detail::sample_shot seeded from
+// frame_shot_seed): the defects of the decoded type and of the other one, and the mask of the observables that flipped.
+struct SurgeryShot {
+    const SurgerySetup& M;
+    std::vector<std::uint8_t> x, z, flips, L;
+    std::vector<int> fired, other;
+    unsigned truth{0};
+    long leaks{0};                                 // leakage events of the shot
+    explicit SurgeryShot(const SurgerySetup& m)
+        : M(m), x(std::size_t(m.frame.n)), z(std::size_t(m.frame.n)), flips(std::size_t(std::max(m.frame.nclbits, 1))), L(std::size_t(m.frame.n)) {}
+    void sample(std::uint64_t seed, long s) {
+        Xoshiro256 rng(frame_shot_seed(seed, std::uint64_t(s)));
+        for (auto* v : {&x, &z, &flips, &L}) std::fill(v->begin(), v->end(), 0);
+        double ld = 0, lm = 0;
+        leaks = 0;
+        frame_detail::sample_shot(M.frame, M.is_data, rng, x, z, flips, L, leaks, ld, lm);
+        auto parity = [&](const std::vector<int>& bits) { std::uint8_t v = 0; for (int b : bits) v ^= flips[std::size_t(b)]; return v != 0; };
+        fired.clear(); other.clear(); truth = 0;
+        for (std::size_t d = 0; d < M.view.detectors.size(); ++d) if (parity(M.view.detectors[d])) fired.push_back(int(d));
+        for (std::size_t d = 0; d < M.other_detectors.size(); ++d) if (parity(M.other_detectors[d])) other.push_back(int(d));
+        for (std::size_t k = 0; k < M.obs.size(); ++k) truth |= unsigned(parity(M.exp.observables[std::size_t(M.obs[k])].bits)) << k;
+    }
+};
+
+// The error tallies of run_surgery_decoders and its comparisons between decoders, recounted shot by shot outside it: the
+// same shots, each decoder called directly with its own method. A two-pass decoder goes through TwoPassReference; with
+// unfiltered hints it is written out here, without the rules and their code: every pair in the rows of the first
+// correction handed to decode_scaled, as the runner did before there were rules.
+struct SurgeryRecount { std::vector<std::vector<long>> err, differ, worse; std::vector<long> any, fixed, broken; };
+static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoder>& modes, const CorrelatedOptions& copt = {}) {
     const std::size_t no = M.obs.size(), nm = modes.size();
     SurgeryRecount c;
-    c.err.assign(nm, std::vector<long>(no, 0)); c.differ.assign(nm, std::vector<long>(nm, 0));
+    c.err.assign(nm, std::vector<long>(no, 0)); c.differ.assign(nm, std::vector<long>(nm, 0)); c.worse.assign(nm, std::vector<long>(nm, 0));
     c.any.assign(nm, 0); c.fixed.assign(nm, 0); c.broken.assign(nm, 0);
-    std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
     std::vector<std::vector<DecodeScratch>> ws(nm, std::vector<DecodeScratch>(std::max<std::size_t>(no, 1)));
-    UFScratch ows;
+    TwoPassReference two_pass(M);
+    const bool every_hint = copt.support == HintSupport::All && !copt.exclusive && copt.weights == HintWeights::Independent && copt.passes == 2 && !copt.cluster_hints && copt.strength == 1.0;
+    UFScratch first;
+    auto unfiltered = [&](const std::vector<int>& fired, const std::vector<int>& other, DecodeMethod second, DecodeScratch& w) {
+        std::vector<std::pair<int, double>> scaled;
+        if (!other.empty()) { M.other_uf->decode(other, first); for (int e : first.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef); }
+        return unsigned(M.joint->decode_scaled(fired, scaled, w, second));
+    };
+    SurgeryShot shot(M);
+    for (long s = 0; s < shots; ++s) {
+        shot.sample(seed, s);
+        const auto& fired = shot.fired;
+        const auto& other = shot.other;
+        const unsigned truth = shot.truth;
+        std::vector<unsigned> pred(nm, 0);
+        for (std::size_t m = 0; m < nm; ++m) {
+            switch (modes[m]) {
+            case SurgeryDecoder::Separate: for (std::size_t k = 0; k < no; ++k) pred[m] |= unsigned(M.decoder[k]->decode(fired, ws[m][k])) << k; break;
+            case SurgeryDecoder::SeparateUF: for (std::size_t k = 0; k < no; ++k) pred[m] |= unsigned(M.decoder[k]->decode(fired, ws[m][k], DecodeMethod::UnionFind)) << k; break;
+            case SurgeryDecoder::Joint: pred[m] = unsigned(M.joint->decode(fired, ws[m][0], DecodeMethod::Auto)); break;
+            case SurgeryDecoder::JointUF: pred[m] = unsigned(M.joint->decode(fired, ws[m][0], DecodeMethod::UnionFind)); break;
+            case SurgeryDecoder::Correlated:
+            case SurgeryDecoder::CorrelatedUF: {
+                const DecodeMethod second = modes[m] == SurgeryDecoder::CorrelatedUF ? DecodeMethod::UnionFind : DecodeMethod::Auto;
+                pred[m] = every_hint ? unfiltered(fired, other, second, ws[m][0]) : two_pass.decode(fired, other, second, copt);
+                break;
+            }
+            }
+        }
+        for (std::size_t m = 0; m < nm; ++m) {
+            const unsigned wrong = pred[m] ^ truth, wrong0 = pred[0] ^ truth;
+            for (std::size_t k = 0; k < no; ++k) c.err[m][k] += (wrong >> k) & 1;
+            c.any[m] += wrong != 0; c.fixed[m] += wrong0 && !wrong; c.broken[m] += !wrong0 && wrong;
+            for (std::size_t k = 0; k < nm; ++k) { c.differ[m][k] += pred[m] != pred[k]; c.worse[m][k] += wrong != 0 && pred[k] == truth; }
+        }
+    }
+    return c;
+}
+
+// run_surgery_uf_profile's accounting, recounted shot by shot outside it: the same draws, each pass's operation counts
+// from decode_counted, the correlation factors merged in a map (each edge once, its smallest factor, kept if below 1),
+// the cycles of a cost model written out (`empty` for a pass with no defects, else `fixed` plus the weighted counts),
+// `rw` cycles per correlation-table entry, and the stream from each shot's place in its block of kFrameBlock: it
+// arrives (place + 1) operations after the block starts, and is decoded once the decoder has finished the shots
+// before it (idle at the start of each block). `differ` counts the shots in which these counted decodes predict
+// something else than the decoders of run_surgery_decoders (JointUF and CorrelatedUF, called as it calls them).
+struct SurgeryUFRecount {
+    long joint_any{0}, corr_any{0}, differ{0};
+    StreamProfile::Hist reweights;
+    std::vector<StreamProfile::Hist> joint_cycles, corr_cycles, joint_stream, corr_stream;
+};
+static SurgeryUFRecount surgery_uf_recount(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<UFCostModel>& models, long rw) {
+    const auto& F = M.frame;
+    const auto& J = M.joint->union_find();
+    const std::size_t no = M.obs.size(), nm = models.size();
+    SurgeryUFRecount c;
+    c.joint_cycles.assign(nm, {}); c.corr_cycles.assign(nm, {}); c.joint_stream.assign(nm, {}); c.corr_stream.assign(nm, {});
+    std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
+    UFScratch ows, jws, cws, dws;
+    DecodeScratch dsj, dsc;
+    std::vector<double> jfree(nm, 0.0), cfree(nm, 0.0);   // when each decoder is next free, in cycles from the block's start
     auto fired_of = [&](const std::vector<std::vector<int>>& dets) {
         std::vector<int> f;
         for (std::size_t d = 0; d < dets.size(); ++d) { std::uint8_t v = 0; for (int b : dets[d]) v ^= flips[std::size_t(b)]; if (v) f.push_back(int(d)); }
         return f;
     };
+    auto cost = [](const UFCostModel& md, const UFOpCounts& n, bool defects) {
+        if (!defects) return md.empty;
+        long v = md.fixed;
+        for (int i = 0; i < UFOpCounts::kFields; ++i) v += md.per[i] * n.get(i);
+        return v;
+    };
     for (long s = 0; s < shots; ++s) {
+        const long place = s % kFrameBlock;
+        if (place == 0) { std::fill(jfree.begin(), jfree.end(), 0.0); std::fill(cfree.begin(), cfree.end(), 0.0); }
         Xoshiro256 rng(frame_shot_seed(seed, std::uint64_t(s)));
         std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0); std::fill(L.begin(), L.end(), 0);
         long lev = 0; double ld = 0, lm = 0;
@@ -5050,33 +5855,45 @@ static SurgeryRecount surgery_recount(const SurgerySetup& M, long shots, std::ui
             std::uint8_t v = 0; for (int b : M.exp.observables[std::size_t(M.obs[k])].bits) v ^= flips[std::size_t(b)];
             truth |= unsigned(v) << k;
         }
-        std::vector<unsigned> pred(nm, 0);
-        for (std::size_t m = 0; m < nm; ++m) {
-            switch (modes[m]) {
-            case SurgeryDecoder::Separate: for (std::size_t k = 0; k < no; ++k) pred[m] |= unsigned(M.decoder[k]->decode(fired, ws[m][k])) << k; break;
-            case SurgeryDecoder::SeparateUF: for (std::size_t k = 0; k < no; ++k) pred[m] |= unsigned(M.decoder[k]->decode(fired, ws[m][k], DecodeMethod::UnionFind)) << k; break;
-            case SurgeryDecoder::Joint: pred[m] = unsigned(M.joint->decode(fired, ws[m][0], DecodeMethod::Auto)); break;
-            case SurgeryDecoder::JointUF: pred[m] = unsigned(M.joint->decode(fired, ws[m][0], DecodeMethod::UnionFind)); break;
-            case SurgeryDecoder::Correlated: {
-                std::vector<std::pair<int, double>> scaled;
-                if (!other.empty()) { M.other_uf->decode(other, ows); for (int e : ows.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef); }
-                pred[m] = unsigned(M.joint->decode_scaled(fired, scaled, ws[m][0]));
-                break;
-            }
-            }
+        UFOpCounts cj, c1, c2;
+        const unsigned pj = unsigned(J.decode_counted(fired, jws, cj));
+        std::map<int, double> f;
+        long entries = 0;
+        if (!other.empty()) {
+            M.other_uf->decode_counted(other, ows, c1);
+            for (int e : ows.correction)
+                for (const auto& ef : M.correlated[std::size_t(e)]) { ++entries; auto it = f.find(ef.first); if (it == f.end() || ef.second < it->second) f[ef.first] = ef.second; }
         }
-        for (std::size_t m = 0; m < nm; ++m) {
-            const unsigned wrong = pred[m] ^ truth, wrong0 = pred[0] ^ truth;
-            for (std::size_t k = 0; k < no; ++k) c.err[m][k] += (wrong >> k) & 1;
-            c.any[m] += wrong != 0; c.fixed[m] += wrong0 && !wrong; c.broken[m] += !wrong0 && wrong;
-            for (std::size_t k = 0; k < nm; ++k) c.differ[m][k] += pred[m] != pred[k];
+        UnionFindDecoder::Scaled sc;
+        for (const auto& [e, v] : f) if (v < 1.0) sc.push_back({e, v});
+        const unsigned pc = unsigned(J.decode_counted(fired, cws, c2, sc.empty() ? nullptr : &sc));
+        c.joint_any += pj != truth; c.corr_any += pc != truth;
+        // the decoders' own calls: decode with union-find; pass 1 with decode, then decode_scaled with union-find on the
+        // (edge, factor) list of every correction edge
+        std::vector<std::pair<int, double>> scaled;
+        if (!other.empty()) { M.other_uf->decode(other, dws); for (int e : dws.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef); }
+        const unsigned qj = unsigned(M.joint->decode(fired, dsj, DecodeMethod::UnionFind));
+        const unsigned qc = unsigned(M.joint->decode_scaled(fired, scaled, dsc, DecodeMethod::UnionFind));
+        c.differ += qj != pj || qc != pc;
+        c.reweights[entries] += 1;
+        for (std::size_t mi = 0; mi < nm; ++mi) {
+            const auto& md = models[mi];
+            const long kj = cost(md, cj, !fired.empty());
+            const long kc = cost(md, c1, !other.empty()) + rw * entries + cost(md, c2, !fired.empty());
+            c.joint_cycles[mi][kj] += 1; c.corr_cycles[mi][kc] += 1;
+            const double per_op = M.prog.duration_ns * md.clock_mhz * 1e-3;
+            const double arrive = double(place + 1) * per_op;
+            jfree[mi] = std::max(jfree[mi], arrive) + double(kj);
+            cfree[mi] = std::max(cfree[mi], arrive) + double(kc);
+            c.joint_stream[mi][std::lround(jfree[mi] - arrive)] += 1;
+            c.corr_stream[mi][std::lround(cfree[mi] - arrive)] += 1;
         }
     }
     return c;
 }
 
 static void test_surgery_joint() {
-    std::puts("[surgery-joint] one decoder pass for all observables (matching, union-find), two-pass correlated decoding");
+    std::puts("[surgery-joint] one decoder pass for all observables (matching, union-find), two-pass correlated decoding (matching, union-find)");
     // a matching decoder built from an edge list whose obs is a mask: chain boundary -0- d0 -1- d1 -2- d2 -4- boundary
     {
         const std::vector<JointEdge> chain = {{0, -1, 1, 0.01}, {0, 1, 2, 0.01}, {1, 2, 4, 0.01}, {2, -1, 8, 0.001}};
@@ -5170,12 +5987,23 @@ static void test_surgery_joint() {
                 CHECK(bad_bits == 0, "%s d=3 (%c): %d fault masks disagree with the per-observable enumeration", name.c_str(), ty, bad_bits);
             }
             const auto sf = surgery_single_faults_joint(faults, M.jdem.n_det);
+            {
+                std::string dist; bool all3 = true;
+                for (std::size_t k = 0; k < M.obs.size(); ++k) {
+                    const auto fd = surgery_fault_distance(faults, M.jdem.n_det, int(k));
+                    dist += " " + E.observables[std::size_t(M.obs[k])].name + " " + std::to_string(fd.distance);
+                    all3 = all3 && fd.distance == 3 && fd.hyperedges == M.jdem.hyperedge_faults && int(fd.path.size()) == 3;
+                }
+                std::printf("  d=3 %s (%c): fault distance%s\n", name.c_str(), ty, dist.c_str());
+                CHECK(all3, "%s d=3 (%c): fault distance%s", name.c_str(), ty, dist.c_str());
+            }
             // the correlation tables: every entry lowers a weight, and points at edges of the two graphs
             bool tables = M.other_uf && M.correlated.size() == M.other_uf->edge.size() && M.correlated_pairs > 0;
             for (const auto& v : M.correlated) for (const auto& ef : v) tables = tables && ef.first >= 0 && ef.first < int(M.joint->union_find().edge.size()) && ef.second > 0 && ef.second < 1;
             CHECK(tables, "%s d=3 (%c): correlation tables", name.c_str(), ty);
             const long shots = 10000;
-            const std::vector<SurgeryDecoder> all = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated};
+            const std::vector<SurgeryDecoder> all = {SurgeryDecoder::Separate, SurgeryDecoder::Joint, SurgeryDecoder::SeparateUF, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated,
+                                                     SurgeryDecoder::CorrelatedUF};
             const auto rs = run_surgery_decoders(M, shots, 11, all);
             const auto rc = surgery_recount(M, shots, 11, all);
             const auto ref = run_surgery_frame(M, shots, 11);
@@ -5184,7 +6012,7 @@ static void test_surgery_joint() {
                         "decoding leaves %d single faults uncorrected (p %.2e, %d not ZZ-twirl terms)\n", name.c_str(), ty, M.jdem.n_det, M.other_detectors.size(), M.jdem.edges.size(),
                         M.jdem.mixed_edges, M.jdem.minority_p, M.correlated_pairs, sf.uncorrected, sf.uncorrected_p, sf.uncorrected_other);
             for (const auto& r : rs)
-                std::printf("    %-26s any wrong %.4f (%ld), differs from separate matching in %ld shots (%ld fixed, %ld broken), %.2f us per shot\n", surgery_decoder_name(r.decoder),
+                std::printf("    %-27s any wrong %.4f (%ld), differs from separate matching in %ld shots (%ld fixed, %ld broken), %.2f us per shot\n", surgery_decoder_name(r.decoder),
                             r.p_any, r.any_errors, r.differ, r.any_fixed, r.any_broken, r.decode_ns / 1e3);
             CHECK(sf.undetectable == 0 && sf.uncorrected_other == 0 && sf.uncorrected_p < 1e-6, "%s (%c): joint decoder leaves %d single faults uncorrected (p %.2e)", name.c_str(), ty, sf.uncorrected, sf.uncorrected_p);
             CHECK(rs[0].errors == ref.errors && rs[0].any_errors == ref.any_errors && rs[0].mean_defects == ref.mean_defects, "%s (%c): run_surgery_decoders differs from run_surgery_frame", name.c_str(), ty);
@@ -5196,25 +6024,85 @@ static void test_surgery_joint() {
                 bool match = true;
                 for (std::size_t m = 0; m < all.size(); ++m) {
                     match = match && rs[m].errors == rc.err[m] && rs[m].any_errors == rc.any[m] && rs[m].any_fixed == rc.fixed[m] && rs[m].any_broken == rc.broken[m];
-                    match = match && rs[m].differ == rc.differ[m][0] && rs[m].differ_with == rc.differ[m];
+                    match = match && rs[m].differ == rc.differ[m][0] && rs[m].differ_with == rc.differ[m] && rs[m].worse_than == rc.worse[m];
                 }
                 CHECK(match, "%s (%c): run_surgery_decoders differs from the shot-by-shot recount", name.c_str(), ty);
-                std::printf("    per shot: joint vs separate matching differ in %ld, joint vs separate union-find in %ld, union-find vs matching in %ld, correlated vs joint in %ld\n",
-                            rc.differ[1][0], rc.differ[3][2], rc.differ[2][0], rc.differ[4][1]);
+                std::printf("    per shot: joint vs separate matching differ in %ld, joint vs separate union-find in %ld, union-find vs matching in %ld, correlated vs joint in %ld,\n"
+                            "              correlated union-find vs joint union-find in %ld and vs correlated matching in %ld\n",
+                            rc.differ[1][0], rc.differ[3][2], rc.differ[2][0], rc.differ[4][1], rc.differ[5][3], rc.differ[5][4]);
                 CHECK(rc.differ[1][0] == 0 && rc.differ[3][2] == 0, "%s (%c): joint decoding differs from the separate decoders in %ld (matching) / %ld (union-find) shots",
                       name.c_str(), ty, rc.differ[1][0], rc.differ[3][2]);
                 CHECK(rc.differ[2][0] > 0 && rc.differ[4][1] > 0, "%s (%c): union-find or correlated decoding never differs from matching", name.c_str(), ty);
+                // the union-find second pass is neither plain union-find nor the matching second pass
+                CHECK(rc.differ[5][3] > 0 && rc.differ[5][4] > 0, "%s (%c): correlated union-find never differs from joint union-find (%ld shots) or from correlated matching (%ld)",
+                      name.c_str(), ty, rc.differ[5][3], rc.differ[5][4]);
             }
             CHECK(rs[3].any_errors <= rs[1].any_errors * 13 / 10 + 5 && rs[2].any_errors <= rs[0].any_errors * 13 / 10 + 5, "%s (%c): union-find any wrong %ld (joint) / %ld (separate) against matching %ld",
                   name.c_str(), ty, rs[3].any_errors, rs[2].any_errors, rs[1].any_errors);
             CHECK(rs[4].any_errors < rs[1].any_errors && rs[4].any_fixed > rs[4].any_broken, "%s (%c): correlated decoding does not help (any wrong %ld vs %ld; %ld fixed, %ld broken)",
                   name.c_str(), ty, rs[4].any_errors, rs[1].any_errors, rs[4].any_fixed, rs[4].any_broken);
+            // every single fault through the two-pass decoders: the hints of the default rules break none in these four
+            // setups. Unfiltered hints do in one of them, the CNOT decoded in Z (the chain of [correlated-uf]).
+            {
+                const auto U = DecodeMethod::UnionFind, X = DecodeMethod::Auto;
+                const auto unfiltered = CorrelatedOptions::unfiltered();
+                const auto s_uf = sweep_single_faults(M, faults, U), s_m = sweep_single_faults(M, faults, X);
+                const auto o_uf = sweep_single_faults(M, faults, U, unfiltered), o_m = sweep_single_faults(M, faults, X, unfiltered);
+                std::printf("    %ld single faults: the hints break %ld (union-find second pass) and %ld (matching); unfiltered hints %ld (p %.2e) and %ld (p %.2e)\n", s_uf.cases,
+                            s_uf.broken, s_m.broken, o_uf.broken, o_uf.broken_p, o_m.broken, o_m.broken_p);
+                CHECK(s_uf.cases > 1000 && s_uf.cases == s_m.cases && s_uf.broken == 0 && s_m.broken == 0, "%s (%c): the hints break %ld (union-find second pass) / %ld (matching) of %ld single faults",
+                      name.c_str(), ty, s_uf.broken, s_m.broken, s_uf.cases);
+                if (name == "CNOT" && ty == 'Z')
+                    CHECK(o_uf.broken > 0 && o_m.broken > 0, "CNOT (Z): unfiltered hints break no single fault (%ld / %ld), so the check above shows nothing", o_uf.broken, o_m.broken);
+            }
+            // the union-find second pass keeps the gain over joint union-find (same first pass, same lowered weights)
+            CHECK(rs[5].any_errors < rs[3].any_errors && rc.differ[5][3] > 0 && rc.differ[5][4] > 0,
+                  "%s (%c): correlated union-find any wrong %ld against joint union-find %ld (differs in %ld shots, from correlated matching in %ld)", name.c_str(), ty,
+                  rs[5].any_errors, rs[3].any_errors, rc.differ[5][3], rc.differ[5][4]);
+            // the operation-count profile decodes the same shots the same way (its second decoder has unfiltered hints), and
+            // every histogram counts every shot
+            {
+                const auto ru = run_surgery_decoders(M, shots, 11, {SurgeryDecoder::JointUF, SurgeryDecoder::CorrelatedUF}, -1, CorrelatedOptions::unfiltered());
+                const auto P = run_surgery_uf_profile(M, shots, 11, {UFCostModel::serial_bram(), UFCostModel::parallel_growth()});
+                auto total = [](const SurgeryUFProfile::Hist& h) { long n = 0; for (const auto& kv : h) n += kv.second; return n; };
+                bool counts = total(P.reweights) == shots;
+                for (const auto* v : {&P.joint_counts, &P.pass1_counts, &P.pass2_counts, &P.joint_cycles, &P.corr_cycles, &P.joint_stream, &P.corr_stream})
+                    for (const auto& h : *v) counts = counts && total(h) == shots;
+                // a pass with no defects costs the model's `empty` cycle; the correlated decoder never costs less than its
+                // second pass alone, which is joint union-find with some lengths lowered
+                const double mj = StreamProfile::mean(P.joint_cycles[1]), mc = StreamProfile::mean(P.corr_cycles[1]);
+                std::printf("    cost model, parallel growth: joint union-find %.0f cycles per shot (max %ld), correlated union-find %.0f (max %ld); %.0f cycles per operation\n",
+                            mj, StreamProfile::max(P.joint_cycles[1]), mc, StreamProfile::max(P.corr_cycles[1]), P.duration_ns * 0.25);
+                CHECK(P.joint_any_errors == rs[3].any_errors && P.corr_any_errors == ru[1].any_errors && counts && mc > mj && P.rounds == rs[0].rounds,
+                      "%s (%c): the union-find profile decodes differently (%ld / %ld against %ld / %ld) or loses shots", name.c_str(), ty, P.joint_any_errors, P.corr_any_errors,
+                      rs[3].any_errors, ru[1].any_errors);
+                // the accounting against the shot-by-shot recount, with a re-weighting charge of 3 cycles an entry: every
+                // cycle and stream histogram of both models, and in every shot the counted decodes predict what the
+                // decoders of run_surgery_decoders predict. The charge shows (the cycles differ from those at 1 cycle an
+                // entry), and the serial decoder falls behind on some shots (its stream differs from its cycles), so the
+                // queue is exercised too
+                const std::vector<UFCostModel> models = {UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
+                const auto P3 = run_surgery_uf_profile(M, shots, 11, models, 3);
+                const auto rc3 = surgery_uf_recount(M, shots, 11, models, 3);
+                bool acc = rc3.joint_any == P3.joint_any_errors && rc3.corr_any == P3.corr_any_errors && rc3.differ == 0 && rc3.reweights == P3.reweights &&
+                           P3.reweights == P.reweights;
+                for (std::size_t mi = 0; mi < models.size(); ++mi)
+                    acc = acc && rc3.joint_cycles[mi] == P3.joint_cycles[mi] && rc3.corr_cycles[mi] == P3.corr_cycles[mi] && rc3.joint_stream[mi] == P3.joint_stream[mi] &&
+                          rc3.corr_stream[mi] == P3.corr_stream[mi] && P3.joint_cycles[mi] == P.joint_cycles[mi] && P3.corr_cycles[mi] != P.corr_cycles[mi];
+                const double ms = StreamProfile::mean(P3.corr_stream[0]), mcs = StreamProfile::mean(P3.corr_cycles[0]);
+                std::printf("    cost model, serial: correlated union-find %.0f cycles per shot, %.0f in the stream (3 cycles per re-weighting)\n", mcs, ms);
+                CHECK(acc && ms > mcs, "%s (%c): the union-find profile's accounting differs from the shot-by-shot recount (%ld shots decoded differently; or the stream never "
+                      "queues: %.0f vs %.0f)", name.c_str(), ty, rc3.differ, ms, mcs);
+            }
             for (std::size_t m = 0; m < rs.size(); ++m) {
                 const auto& r = rs[m];
                 long sum = 0, mx = 0; for (long e : r.errors) { sum += e; mx = std::max(mx, e); }
                 bool sym = r.differ_with.size() == rs.size() && r.differ_with[m] == 0 && r.differ_with[0] == r.differ;
                 for (std::size_t k = 0; sym && k < rs.size(); ++k) sym = r.differ_with[k] == rs[k].differ_with[m];
-                CHECK(r.any_errors >= mx && r.any_errors <= sum && r.any_fixed - r.any_broken == rs[0].any_errors - r.any_errors && r.differ >= r.any_fixed + r.any_broken && sym,
+                // worse_than is the pairwise form of any_broken / any_fixed, and the two directions add up to the difference in errors
+                bool pairs = r.worse_than.size() == rs.size() && r.worse_than[m] == 0 && r.worse_than[0] == r.any_broken && rs[0].worse_than[m] == r.any_fixed;
+                for (std::size_t k = 0; pairs && k < rs.size(); ++k) pairs = r.worse_than[k] - rs[k].worse_than[m] == r.any_errors - rs[k].any_errors && r.worse_than[k] <= r.differ_with[k];
+                CHECK(r.any_errors >= mx && r.any_errors <= sum && r.any_fixed - r.any_broken == rs[0].any_errors - r.any_errors && r.differ >= r.any_fixed + r.any_broken && sym && pairs,
                       "%s (%c), %s: inconsistent tallies", name.c_str(), ty, surgery_decoder_name(r.decoder));
             }
             if (name == "CNOT" && ty == 'Z') {
@@ -5222,17 +6110,990 @@ static void test_surgery_joint() {
                 auto quiet = nm; quiet.disable("all");
                 const auto Q = prepare_surgery(D, R, quiet, E, ty, true);
                 long bad = 0;
-                for (const auto& r : run_surgery_decoders(Q, 200, 1, {SurgeryDecoder::Joint, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated})) bad += r.any_errors + r.differ;
-                CHECK(bad == 0, "noiseless CNOT: a joint decoder reports errors");
+                for (const auto& r : run_surgery_decoders(Q, 200, 1, {SurgeryDecoder::Joint, SurgeryDecoder::JointUF, SurgeryDecoder::Correlated, SurgeryDecoder::CorrelatedUF}))
+                    bad += r.any_errors + r.differ;
+                const auto PQ = run_surgery_uf_profile(Q, 200, 1, {UFCostModel::serial_bram()});
+                // no defects: every pass costs the model's `empty` cycle (joint 1, correlated 1 + 1), nothing is re-weighted,
+                // and the decoder keeps up
+                const SurgeryUFProfile::Hist one{{1, 200}}, two{{2, 200}}, zero{{0, 200}};
+                CHECK(bad == 0 && PQ.corr_any_errors == 0 && PQ.corr_cycles[0] == two && PQ.joint_cycles[0] == one && PQ.reweights == zero && PQ.joint_stream[0] == one &&
+                      PQ.corr_stream[0] == two, "noiseless CNOT: a joint decoder reports errors, or a pass without defects costs more than `empty`");
                 const auto P = prepare_surgery(D, R, nm, E, ty);
-                bool threw = false;
-                try { run_surgery_frame(P, 10, 1, SurgeryDecoder::Correlated); } catch (const std::exception&) { threw = true; }
-                CHECK(threw && !P.other_uf, "correlated decoding ran without its tables");
+                int threw = 0;
+                try { run_surgery_frame(P, 10, 1, SurgeryDecoder::Correlated); } catch (const std::exception&) { ++threw; }
+                try { run_surgery_frame(P, 10, 1, SurgeryDecoder::CorrelatedUF); } catch (const std::exception&) { ++threw; }
+                try { run_surgery_uf_profile(P, 10, 1, {UFCostModel::serial_bram()}); } catch (const std::exception&) { ++threw; }
+                CHECK(threw == 3 && !P.other_uf, "correlated decoding ran without its tables");
+                // the profile's numbers: a re-weighting cost of -1 (the gpu argument of the other runners stands there), costs
+                // below 0 or above a million cycles, a clock of 0, below 0, not a number, infinite or given in Hz, and a shot
+                // count whose number of blocks overflows
+                const auto serial = UFCostModel::serial_bram();
+                auto with = [&](auto change) { auto m = serial; change(m); return m; };
+                const double inf = std::numeric_limits<double>::infinity();
+                int taken = 0;
+                for (const auto& [m, rw] : {std::make_pair(serial, -1L), std::make_pair(serial, 1000001L), std::make_pair(with([](UFCostModel& u) { u.fixed = -1; }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.empty = -1; }), 1L), std::make_pair(with([](UFCostModel& u) { u.per[2] = std::numeric_limits<long>::max(); }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.clock_mhz = 0; }), 1L), std::make_pair(with([](UFCostModel& u) { u.clock_mhz = -250; }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.clock_mhz = std::nan(""); }), 1L), std::make_pair(with([&](UFCostModel& u) { u.clock_mhz = inf; }), 1L),
+                                            std::make_pair(with([](UFCostModel& u) { u.clock_mhz = 250e6; }), 1L)})
+                    try { run_surgery_uf_profile(Q, 10, 1, {serial, m}, rw); ++taken; } catch (const std::exception&) {}
+                try { run_surgery_uf_profile(Q, std::numeric_limits<long>::max(), 1, {serial}); ++taken; } catch (const std::exception&) {}
+                int fine = 0;   // the ends of the ranges
+                for (long c : {0L, 1000000L}) {
+                    auto m = serial; m.empty = m.fixed = c; for (long& v : m.per) v = c;
+                    m.clock_mhz = c ? 1e6 : 1e-3;
+                    fine += run_surgery_uf_profile(Q, 10, 1, {m}, c).shots == 10;
+                }
+                CHECK(taken == 0 && fine == 2, "run_surgery_uf_profile took %d of 11 cost models, re-weighting costs or shot counts that make no sense, and %d of the 2 at the ends of the ranges", taken, fine);
             }
         }
     }
 }
 
+// decode_correlated against TwoPassReference, shot by shot: named variants on every shot, and one more whose options are
+// drawn at random for the shot. The prediction, the hints of the last joint pass and (with a union-find second pass) its
+// correction all have to agree.
+struct CorrelatedRecount {
+    enum { Default, Matching, Unfiltered, UnfilteredMatching, OneEnd, BothEnds, GroupOnly, ExclusiveOnly, OwnWeights, FourPasses, Cluster, FourCluster, Soft, kVariants };
+    long shots{0}, decoded{0}, both{0};            // shots with defects of the decoded type; with defects of both types
+    long mismatch[kVariants] = {}, mism_random{0}; // shots where decode_correlated differs from the reference
+    long differs[kVariants] = {};                  // shots where the variant's prediction differs from the default's
+    long other_hints[kVariants] = {};              // shots where the variant's hints differ from the default's
+    long mism_counted{0}, bad_correction{0};
+    long rebuilt{0}, mism_rebuilt{0}, not_rebuilt{0};   // hinted decodes repeated on a decoder rebuilt with the new probabilities; left out because a hint is an erasure
+    long any{0}, any_uf{0}, worse{0}, better{0};   // default: any observable wrong; plain union-find wrong; wrong where plain union-find is right, and the reverse
+    std::vector<long> err;                         // default, per observable
+    // what the operation counts of the default decodes must add up to
+    long defects{0}, other_defects{0}, first_edges{0}, correction_edges{0}, other_iterations{0}, joint_iterations{0};
+    int max_defects{0}; long leaks{0};             // most defects of the decoded type in a shot; leakage events
+    long rows{0}, pairs{0}, fallback_rows{0}, fallback_pairs{0}, kept{0}, lowered{0}, erased{0};
+    CorrelatedCounts counts;                       // summed over the shots (default options)
+};
+static const char* correlated_variant_name(int v) {
+    static const char* n[CorrelatedRecount::kVariants] = {"default", "matching second pass", "unfiltered", "unfiltered, matching", "one end", "both ends", "group support only",
+                                                         "exclusive only", "independent weights", "four passes", "cluster hints", "four passes with cluster hints", "softened"};
+    return n[v];
+}
+static CorrelatedRecount correlated_recount(const SurgerySetup& M, long shots, std::uint64_t seed, double strength) {
+    typedef CorrelatedRecount CR;
+    const std::size_t no = M.obs.size();
+    const UnionFindDecoder& J = M.joint->union_find();
+    CR c;
+    c.shots = shots; c.err.assign(no, 0);
+    // the options of each variant and the decoder of its joint-graph pass
+    CorrelatedOptions opt[CR::kVariants];
+    DecodeMethod second[CR::kVariants];
+    for (auto& m : second) m = DecodeMethod::UnionFind;
+    second[CR::Matching] = second[CR::UnfilteredMatching] = DecodeMethod::Auto;
+    opt[CR::Unfiltered] = opt[CR::UnfilteredMatching] = CorrelatedOptions::unfiltered();
+    opt[CR::OneEnd].support = HintSupport::OneEnd; opt[CR::OneEnd].exclusive = false;
+    opt[CR::BothEnds].support = HintSupport::BothEnds; opt[CR::BothEnds].exclusive = false;
+    opt[CR::GroupOnly].exclusive = false;
+    opt[CR::ExclusiveOnly].support = HintSupport::All;
+    opt[CR::OwnWeights].weights = HintWeights::Independent;
+    opt[CR::FourPasses].passes = opt[CR::FourCluster].passes = 4;
+    opt[CR::Cluster].cluster_hints = opt[CR::FourCluster].cluster_hints = true;
+    opt[CR::Soft].strength = strength;
+    SurgeryShot shot(M);
+    TwoPassReference ref(M), ref_default(M);
+    DecodeScratch w_plain;
+    CorrelatedScratch lib;                         // one scratch for every variant, as a caller may use it
+    for (long s = 0; s < shots; ++s) {
+        shot.sample(seed, s);
+        const auto& fired = shot.fired;
+        const auto& other = shot.other;
+        const bool both = !fired.empty() && !other.empty();
+        c.max_defects = std::max(c.max_defects, int(fired.size())); c.leaks += shot.leaks;
+        auto agrees = [&](const TwoPassReference& r, unsigned want, unsigned got, bool uf) {
+            return got == want && (!both || lib.hints == r.hints) && (!uf || lib.joint.uf.correction == r.joint.uf.correction);
+        };
+        unsigned got[CR::kVariants];
+        UnionFindDecoder::Scaled default_hints;
+        for (int v = 0; v < CR::kVariants; ++v) {
+            TwoPassReference& r = v == CR::Default ? ref_default : ref;
+            const unsigned want = r.decode(fired, other, second[v], opt[v]);
+            got[v] = decode_correlated(M, fired, other, lib, second[v], opt[v]);
+            c.mismatch[v] += !agrees(r, want, got[v], second[v] == DecodeMethod::UnionFind);
+            if (v == CR::Default && both) default_hints = lib.hints;
+            c.differs[v] += got[v] != got[CR::Default];
+            c.other_hints[v] += both && lib.hints != default_hints;
+        }
+        {
+            Xoshiro256 pick(frame_shot_seed(seed + 1, std::uint64_t(s)));
+            auto below = [&](int n) { return std::min(n - 1, int(pick.uniform() * n)); };
+            static const double strengths[4] = {1.0, 0.8, 0.5, 0.0};
+            CorrelatedOptions o;
+            o.support = HintSupport(below(4)); o.exclusive = below(2) == 1; o.passes = 2 * (1 + below(3)); o.cluster_hints = below(2) == 1; o.strength = strengths[below(4)];
+            o.weights = below(2) == 1 ? HintWeights::Independent : HintWeights::Relative;
+            const DecodeMethod m = o.passes == 2 && below(2) == 1 ? DecodeMethod::Auto : DecodeMethod::UnionFind;
+            const unsigned want = ref.decode(fired, other, m, o);
+            const unsigned r = decode_correlated(M, fired, other, lib, m, o);
+            c.mism_random += !agrees(ref, want, r, m == DecodeMethod::UnionFind);
+        }
+        const unsigned counted = decode_correlated(M, fired, other, lib, DecodeMethod::UnionFind, {}, &c.counts);
+        c.mism_counted += counted != got[CR::Default] || (both && lib.hints != default_hints);
+        // the correction it leaves: distinct edges whose ends give back the defects and whose masks give the prediction
+        const std::vector<int> correction = lib.joint.uf.correction;
+        {
+            std::map<int, int> parity;
+            std::set<int> seen;
+            unsigned mask = 0;
+            bool ok = true;
+            for (int e : correction) {
+                ok = ok && seen.insert(e).second;
+                const auto& E = J.edge[std::size_t(e)];
+                parity[E.u] ^= 1;
+                if (E.v != J.n_detectors()) parity[E.v] ^= 1;
+                mask ^= E.obs;
+            }
+            std::vector<int> ends;
+            for (const auto& vp : parity) if (vp.second) ends.push_back(vp.first);
+            c.bad_correction += !(ok && ends == fired && mask == counted);
+        }
+        c.correction_edges += long(correction.size());
+        if (!fired.empty()) { c.joint_iterations += lib.joint.uf.iterations; if (!other.empty()) c.other_iterations += lib.other.iterations; }
+        // the hinted decode again on a decoder rebuilt with the hinted probabilities and decoded plainly (every 4th
+        // shot with hints; left out where a hint is an erasure, which a probability below one half cannot express)
+        if (s % 4 == 0 && both && !ref_default.hints.empty()) {
+            const auto& h = ref_default.hints;
+            std::vector<JointEdge> edges;
+            std::vector<long long> want;
+            std::size_t at = 0;
+            bool usable = true;
+            for (std::size_t e = 0; usable && e < J.edge.size(); ++e) {
+                const auto& E = J.edge[e];
+                double wgt = E.w;
+                long long len = E.len;
+                if (at < h.size() && h[at].first == int(e)) { wgt = h[at].second * E.w; len = std::llround(UnionFindDecoder::kScale * wgt); ++at; usable = len >= 1; }
+                edges.push_back({E.u, E.v == J.n_detectors() ? -1 : E.v, E.obs, 1.0 / (1.0 + std::exp(wgt))});
+                want.push_back(len);
+            }
+            c.not_rebuilt += !usable;
+            if (usable) {
+                const UnionFindDecoder again(J.n_detectors(), edges);
+                usable = again.edge.size() == J.edge.size();
+                for (std::size_t e = 0; usable && e < J.edge.size(); ++e) usable = again.edge[e].len == want[e] && again.edge[e].u == J.edge[e].u && again.edge[e].v == J.edge[e].v;
+                UFScratch fresh;
+                ++c.rebuilt;
+                c.mism_rebuilt += !usable || unsigned(again.decode(fired, fresh)) != counted || fresh.correction != correction;
+            }
+        }
+        const unsigned plain = unsigned(M.joint->decode(fired, w_plain, DecodeMethod::UnionFind)), wrong = counted ^ shot.truth;
+        for (std::size_t k = 0; k < no; ++k) c.err[k] += (wrong >> k) & 1;
+        c.any += wrong != 0; c.any_uf += plain != shot.truth; c.worse += wrong != 0 && plain == shot.truth; c.better += wrong == 0 && plain != shot.truth;
+        if (!fired.empty()) {
+            ++c.decoded; c.defects += long(fired.size());
+            if (both) {
+                ++c.both; c.other_defects += long(other.size()); c.first_edges += long(ref_default.first.size());
+                c.rows += ref_default.rows; c.pairs += ref_default.pairs; c.fallback_rows += ref_default.fallback_rows; c.fallback_pairs += ref_default.fallback_pairs;
+                c.kept += ref_default.kept; c.lowered += ref_default.lowered; c.erased += ref_default.erased;
+            }
+        }
+    }
+    return c;
+}
+
+// The histograms of run_correlated_profile recounted shot by shot: the operations of TwoPassReference, priced from the
+// description of the cost model. A pass costs its fixed cycles and the price of each operation; a shot without defects
+// of the decoded type one `empty` on either decoder; a first pass without defects one `empty`; each hint transfer its
+// fixed cycles, rows, pairs and pairs let through, the rows without a fired end and their pairs twice.
+struct ProfileRecount { std::vector<CorrelatedProfile::Hist> plain, first, hint, second, whole; };
+static ProfileRecount profile_recount(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<UFCostModel>& models, const CorrelatedOptions& opt = {}) {
+    ProfileRecount R;
+    for (auto* h : {&R.plain, &R.first, &R.hint, &R.second, &R.whole}) h->resize(models.size());
+    SurgeryShot shot(M);
+    TwoPassReference ref(M);
+    ref.count_passes = true;
+    UFScratch ws;
+    for (long s = 0; s < shots; ++s) {
+        shot.sample(seed, s);
+        const bool any = !shot.fired.empty();
+        UFOpCounts one;
+        if (any) M.joint->union_find().decode_counted(shot.fired, ws, one);
+        ref.decode(shot.fired, shot.other, DecodeMethod::UnionFind, opt);
+        for (std::size_t m = 0; m < models.size(); ++m) {
+            const UFCostModel& C = models[m];
+            auto passes = [&](const UFOpCounts& ops, long runs) { long n = runs ? runs * C.fixed : C.empty; for (int i = 0; i < UFOpCounts::kFields; ++i) n += C.per[i] * ops.get(i); return n; };
+            const long first = any ? passes(ref.other_ops, ref.other_runs) : 0, second = passes(ref.joint_ops, ref.joint_runs);
+            const long hint = C.hint_fixed * ref.transfers + C.hint_row * (ref.rows + ref.fallback_rows) + C.hint_pair * (ref.pairs + ref.fallback_pairs) + C.hint_kept * ref.kept;
+            ++R.plain[m][passes(one, any)]; ++R.first[m][first]; ++R.hint[m][hint]; ++R.second[m][second]; ++R.whole[m][first + hint + second];
+        }
+    }
+    return R;
+}
+
+// two controls on the hints: with empty tables the decoder is plain union-find, and with the other-type defects of the
+// shot before (the right kind of input, unrelated to this shot) it does worse than with its own
+struct HintControls { long mism_no_tables{0}, any{0}, any_shuffled{0}, shuffled_worse{0}, shuffled_better{0}; };
+static HintControls hint_controls(SurgerySetup& M, long shots, std::uint64_t seed) {
+    HintControls c;
+    SurgeryShot shot(M);
+    CorrelatedScratch lib;
+    DecodeScratch w_plain;
+    CorrelationTable no_tables(M.correlated_relative.size());
+    std::vector<int> previous_other;
+    for (long s = 0; s < shots; ++s) {
+        shot.sample(seed, s);
+        const bool own = decode_correlated(M, shot.fired, shot.other, lib) != shot.truth, shuffled = decode_correlated(M, shot.fired, previous_other, lib) != shot.truth;
+        c.any += own; c.any_shuffled += shuffled; c.shuffled_worse += shuffled && !own; c.shuffled_better += !shuffled && own;
+        previous_other = shot.other;
+        if (s % 4) continue;
+        M.correlated_relative.swap(no_tables);
+        c.mism_no_tables += decode_correlated(M, shot.fired, shot.other, lib) != unsigned(M.joint->decode(shot.fired, w_plain, DecodeMethod::UnionFind));
+        M.correlated_relative.swap(no_tables);
+    }
+    return c;
+}
+
+// The fault sweeps recounted: every set of faults through TwoPassReference and through the plain decoder of the same
+// kind. Pairs are drawn here by walking along the probabilities, and their detectors added modulo 2 in a set.
+static void tally_fault_set(FaultSweep& r, TwoPassReference& ref, DecodeScratch& plain, const std::vector<int>& dets, const std::vector<int>& other, unsigned truth, double p, DecodeMethod second,
+                            const CorrelatedOptions& opt) {
+    const bool hinted_wrong = ref.decode(dets, other, second, opt) != truth, plain_wrong = unsigned(ref.M.joint->decode(dets, plain, second)) != truth;
+    ++r.cases;
+    if (hinted_wrong) { ++r.wrong; r.wrong_p += p; }
+    if (plain_wrong) { ++r.wrong_plain; r.wrong_plain_p += p; }
+    if (hinted_wrong && !plain_wrong) { ++r.broken; r.broken_p += p; }
+    if (!hinted_wrong && plain_wrong) { ++r.repaired; r.repaired_p += p; }
+}
+static FaultSweep reference_fault_sweep(const SurgerySetup& M, const std::vector<SurgeryFault>& faults, DecodeMethod second, const CorrelatedOptions& opt) {
+    FaultSweep r;
+    TwoPassReference ref(M);
+    DecodeScratch plain;
+    for (const auto& f : faults) {
+        if (f.dets.empty() || f.dets.size() > 2 || f.other.size() > 2) continue;
+        r.total_p += f.p;
+        tally_fault_set(r, ref, plain, f.dets, f.other, unsigned(f.mask), f.p, second, opt);
+    }
+    return r;
+}
+static std::vector<int> odd_ones(const std::vector<int>& a, const std::vector<int>& b) {
+    std::set<int> s;
+    for (const auto* v : {&a, &b}) for (int d : *v) if (!s.insert(d).second) s.erase(d);
+    return std::vector<int>(s.begin(), s.end());
+}
+static FaultSweep reference_pair_sweep(const SurgerySetup& M, const std::vector<SurgeryFault>& faults, long pairs, std::uint64_t seed, DecodeMethod second, const CorrelatedOptions& opt) {
+    FaultSweep r;
+    std::vector<const SurgeryFault*> in;
+    for (const auto& f : faults) if (f.dets.size() <= 2 && f.other.size() <= 2 && f.dets.size() + f.other.size() > 0) { in.push_back(&f); r.total_p += f.p; }
+    r.drawn = pairs;
+    TwoPassReference ref(M);
+    DecodeScratch plain;
+    for (long k = 0; k < pairs; ++k) {
+        Xoshiro256 rng(frame_shot_seed(seed, std::uint64_t(k)));
+        const SurgeryFault* drawn[2];
+        for (auto& d : drawn) {
+            const double u = rng.uniform() * r.total_p;
+            std::size_t i = 0;
+            for (double sum = in[0]->p; sum < u && i + 1 < in.size(); sum += in[i]->p) ++i;
+            d = in[i];
+        }
+        if (drawn[0] == drawn[1] || (drawn[0]->channel != -1 && drawn[0]->channel == drawn[1]->channel)) continue;
+        tally_fault_set(r, ref, plain, odd_ones(drawn[0]->dets, drawn[1]->dets), odd_ones(drawn[0]->other, drawn[1]->other), unsigned(drawn[0]->mask) ^ unsigned(drawn[1]->mask), 0.0, second, opt);
+    }
+    return r;
+}
+static bool same_sweep(const FaultSweep& a, const FaultSweep& b) {
+    return a.cases == b.cases && a.drawn == b.drawn && a.wrong == b.wrong && a.wrong_plain == b.wrong_plain && a.broken == b.broken && a.repaired == b.repaired && a.total_p == b.total_p &&
+           a.wrong_p == b.wrong_p && a.wrong_plain_p == b.wrong_plain_p && a.broken_p == b.broken_p && a.repaired_p == b.repaired_p;
+}
+
+static void test_correlated_uf() {
+    std::puts("[correlated-uf] two-pass correlated decoding: union-find second pass, the rules for its hints, fault sweeps, operation counts");
+    const auto U = DecodeMethod::UnionFind;
+    const auto X = DecodeMethod::Auto;             // the exact matching second pass
+    const CorrelatedOptions unfiltered = CorrelatedOptions::unfiltered();
+    typedef std::vector<std::pair<int, double>> Hints;
+    auto throws = [](const std::function<void()>& f) { try { f(); } catch (const std::exception&) { return true; } return false; };
+    auto add = [](std::vector<SurgeryFault>& fs, const std::vector<int>& dets, const std::vector<int>& other, int mask, double p) {
+        SurgeryFault f; f.dets = dets; f.other = other; f.mask = std::uint8_t(mask); f.p = p; fs.push_back(f);
+    };
+    auto build = [](SurgerySetup& M, const std::vector<SurgeryFault>& fs, int n_det, int n_other) {
+        M.jdem = build_joint_dem(fs, n_det);
+        M.joint = std::make_unique<MatchingDecoder>(M.jdem.n_det, M.jdem.edges);
+        M.other_detectors.resize(std::size_t(n_other));
+        surgery_detail::build_correlations(M, fs);
+    };
+    // ---- 1. a hand-made model on which the four decoders give four different masks
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        // detectors 0..4: the graph of [surgery-joint] on which union-find and matching disagree for defects 0 and 1
+        // (matching 0, union-find 4). No correlation touches it, so it shows which kind of second pass ran.
+        add(fs, {0}, {}, 4, 0.1732); add(fs, {0, 2}, {}, 6, 0.1193); add(fs, {0, 4}, {}, 4, 0.0870); add(fs, {1, 2}, {}, 2, 0.1253); add(fs, {1, 4}, {}, 4, 0.1769);
+        add(fs, {2, 3}, {}, 6, 0.1382); add(fs, {4}, {}, 0, 0.0808);
+        // detectors 5 and 6: a chain boundary -(8)- 5 -(16)- 6 -(0)- boundary. The boundary edges have length 20 and
+        // the pair edge 60: union-find reaches the boundary from both defects at t = 20, before the pair edge is full
+        // (it grows from both ends, t = 30), and matching pays 2.50 against 3.75. Both predict 8 for defects 5 and 6.
+        add(fs, {5}, {}, 8, 0.2227); add(fs, {6}, {}, 0, 0.2227); add(fs, {5, 6}, {}, 16, 0.003);
+        // The pair edge shares a mechanism of p = 0.02 with the other type's edge (0, 1), which also fires alone with
+        // p = 0.06: p(pair and other) / p(other) = 0.02 / 0.0776 = 0.258, weight 1.058, length 17. With the other
+        // type's defects 0 and 1 the pair edge is full at t = 9 and costs less than the two boundary edges: 16.
+        add(fs, {5, 6}, {0, 1}, 16, 0.02); add(fs, {}, {0, 1}, 0, 0.06);
+        build(M, fs, 7, 2);
+        const auto& J = M.joint->union_find();
+        const int pair = J.edge_index(5, 6), o01 = M.other_uf->edge_index(0, 1);
+        const double f = pair >= 0 && o01 >= 0 && M.correlated[std::size_t(o01)].size() == 1 ? M.correlated[std::size_t(o01)][0].second : -1.0;
+        const double w_pair = pair >= 0 ? J.edge[std::size_t(pair)].w : 0.0;
+        CHECK(pair >= 0 && o01 >= 0 && M.correlated_pairs == 1 && M.correlated_back_pairs == 1 && J.edge[std::size_t(pair)].len == 60 && J.edge[std::size_t(J.edge_index(5, -1))].len == 20 &&
+              J.edge[std::size_t(J.edge_index(6, -1))].len == 20 && std::llround(UnionFindDecoder::kScale * f * w_pair) == 17,
+              "hand-made model: lengths 60 / 20 / 20 and a hinted length of 17 expected (factor %.4f, %d pairs)", f, M.correlated_pairs);
+        DecodeScratch ws;
+        CorrelatedScratch cws;
+        const std::vector<int> def = {0, 1, 5, 6}, other = {0, 1}, none;
+        const int m_plain = M.joint->decode(def, ws), u_plain = M.joint->decode(def, ws, U);
+        CorrelatedCounts cnt, cnt_m;
+        const unsigned m_corr = decode_correlated(M, def, other, cws, X, {}, &cnt_m), u_corr = decode_correlated(M, def, other, cws, U, {}, &cnt);
+        CHECK(m_plain == 8 && u_plain == (8 ^ 4) && m_corr == 16 && u_corr == (16 ^ 4),
+              "hand-made model: matching %d, union-find %d, correlated matching %u, correlated union-find %u (expected 8, 12, 16, 20)", m_plain, u_plain, m_corr, u_corr);
+        const auto& corr = cws.joint.uf.correction;
+        CHECK(std::find(corr.begin(), corr.end(), pair) != corr.end() && cws.other.correction == std::vector<int>{o01} && cnt.other_runs == 1 && cnt.joint_runs == 1 && cnt.hint_lookups == 1 &&
+              cnt.hint_pairs == 1 && cnt.hint_dropped == 0 && cnt.hint_fallback_rows == 0 && cnt.hint_edges == 1 && cnt.hint_erased == 0 && cnt.other.loads == 2 && cnt.joint.loads == 4 &&
+              cnt.other.corrections == 1, "hand-made model: the corrections or the operation counts of the two passes (%ld / %ld runs, %ld lookups, %ld pairs, %ld edges)", cnt.other_runs,
+              cnt.joint_runs, cnt.hint_lookups, cnt.hint_pairs, cnt.hint_edges);
+        // a matching second pass counts as a run and adds no union-find operations on the joint graph
+        {
+            bool quiet = true, same_first = true;
+            for (int i = 0; i < UFOpCounts::kFields; ++i) { quiet = quiet && cnt_m.joint.get(i) == 0; same_first = same_first && cnt_m.other.get(i) == cnt.other.get(i); }
+            CHECK(quiet && same_first && cnt_m.other_runs == 1 && cnt_m.joint_runs == 1 && cnt_m.hint_edges == 1, "hand-made model: the counts of a matching second pass (%ld joint runs, %s)",
+                  cnt_m.joint_runs, quiet ? "no joint operations" : "joint operations counted");
+        }
+        // the supported edge is the only one its group names, so every rule gives the same answer, and so does the
+        // rule before them; without defects of the other type there is nothing to re-weight, and without defects of
+        // the decoded type nothing to decode
+        {
+            CorrelatedOptions one, both_ends;
+            one.support = HintSupport::OneEnd; both_ends.support = HintSupport::BothEnds;
+            CorrelatedCounts quiet;
+            CHECK(decode_correlated(M, def, other, cws, U, unfiltered) == u_corr && decode_correlated(M, def, other, cws, U, one) == u_corr &&
+                  decode_correlated(M, def, other, cws, U, both_ends) == u_corr && decode_correlated(M, def, other, cws, X, unfiltered) == m_corr &&
+                  decode_correlated(M, def, none, cws) == unsigned(u_plain) && decode_correlated(M, def, none, cws, X) == unsigned(m_plain) &&
+                  decode_correlated(M, none, other, cws, U, {}, &quiet) == 0 && cws.joint.uf.correction.empty() && quiet.other_runs == 0 && quiet.joint_runs == 0 &&
+                  decode_correlated(M, {5, 6}, other, cws) == 16 && decode_correlated(M, {5, 6}, none, cws) == 8 && decode_correlated(M, {0, 1}, other, cws) == 4,
+                  "hand-made model: the other rules, a defect set left empty, or defects on one part only");
+            // one end of the pair edge fired: one-end support keeps the hint, both-ends support drops it. Defect 5
+            // alone goes to its boundary either way (8), so the rule is read off the counts.
+            CorrelatedCounts c1, c2;
+            const unsigned r1 = decode_correlated(M, {5}, other, cws, U, one, &c1), r2 = decode_correlated(M, {5}, other, cws, U, both_ends, &c2);
+            CHECK(r1 == 8 && r2 == 8 && c1.hint_edges == 1 && c1.hint_dropped == 0 && c2.hint_edges == 0 && c2.hint_dropped == 1,
+                  "hand-made model: one fired end: %ld / %ld edges lowered with one-end / both-ends support (expected 1 / 0)", c1.hint_edges, c2.hint_edges);
+        }
+        // strength s lowers the pair edge to 60.07 (1 - 0.718 s): 43 at s = 0.4 (full at t = 22, after the boundary
+        // edges: the plain prediction) and 34 at s = 0.6 (full at t = 17: the correlated one); s = 0 changes nothing
+        {
+            CorrelatedOptions s0, s4, s6;
+            s0.strength = 0.0; s4.strength = 0.4; s6.strength = 0.6;
+            CHECK(decode_correlated(M, def, other, cws, U, s0) == unsigned(u_plain) && decode_correlated(M, def, other, cws, U, s4) == unsigned(u_plain) &&
+                  decode_correlated(M, def, other, cws, U, s6) == u_corr, "hand-made model: strength 0 / 0.4 / 0.6 give %u / %u / %u", decode_correlated(M, def, other, cws, U, s0),
+                  decode_correlated(M, def, other, cws, U, s4), decode_correlated(M, def, other, cws, U, s6));
+        }
+        // four passes: the joint correction holds the pair edge, which erases the other type's edge (p(both) / p(pair)
+        // = 0.87, above one half), so the second pass on the other type returns the same edge and nothing changes.
+        // The first pass grows only that edge, so hints from its clusters are the same hints.
+        {
+            CorrelatedOptions four, cluster;
+            four.passes = 4; cluster.cluster_hints = true;
+            CorrelatedCounts c4;
+            const unsigned u4 = decode_correlated(M, def, other, cws, U, four, &c4);
+            const int back = M.correlated_back[std::size_t(pair)].size() == 1 ? M.correlated_back[std::size_t(pair)][0].first : -1;
+            CHECK(u4 == u_corr && c4.other_runs == 2 && c4.joint_runs == 2 && c4.hint_erased == 1 && back == o01 && M.correlated_back[std::size_t(pair)][0].second < 1e-9 &&
+                  decode_correlated(M, def, other, cws, U, cluster) == u_corr, "hand-made model: four passes give %u (%ld + %ld runs, %ld erasures), hints from clusters %u", u4, c4.other_runs,
+                  c4.joint_runs, c4.hint_erased, decode_correlated(M, def, other, cws, U, cluster));
+        }
+        // refused: an odd or too small number of passes, a strength outside [0, 1], more than two passes with a
+        // matching second pass, missing tables
+        {
+            CorrelatedOptions p0, p3, neg, big, nan, four;
+            p0.passes = 0; p3.passes = 3; neg.strength = -0.1; big.strength = 1.5; nan.strength = std::numeric_limits<double>::quiet_NaN(); four.passes = 4;
+            int refused = 0;
+            for (const auto* o : {&p0, &p3, &neg, &big, &nan}) refused += throws([&] { decode_correlated(M, def, other, cws, U, *o); });
+            refused += throws([&] { decode_correlated(M, def, other, cws, X, four); });
+            SurgerySetup bare;                     // a joint graph without the other type's decoder
+            bare.jdem = build_joint_dem(fs, 7);
+            bare.joint = std::make_unique<MatchingDecoder>(bare.jdem.n_det, bare.jdem.edges);
+            refused += throws([&] { decode_correlated(bare, def, other, cws); }) && throws([&] { sweep_single_faults(bare, fs); }) && throws([&] { sweep_fault_pairs(bare, fs, 10, 1); });
+            CorrelatedOptions four_own = four, own;
+            four_own.weights = own.weights = HintWeights::Independent;
+            CorrelationTable saved;
+            saved.swap(M.correlated_back_relative);   // two passes do not need the reverse table, four do: the one of their weights
+            refused += throws([&] { decode_correlated(M, def, other, cws, U, four); }) && decode_correlated(M, def, other, cws) == u_corr && !throws([&] { decode_correlated(M, def, other, cws, U, four_own); });
+            saved.swap(M.correlated_back_relative);
+            saved.swap(M.correlated);              // and the forward one likewise
+            refused += throws([&] { decode_correlated(M, def, other, cws, U, own); }) && throws([&] { decode_correlated(M, def, other, cws, U, unfiltered); }) && decode_correlated(M, def, other, cws) == u_corr;
+            saved.swap(M.correlated);
+            CHECK(refused == 9, "decode_correlated accepted %d of 9 kinds of invalid call", 9 - refused);
+        }
+    }
+    // ---- 2. a second hand-made model, with an erasure among the hints. Its expected masks and operation counts were
+    // worked out with a separate implementation of the union-find decoder, of exact matching and of the tables
+    // (a line-by-line port, outside this repository) before this code ran; they are for the rule before the filters,
+    // and the default rules agree with it here because the group without a fired end names one edge only.
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        add(fs, {0}, {}, 1, 0.1732); add(fs, {0, 2}, {}, 2, 0.1193); add(fs, {0, 4}, {}, 4, 0.0870); add(fs, {1, 2}, {}, 8, 0.11); add(fs, {1, 4}, {}, 16, 0.1769); add(fs, {2, 3}, {}, 32, 0.1382);
+        add(fs, {4}, {}, 64, 0.063);
+        // other edge (0, boundary) always comes with decoded pair (1, 2): c = 1, clamped, an erasure. Other edge
+        // (1, 2) comes with decoded edge (4, boundary) with c = 0.02 / 0.0968 = 0.207: length 22 of 39.
+        add(fs, {1, 2}, {0}, 8, 0.02); add(fs, {4}, {1, 2}, 64, 0.02); add(fs, {}, {1, 2}, 0, 0.08);
+        build(M, fs, 5, 3);
+        const auto& J = M.joint->union_find();
+        const int e12 = J.edge_index(1, 2), e4b = J.edge_index(4, -1), o0b = M.other_uf->edge_index(0, -1), o12 = M.other_uf->edge_index(1, 2);
+        bool table = e12 >= 0 && e4b >= 0 && o0b >= 0 && o12 >= 0 && M.correlated_pairs == 2 && std::abs(M.correlated_p - 0.04) < 1e-15 && M.other_uf->edge[std::size_t(o0b)].len == 62 &&
+                     M.other_uf->edge[std::size_t(o12)].len == 36 && J.edge[std::size_t(e4b)].len == 39;
+        table = table && M.correlated[std::size_t(o0b)].size() == 1 && M.correlated[std::size_t(o0b)][0].first == e12 && M.correlated[std::size_t(o0b)][0].second < 1e-9;
+        table = table && M.correlated[std::size_t(o12)].size() == 1 && M.correlated[std::size_t(o12)][0].first == e4b && std::abs(M.correlated[std::size_t(o12)][0].second - 0.552364) < 1e-6;
+        CHECK(table, "second hand-made model: tables (%d pairs, p %.3g)", M.correlated_pairs, M.correlated_p);
+        DecodeScratch ws;
+        CorrelatedScratch cws;
+        const std::vector<int> def = {0, 3, 4};
+        // decoded defects 0, 3, 4 with the other type's defects {}, {0}, {1, 2}, {0, 1, 2}: union-find, correlated
+        // union-find, correlated matching, matching
+        const std::vector<std::vector<int>> others = {{}, {0}, {1, 2}, {0, 1, 2}};
+        const unsigned expect[4][4] = {{39, 39, 98, 98}, {39, 57, 57, 98}, {39, 98, 98, 98}, {39, 124, 57, 98}};
+        int bad = 0;
+        std::string seen;
+        for (std::size_t k = 0; k < others.size(); ++k) {
+            const unsigned r[4] = {unsigned(M.joint->decode(def, ws, U)), decode_correlated(M, def, others[k], cws, U, unfiltered), decode_correlated(M, def, others[k], cws, X, unfiltered),
+                                   unsigned(M.joint->decode(def, ws))};
+            for (int i = 0; i < 4; ++i) { bad += r[i] != expect[k][i]; seen += (i ? "/" : k ? "  " : "") + std::to_string(r[i]); }
+            bad += decode_correlated(M, def, others[k], cws, U) != expect[k][1] || decode_correlated(M, def, others[k], cws, X) != expect[k][2];
+        }
+        CHECK(bad == 0, "second hand-made model: predictions %s (expected 39/39/98/98  39/57/57/98  39/98/98/98  39/124/57/98)", seen.c_str());
+        // the operation counts of the two passes for the other type's defects {0, 1, 2}, in the order of UFOpCounts, and
+        // the hint transfer: two rows of one pair each, both let through. With the default rules the row that names
+        // (1, 2) has no fired end and is read twice.
+        {
+            const UFCostModel S = UFCostModel::serial_bram(), P = UFCostModel::parallel_growth();
+            CorrelatedCounts c, d;
+            decode_correlated(M, def, others[3], cws, U, unfiltered, &c);
+            decode_correlated(M, def, others[3], cws, U, {}, &d);
+            const long pass1[9] = {3, 2, 4, 3, 13, 1, 2, 8, 2}, pass2[9] = {3, 4, 26, 11, 29, 11, 5, 16, 5};
+            bool ok = c.hint_edges == 2 && c.hint_erased == 1 && c.hint_lookups == 2 && c.hint_pairs == 2 && c.hint_dropped == 0 && c.hint_fallback_rows == 0 && c.hint_fallback_pairs == 0;
+            ok = ok && d.hint_edges == 2 && d.hint_erased == 1 && d.hint_lookups == 2 && d.hint_pairs == 2 && d.hint_dropped == 0 && d.hint_fallback_rows == 1 && d.hint_fallback_pairs == 1;
+            for (int i = 0; i < 9; ++i) ok = ok && c.other.get(i) == pass1[i] && c.joint.get(i) == pass2[i];
+            const long serial = S.cycles(c.other, 2) + S.cycles(c.joint, 2), parallel = P.cycles(c.other, 2) + P.cycles(c.joint, 2);
+            CHECK(ok && serial == 70 + 177 && parallel == 26 + 50, "second hand-made model: operation counts (%ld serial cycles, %ld with parallel growth; expected 247 and 76)", serial, parallel);
+            // the price of a transfer, of a row, of a pair and of a pair let through: serial 4, 1, 2 and 2, parallel growth 4, 1,
+            // 1 and 0
+            const long hs = S.hint_cycles(1000, 100, 10, 1), hp = P.hint_cycles(1000, 100, 10, 1);
+            CHECK(hs == 4000 + 100 + 20 + 2 && hp == 4000 + 100 + 10, "1000 hint transfers with 100 rows, 10 pairs and 1 pair let through: %ld serial and %ld parallel cycles (expected 4122 and 4110)", hs, hp);
+        }
+        // one-end support drops the erasure when neither 1 nor 2 fired: what is left is the hint on (4, boundary)
+        {
+            CorrelatedOptions one;
+            one.support = HintSupport::OneEnd; one.exclusive = false;
+            CHECK(decode_correlated(M, def, others[3], cws, U, one) == 98 && decode_correlated(M, def, others[3], cws, X, one) == 98 && decode_correlated(M, def, others[1], cws, U, one) == 39 &&
+                  decode_correlated(M, def, others[1], cws, X, one) == 98, "second hand-made model: one-end support");
+        }
+    }
+    // ---- 3. the chain that the rules are there for. Decoded detectors a = 0 and m = 1 between two boundaries:
+    // boundary -(1)- a -(0)- m -(2)- boundary, edge lengths 62, 71, 71. The one edge of the other type shares a
+    // mechanism with a-m and another with m-boundary (p = 0.01 each of its 0.0687): either is lowered to length 28. A
+    // single fault that flips a and that edge (p = 0.001, mask 1) then meets a path a-m-boundary of 56 against its own
+    // edge of 62.
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        add(fs, {0}, {}, 1, 0.0195); add(fs, {0, 1}, {}, 0, 0.002); add(fs, {1}, {}, 2, 0.002);
+        add(fs, {0, 1}, {0}, 0, 0.01); add(fs, {1}, {0}, 2, 0.01); add(fs, {0}, {0}, 1, 0.001); add(fs, {}, {0}, 0, 0.05);
+        build(M, fs, 2, 1);
+        const auto& J = M.joint->union_find();
+        const int ab = J.edge_index(0, -1), am = J.edge_index(0, 1), mb = J.edge_index(1, -1);
+        const bool named = M.correlated.size() == 1 && M.correlated[0].size() == 2 && M.correlated[0][0].first == am && M.correlated[0][1].first == mb;   // equally likely: the lower edge first
+        long hinted[2] = {-1, -1};
+        if (named) for (int i = 0; i < 2; ++i) hinted[i] = std::llround(UnionFindDecoder::kScale * M.correlated[0][std::size_t(i)].second * J.edge[std::size_t(M.correlated[0][std::size_t(i)].first)].w);
+        CHECK(ab >= 0 && am >= 0 && mb >= 0 && J.edge[std::size_t(ab)].len == 62 && J.edge[std::size_t(am)].len == 71 && J.edge[std::size_t(mb)].len == 71 && hinted[0] == 28 && hinted[1] == 28,
+              "chain model: lengths 62 / 71 / 71 and two hinted lengths of 28 expected (hinted %ld, %ld)", hinted[0], hinted[1]);
+        CorrelatedScratch cws;
+        DecodeScratch ws;
+        CorrelatedOptions one, group_only, exclusive_only;
+        one.support = HintSupport::OneEnd; one.exclusive = false; group_only.exclusive = false; exclusive_only.support = HintSupport::All;
+        const std::vector<int> a = {0}, o = {0};
+        // the single fault: every rule on its own keeps one of the two edges, the rule before them lowers both and
+        // predicts the far boundary, with either second pass
+        CHECK(M.joint->decode(a, ws, U) == 1 && M.joint->decode(a, ws) == 1 && decode_correlated(M, a, o, cws, U, unfiltered) == 2 && decode_correlated(M, a, o, cws, X, unfiltered) == 2 &&
+              decode_correlated(M, a, o, cws, U) == 1 && decode_correlated(M, a, o, cws, X) == 1 && decode_correlated(M, a, o, cws, U, one) == 1 &&
+              decode_correlated(M, a, o, cws, U, group_only) == 1 && decode_correlated(M, a, o, cws, U, exclusive_only) == 1 && decode_correlated(M, a, o, cws, X, exclusive_only) == 1,
+              "chain model: unfiltered hints give %u (expected 2, the wrong boundary), the default rules %u (expected 1)", decode_correlated(M, a, o, cws, U, unfiltered),
+              decode_correlated(M, a, o, cws, U));
+        // which edge is kept. Exclusive alone: m did not fire and both edges reach it, so the first of the row stays, a-m.
+        // Defect m: both edges have a fired end and no other end in common, so both stay.
+        {
+            auto kept = [&](const std::vector<int>& d, const CorrelatedOptions& opt) { decode_correlated(M, d, o, cws, U, opt); std::string s; for (const auto& ef : cws.hints) s += std::to_string(ef.first); return s; };
+            const std::string A = std::to_string(am), B = std::to_string(mb);
+            CorrelatedCounts c;
+            decode_correlated(M, a, o, cws, U, {}, &c);
+            CHECK(kept(a, {}) == A && kept(a, exclusive_only) == A && kept(a, unfiltered) == A + B && kept({1}, {}) == A + B && kept({1}, exclusive_only) == A + B && c.hint_pairs == 2 &&
+                  c.hint_dropped == 1 && c.hint_fallback_rows == 0, "chain model: edges lowered: default %s, exclusive alone %s, unfiltered %s, defect m %s (expected %s, %s, %s%s, %s%s)",
+                  kept(a, {}).c_str(), kept(a, exclusive_only).c_str(), kept(a, unfiltered).c_str(), kept({1}, {}).c_str(), A.c_str(), A.c_str(), A.c_str(), B.c_str(), A.c_str(), B.c_str());
+        }
+        // the support rule on its own, and its fallback, on the chain with a third detector that has a boundary edge and no
+        // more. Defect a: a-m, the one edge with a fired end. The third detector: no edge of the group has a fired end, so
+        // support alone lets both through, and the exclusive rule keeps the first
+        {
+            SurgerySetup T;
+            auto ft = fs;
+            add(ft, {2}, {}, 4, 0.02);
+            build(T, ft, 3, 1);
+            const auto& K = T.joint->union_find();
+            const int k_am = K.edge_index(0, 1), k_mb = K.edge_index(1, -1);
+            CorrelatedCounts c;
+            auto kept = [&](const std::vector<int>& d, const CorrelatedOptions& opt) { decode_correlated(T, d, o, cws, U, opt); std::vector<int> v; for (const auto& ef : cws.hints) v.push_back(ef.first); return v; };
+            const auto s_a = kept(a, group_only), s_3 = kept({2}, group_only), d_3 = kept({2}, {}), one_3 = kept({2}, one);
+            decode_correlated(T, {2}, o, cws, U, {}, &c);
+            CHECK(k_am >= 0 && k_am < k_mb && s_a == std::vector<int>{k_am} && s_3 == std::vector<int>({k_am, k_mb}) && d_3 == std::vector<int>{k_am} && one_3.empty() && c.hint_fallback_rows == 1 &&
+                  c.hint_fallback_pairs == 2 && c.hint_dropped == 1, "chain model with a third detector: %zu edges lowered by the support rule for defect a, %zu for the third detector, %zu with the "
+                  "exclusive rule, %zu without the fallback (expected 1, 2, 1, 0)", s_a.size(), s_3.size(), d_3.size(), one_3.size());
+        }
+        // the exclusive rule marks vertices with the number of the group. When the numbers run out they start again at 1,
+        // and the marks of the first group 1 (on m, here) must not count for the new one
+        {
+            CorrelatedScratch w;
+            decode_correlated(M, a, o, w, U, exclusive_only);
+            const bool first = w.stamp == 1 && w.claimed[1] == 1;
+            w.stamp = std::numeric_limits<int>::max() - 1;
+            decode_correlated(M, a, o, w, U, exclusive_only);
+            CHECK(first && w.stamp == 1 && w.hints.size() == 1 && w.hints[0].first == am, "chain model: %zu edges lowered after the group numbers started again (expected 1)", w.hints.size());
+        }
+        // the marks on the other type's graph, which only runs with more than two passes use, the same way: the chain with
+        // the two types exchanged. The second pass's correction names a-m and m-boundary, and the exclusive rule keeps one
+        {
+            SurgerySetup B;
+            std::vector<SurgeryFault> fb;
+            add(fb, {}, {0}, 0, 0.0195); add(fb, {}, {0, 1}, 0, 0.002); add(fb, {}, {1}, 0, 0.002);
+            add(fb, {0}, {0, 1}, 1, 0.01); add(fb, {0}, {1}, 1, 0.01); add(fb, {0}, {0}, 1, 0.001); add(fb, {0}, {}, 1, 0.05);
+            build(B, fb, 1, 2);
+            CorrelatedOptions four = exclusive_only;
+            four.passes = 4;
+            CorrelatedScratch w;
+            CorrelatedCounts c1, c2;
+            decode_correlated(B, {0}, {0}, w, U, four, &c1);
+            const bool first = w.stamp == 1 && w.other_claimed[1] == 1;
+            w.stamp = std::numeric_limits<int>::max() - 1;
+            decode_correlated(B, {0}, {0}, w, U, four, &c2);
+            CHECK(first && w.stamp == 1 && c1.hint_edges == 1 && c1.hint_dropped == 1 && c2.hint_edges == 1 && c2.hint_dropped == 1, "chain model with the types exchanged, four passes: %ld edges "
+                  "lowered and %ld dropped after the group numbers started again (expected 1 and 1)", c2.hint_edges, c2.hint_dropped);
+        }
+        // the one-pass decoder that a sweep compares with is of the kind of the second pass. Here the two disagree on a
+        // single defect: its boundary edge (weight 2.58, length 41) is longer than the way over detector 1 (1.2875 twice) for
+        // matching, and shorter in the rounded lengths of union-find (21 twice). The fault given to the sweep is the second
+        {
+            SurgerySetup R;
+            std::vector<SurgeryFault> fr, one_fault;
+            auto p_of = [](double w) { return 1 / (1 + std::exp(w)); };
+            add(fr, {0}, {}, 1, p_of(2.58)); add(fr, {0, 1}, {}, 0, p_of(1.2875)); add(fr, {1}, {}, 2, p_of(1.2875)); add(fr, {}, {0}, 0, 0.01);
+            build(R, fr, 2, 1);
+            add(one_fault, {0}, {}, 2, 0.01);
+            const auto r_uf = sweep_single_faults(R, one_fault, U), r_m = sweep_single_faults(R, one_fault, X);
+            CHECK(r_uf.wrong == 1 && r_uf.wrong_plain == 1 && r_m.wrong == 0 && r_m.wrong_plain == 0, "a fault that only matching decodes rightly: wrong %ld with hints and %ld without (union-find, "
+                  "expected 1 and 1), %ld and %ld (matching, 0 and 0)", r_uf.wrong, r_uf.wrong_plain, r_m.wrong, r_m.wrong_plain);
+            // the same in the pair sweep, where the second fault flips only the detector of the other type (no hint follows)
+            add(one_fault, {}, {0}, 0, 0.01);
+            const auto q_uf = sweep_fault_pairs(R, one_fault, 400, 3, U), q_m = sweep_fault_pairs(R, one_fault, 400, 3, X);
+            CHECK(q_uf.cases > 100 && q_uf.cases < 300 && q_uf.wrong == q_uf.cases && q_uf.wrong_plain == q_uf.cases && q_m.cases == q_uf.cases && q_m.wrong == 0 && q_m.wrong_plain == 0,
+                  "a pair that only matching decodes rightly: %ld decoded, wrong %ld with hints and %ld without (union-find, expected all), %ld and %ld (matching, none)", q_uf.cases, q_uf.wrong,
+                  q_uf.wrong_plain, q_m.wrong, q_m.wrong_plain);
+        }
+        // faults that the hints repair: with a and the other type's edge fired unfiltered hints predict 2 (above) and one
+        // pass predicts 1, so a mechanism with those detectors and mask 2 counts as repaired; so does a pair of them
+        {
+            std::vector<SurgeryFault> alone, two;
+            add(alone, {0}, {0}, 2, 0.25); add(two, {0}, {}, 2, 0.3); add(two, {}, {0}, 0, 0.3);
+            bool ok = true;
+            long cases = 0;
+            for (const auto second : {U, X}) {
+                const auto w = sweep_single_faults(M, alone, second, unfiltered), q = sweep_fault_pairs(M, two, 400, 3, second, unfiltered);
+                cases = q.cases;
+                ok = ok && w.cases == 1 && w.wrong == 0 && w.wrong_p == 0 && w.wrong_plain == 1 && w.wrong_plain_p == 0.25 && w.broken == 0 && w.broken_p == 0 && w.repaired == 1 && w.repaired_p == 0.25;
+                ok = ok && q.cases > 100 && q.cases < 300 && q.wrong == 0 && q.wrong_plain == q.cases && q.broken == 0 && q.repaired == q.cases;
+            }
+            CHECK(ok, "chain model: a fault, or one of %ld pairs, that the hints repair is not counted as repaired", cases);
+        }
+        // the sweep over every single fault finds exactly that mechanism, and none with the rules
+        const auto s_unf = sweep_single_faults(M, fs, U, unfiltered), s_def = sweep_single_faults(M, fs, U), m_unf = sweep_single_faults(M, fs, X, unfiltered), m_def = sweep_single_faults(M, fs, X);
+        CHECK(s_unf.cases == 6 && s_unf.broken == 1 && s_unf.broken_p == 0.001 && s_unf.wrong == 1 && s_unf.wrong_plain == 0 && s_unf.repaired == 0 && m_unf.broken == 1 && s_def.cases == 6 &&
+              s_def.wrong == 0 && m_def.wrong == 0 && std::abs(s_def.total_p - 0.0445) < 1e-15,
+              "chain model: single-fault sweep (%ld of %ld broken without the rules, %ld with)", s_unf.broken, s_unf.cases, s_def.broken);
+        CHECK(same_sweep(s_unf, reference_fault_sweep(M, fs, U, unfiltered)) && same_sweep(s_def, reference_fault_sweep(M, fs, U, {})) && same_sweep(m_unf, reference_fault_sweep(M, fs, X, unfiltered)),
+              "chain model: sweep_single_faults differs from its recount");
+        // pairs of faults: the sweep against its recount, and against the exact shares from every ordered pair of the
+        // seven mechanisms, each with the product of their probabilities (within four standard errors)
+        const long pairs = 5000;
+        const auto p_unf = sweep_fault_pairs(M, fs, pairs, 5, U, unfiltered), p_def = sweep_fault_pairs(M, fs, pairs, 5, U), p_m = sweep_fault_pairs(M, fs, pairs, 5, X, unfiltered);
+        // mechanisms outside either graph, or with no detector at all, are in neither sweep
+        {
+            auto more = fs;
+            add(more, {0, 1, 2}, {}, 1, 0.2); add(more, {0}, {0, 1, 2}, 2, 0.2); add(more, {}, {}, 0, 0.2);
+            CHECK(same_sweep(sweep_single_faults(M, more, U, unfiltered), s_unf) && same_sweep(sweep_fault_pairs(M, more, pairs, 5, U, unfiltered), p_unf),
+                  "chain model: a sweep decodes a mechanism with more than two detectors of a type, or with none");
+        }
+        CHECK(same_sweep(p_unf, reference_pair_sweep(M, fs, pairs, 5, U, unfiltered)) && same_sweep(p_def, reference_pair_sweep(M, fs, pairs, 5, U, {})) &&
+              same_sweep(p_m, reference_pair_sweep(M, fs, pairs, 5, X, unfiltered)) && p_unf.broken > p_def.broken && std::abs(p_def.total_p - 0.0945) < 1e-15 &&
+              sweep_fault_pairs(M, fs, 0, 5).cases == 0 && sweep_fault_pairs(M, fs, 0, 5).drawn == 0, "chain model: sweep_fault_pairs differs from its recount (%ld pairs decoded; broken %ld without the rules, %ld with)", p_unf.cases,
+              p_unf.broken, p_def.broken);
+        // Then again with noise channels: the one pair of mechanisms that unfiltered hints break is two outcomes of one
+        // channel, so no shot has both; two other mechanisms have channels of their own.
+        {
+            TwoPassReference ref(M);
+            DecodeScratch plain;
+            std::size_t bi = 0, bj = 0;            // that pair
+            double worst = 0, broken_p[2] = {0, 0};
+            FaultSweep got[2] = {p_unf, {}};
+            auto by_channel = fs;
+            for (int run = 0; run < 2; ++run) {
+                FaultSweep share;                  // the probabilities of a draw that is a pair, and of a wrong one
+                double different = 0;
+                for (std::size_t i = 0; i < fs.size(); ++i)
+                    for (std::size_t j = 0; j < fs.size(); ++j) {
+                        if (i == j || (run == 1 && ((i == bi && j == bj) || (i == bj && j == bi)))) continue;
+                        const double p = fs[i].p * fs[j].p / (0.0945 * 0.0945);
+                        const long before = share.broken;
+                        different += p;
+                        tally_fault_set(share, ref, plain, odd_ones(fs[i].dets, fs[j].dets), odd_ones(fs[i].other, fs[j].other), unsigned(fs[i].mask) ^ unsigned(fs[j].mask), p, U, unfiltered);
+                        if (run == 0 && share.broken > before) { bi = i; bj = j; }
+                    }
+                if (run == 0) {
+                    by_channel[bi].channel = by_channel[bj].channel = 7;
+                    for (std::size_t i = 0, k = 0; i < fs.size(); ++i) if (i != bi && i != bj && k < 2) by_channel[i].channel = int(k++);
+                    got[1] = sweep_fault_pairs(M, by_channel, pairs, 5, U, unfiltered);
+                }
+                auto off = [&](long n, double p) { return p > 0 ? std::abs(double(n) - double(pairs) * p) / std::sqrt(double(pairs) * p * (1 - p)) : n == 0 ? 0.0 : 1e9; };
+                const FaultSweep& g = got[run];
+                worst = std::max({worst, off(g.cases, different), off(g.wrong, share.wrong_p), off(g.wrong_plain, share.wrong_plain_p), off(g.broken, share.broken_p)});
+                broken_p[run] = share.broken_p;
+            }
+            CHECK(bi != bj && worst < 4 && broken_p[1] == 0 && got[0].broken > 100 && got[1].broken == 0 && got[0].drawn == pairs && got[1].drawn == pairs && got[1].cases < got[0].cases &&
+                  same_sweep(got[1], reference_pair_sweep(M, by_channel, pairs, 5, U, unfiltered)), "chain model: the shares of the pairs are %.1f standard errors from the exact ones (%ld and, "
+                  "with channels, %ld pairs decoded of %ld and %ld drawn; broken %ld and %ld)", worst, got[0].cases, got[1].cases, got[0].drawn, got[1].drawn, got[0].broken, got[1].broken);
+            // per_shot() estimates the sum of p_i p_j over the broken pairs, each counted once. It divides by the draws. A
+            // third of them take one mechanism twice here, so dividing by the pairs decoded would give half as much again
+            const double exact = broken_p[0] * 0.0945 * 0.0945 / 2, est = p_unf.per_shot(p_unf.broken), se = exact / std::sqrt(broken_p[0] * double(pairs));
+            CHECK(std::abs(est - exact) < 4 * se && std::abs(est * double(pairs) / (double(p_unf.broken) * 0.0945 * 0.0945 / 2) - 1) < 1e-12 && FaultSweep{}.per_shot(0) == 0,
+                  "chain model: broken pairs per shot %.3e, exact %.3e +- %.1e", est, exact, se);
+        }
+    }
+    // ---- 4. the correlation tables. The reverse one on the hand-made list of [surgery-joint]: each joint edge e lists
+    // the other-type edges o it shares mechanisms with, with the factor log((1-c)/c) / w0(o), c = p(e and o) / p(e)
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs(5);
+        fs[0].dets = {0, 1}; fs[0].other = {0, 1}; fs[0].mask = 1; fs[0].p = 0.01;
+        fs[1].dets = {0, 1}; fs[1].mask = 1; fs[1].p = 0.02;
+        fs[2].other = {0, 1}; fs[2].p = 0.03;
+        fs[3].dets = {1, 2}; fs[3].other = {1}; fs[3].p = 0.005;
+        fs[4].dets = {2}; fs[4].mask = 2; fs[4].p = 0.01;
+        build(M, fs, 3, 2);
+        auto xor_p = [](double a, double b) { return a * (1 - b) + b * (1 - a); };
+        auto w = [](double p) { p = std::clamp(p, 1e-15, 0.5 - 1e-12); return std::log((1 - p) / p); };
+        const auto& J = M.joint->union_find();
+        const int o01 = M.other_uf->edge_index(0, 1), o1b = M.other_uf->edge_index(1, -1), e01 = J.edge_index(0, 1), e12 = J.edge_index(1, 2), e2b = J.edge_index(2, -1);
+        const double b1 = w(0.01 / xor_p(0.01, 0.02)) / w(xor_p(0.01, 0.03)), b2 = w(0.005 / 0.005) / w(0.005);
+        bool ok = o01 >= 0 && o1b >= 0 && e01 >= 0 && e12 >= 0 && e2b >= 0 && M.correlated_back.size() == J.edge.size() && M.correlated_back_pairs == 2 && M.other_hyperedge_faults == 0;
+        ok = ok && M.correlated_back[std::size_t(e01)].size() == 1 && M.correlated_back[std::size_t(e12)].size() == 1 && M.correlated_back[std::size_t(e2b)].empty();
+        ok = ok && M.correlated_back[std::size_t(e01)][0].first == o01 && std::abs(M.correlated_back[std::size_t(e01)][0].second - b1) < 1e-12;
+        ok = ok && M.correlated_back[std::size_t(e12)][0].first == o1b && std::abs(M.correlated_back[std::size_t(e12)][0].second / b2 - 1) < 1e-9;   // b2 is 7.6e-13: relative
+        auto factor = [&](int e) { return e >= 0 && std::size_t(e) < M.correlated_back.size() && !M.correlated_back[std::size_t(e)].empty() ? M.correlated_back[std::size_t(e)][0].second : -1.0; };
+        CHECK(ok && correlation_table_check(M, fs).ok, "reverse correlation table on a hand-made list: factors %.6f / %.3e expected %.6f / %.3e (%d pairs)", factor(e01), factor(e12), b1, b2,
+              M.correlated_back_pairs);
+        // a mechanism with three detectors of the other type is outside its graph and both tables, and is counted
+        fs.push_back(SurgeryFault{});
+        fs.back().dets = {0}; fs.back().other = {0, 1, 2}; fs.back().p = 0.004;
+        SurgerySetup M3;
+        build(M3, fs, 3, 3);
+        CHECK(M3.other_hyperedge_faults == 1 && M3.other_hyperedge_p == 0.004 && M3.correlated_pairs == 2 && M3.correlated_back_pairs == 2,
+              "a mechanism with three detectors of the other type: %d counted (p %.3g), %d pairs", M3.other_hyperedge_faults, M3.other_hyperedge_p, M3.correlated_pairs);
+    }
+    // the order of a row is that of the probabilities, not of the factors. Given other edge (0, 1), 0-boundary fired with
+    // c = 0.302 and 1-boundary with c = 0.201, but the latter is the rarer edge and has the smaller factor (0.224 against
+    // 0.284). Both defects fired and the boundary takes one edge of a group: the likelier edge keeps its hint.
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        add(fs, {0}, {0, 1}, 1, 0.003); add(fs, {0}, {}, 1, 0.047); add(fs, {1}, {0, 1}, 0, 0.002); add(fs, {1}, {}, 0, 0.0001); add(fs, {}, {0, 1}, 0, 0.005);
+        add(fs, {0, 2}, {}, 2, 0.22); add(fs, {2}, {}, 0, 0.22);
+        build(M, fs, 3, 2);
+        const auto& J = M.joint->union_find();
+        const int e0 = J.edge_index(0, -1), e1 = J.edge_index(1, -1), o = M.other_uf->edge_index(0, 1);
+        CorrelatedScratch cws;
+        CorrelatedCounts c;
+        const unsigned r = decode_correlated(M, {0, 1}, {0, 1}, cws, U, {}, &c), m = decode_correlated(M, {0, 1}, {0, 1}, cws, X);
+        const Hints row = o >= 0 ? M.correlated[std::size_t(o)] : Hints{};
+        CHECK(row.size() == 2 && row[0].first == e0 && row[1].first == e1 && std::abs(row[0].second - 0.284172) < 1e-6 && std::abs(row[1].second - 0.223645) < 1e-6 && r == 1 && m == 1 &&
+              cws.hints == Hints{row[0]} && c.hint_dropped == 1 && c.hint_edges == 1 && correlation_table_check(M, fs).ok,
+              "a row in which the likelier edge has the larger factor: %zu entries, %ld lowered, predictions %u and %u (expected 1 and 1)", row.size(), c.hint_edges, r, m);
+    }
+    // the weights of a group: detectors 0 and 1, each with a boundary edge of length 64 (masks 1 and 2) and joined by an
+    // edge of length 74. One other-type edge comes with 1-boundary (c = 0.384) and, rarely, with 0-1 (c = 0.0102). On its
+    // own 1-boundary is lowered to 8 and 0-1 to 73 only, so the single fault that flips both detectors and that edge is
+    // decoded as 1-boundary plus an ordinary 0-boundary, 8 + 64 = 72: wrong. Against the likelier edge 0-1 costs 66.
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        add(fs, {0}, {}, 1, 0.018); add(fs, {1}, {}, 2, 0.0105); add(fs, {0, 1}, {}, 0, 0.0096);
+        add(fs, {1}, {0}, 2, 0.0075); add(fs, {0, 1}, {0}, 0, 0.0002); add(fs, {}, {0}, 0, 0.012);
+        build(M, fs, 2, 1);
+        const auto& J = M.joint->union_find();
+        const int e0 = J.edge_index(0, -1), e01 = J.edge_index(0, 1), e1 = J.edge_index(1, -1);
+        CorrelatedOptions own;
+        own.weights = HintWeights::Independent;
+        CorrelatedScratch cws;
+        auto length = [&](int e) { for (const auto& ef : cws.hints) if (ef.first == e) return std::llround(UnionFindDecoder::kScale * ef.second * J.edge[std::size_t(e)].w); return J.edge[std::size_t(e)].len; };
+        const unsigned r = decode_correlated(M, {0, 1}, {0}, cws, U), m = decode_correlated(M, {0, 1}, {0}, cws, X);
+        const long long l1 = length(e1), l01 = length(e01);
+        const unsigned ro = decode_correlated(M, {0, 1}, {0}, cws, U, own), mo = decode_correlated(M, {0, 1}, {0}, cws, X, own);
+        const long long o1 = length(e1), o01 = length(e01);
+        const auto def = sweep_single_faults(M, fs, U), def_m = sweep_single_faults(M, fs, X), bad = sweep_single_faults(M, fs, U, own), bad_m = sweep_single_faults(M, fs, X, own);
+        CHECK(J.edge[std::size_t(e0)].len == 64 && J.edge[std::size_t(e1)].len == 64 && J.edge[std::size_t(e01)].len == 74 && l1 == 8 && l01 == 66 && o1 == 8 && o01 == 73 && r == 0 && m == 0 && ro == 3 &&
+              mo == 3 && correlation_table_check(M, fs).ok, "weights of a group: hinted lengths %lld / %lld (expected 8 / 66), each on its own %lld / %lld (8 / 73); predictions %u, %u and %u, %u (0, 0, 3, 3)",
+              l1, l01, o1, o01, r, m, ro, mo);
+        CHECK(def.broken == 0 && def_m.broken == 0 && bad.broken == 1 && bad_m.broken == 1 && bad.broken_p == 0.0002, "weights of a group: single faults broken %ld / %ld (expected none), each edge on its own "
+              "%ld / %ld (expected one)", def.broken, def_m.broken, bad.broken, bad_m.broken);
+    }
+    // a likeliest edge above one half: 1-boundary fires with c = 0.603 given the other-type edge and is an erasure, 0-1
+    // with c = 0.101 costs log(6), length 29. An ordinary 0-boundary has length 25. With both detectors and the
+    // other-type edge fired, 1-boundary and 0-boundary explain it better (0.006 x 0.17 against 0.001 x 0.83), and win.
+    // Charged against "1-boundary did not fire", 0-1 would have length 22 and win.
+    {
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        add(fs, {0}, {}, 1, 0.17); add(fs, {1}, {0}, 2, 0.006); add(fs, {0, 1}, {0}, 0, 0.001); add(fs, {}, {0}, 0, 0.003);
+        build(M, fs, 2, 1);
+        const auto& J = M.joint->union_find();
+        const int e0 = J.edge_index(0, -1), e01 = J.edge_index(0, 1), e1 = J.edge_index(1, -1);
+        CorrelatedScratch cws;
+        CorrelatedCounts c;
+        auto length = [&](int e) { for (const auto& ef : cws.hints) if (ef.first == e) return std::llround(UnionFindDecoder::kScale * ef.second * J.edge[std::size_t(e)].w); return J.edge[std::size_t(e)].len; };
+        const unsigned r = decode_correlated(M, {0, 1}, {0}, cws, U, {}, &c), m = decode_correlated(M, {0, 1}, {0}, cws, X);
+        CHECK(length(e0) == 25 && length(e1) == 0 && length(e01) == 29 && c.hint_edges == 2 && c.hint_erased == 1 && r == 3 && m == 3 && correlation_table_check(M, fs).ok,
+              "a likeliest edge above one half: lengths %lld / %lld / %lld (expected 25 / 0 / 29), predictions %u and %u (3 and 3)", length(e0), length(e1), length(e01), r, m);
+    }
+    // equal probabilities tie, also when their sums differ in the last place, and ties go to the lower edge: the same
+    // three mechanisms behind a-m and m-boundary of the chain, listed in opposite orders
+    {
+        const double t[3] = {0.0005, 0.0006, 0.0008};
+        SurgerySetup M;
+        std::vector<SurgeryFault> fs;
+        add(fs, {0}, {}, 1, 0.02); add(fs, {0, 1}, {}, 0, 0.002); add(fs, {1}, {}, 2, 0.002); add(fs, {}, {0}, 0, 0.005);
+        for (int i = 0; i < 3; ++i) add(fs, {0, 1}, {0}, 0, t[i]);
+        for (int i = 2; i >= 0; --i) add(fs, {1}, {0}, 2, t[i]);
+        build(M, fs, 2, 1);
+        const int am = M.joint->union_find().edge_index(0, 1), mb = M.joint->union_find().edge_index(1, -1);
+        CorrelatedScratch cws;
+        CorrelatedOptions exclusive_only;
+        exclusive_only.support = HintSupport::All;
+        decode_correlated(M, {0}, {0}, cws, U, exclusive_only);
+        CHECK((t[0] + t[1]) + t[2] < (t[2] + t[1]) + t[0] && am < mb && M.correlated[0].size() == 2 && M.correlated[0][0].first == am && M.correlated[0][1].first == mb && cws.hints.size() == 1 &&
+              cws.hints[0].first == am && correlation_table_check(M, fs).ties > 0 && correlation_table_check(M, fs).ok, "equally likely edges of a row are not taken in the order of their index");
+    }
+    // ---- 5. a single d = 3 patch, 14 rounds of memory (the rounds of the Gamma-1 review), where unfiltered hints break
+    // single faults: every variant against the recount, the tallies of run_surgery_decoders, the counts, the sweeps, and
+    // what the second pass is worth. One setup for all of it, since building the chip is most of the time; [surgery-joint]
+    // recounts the two decoders on four setups more, three of them with several observables.
+    {
+        const auto E = surgery_memory(3, 14, 'Z');
+        const auto D = surgery_chip(E.sched.lat, "beta1"); const auto R = analyze(D); const auto nm = noise_model(D, R);
+        auto M = prepare_surgery(D, R, nm, E, 'Z', true);
+        const auto faults = surgery_faults(M, true);
+        const auto T = correlation_table_check(M, faults);
+        CHECK(T.ok && T.own == M.correlated_pairs + M.correlated_back_pairs && M.correlated_pairs > 0 && M.correlated_back_pairs > 0 && T.only_relative >= 0 && T.ties > 0 && T.not_by_factor > 0,
+              "memory d=3: correlation tables against the fault list (%d entries of %d + %d, %d more with relative weights, %d ties, %d rows not in the order of the factors)", T.own, M.correlated_pairs,
+              M.correlated_back_pairs, T.only_relative, T.ties, T.not_by_factor);
+        typedef CorrelatedRecount CR;
+        const long shots = 6000;
+        const double strength = 0.6;
+        const auto rc = correlated_recount(M, shots, 17, strength);
+        // one run with the options per decoder
+        const std::vector<SurgeryDecoderSpec> specs = {{SurgeryDecoder::JointUF, {}}, {SurgeryDecoder::CorrelatedUF, {}}, {SurgeryDecoder::CorrelatedUF, unfiltered},
+                                                       {SurgeryDecoder::Correlated, {}}, {SurgeryDecoder::Correlated, unfiltered}};
+        const auto mix = run_surgery_decoders(M, shots, 17, specs);
+        std::printf("  d=3 memory, 14 rounds: %d detectors + %zu of the other type, %d correlated edge pairs (%d the other way), %d mechanisms outside the other type's graph; %ld shots, %ld with defects "
+                    "of both types\n", M.jdem.n_det, M.other_detectors.size(), M.correlated_pairs, M.correlated_back_pairs, M.other_hyperedge_faults, shots, rc.both);
+        std::printf("    any observable wrong: union-find %ld; two passes, union-find second %ld (unfiltered hints %ld), matching second %ld (%ld); %ld fixed and %ld broken against union-find\n",
+                    mix[0].any_errors, mix[1].any_errors, mix[2].any_errors, mix[3].any_errors, mix[4].any_errors, rc.better, rc.worse);
+        std::printf("    shots where a variant predicts differently from the default (or takes other hints):");
+        for (int v = 1; v < CR::kVariants; ++v) std::printf(" %s %ld (%ld)%s", correlated_variant_name(v), rc.differs[v], rc.other_hints[v], v + 1 < CR::kVariants ? "," : "\n");
+        std::printf("    per shot with defects of both types: %.2f table rows read (%.2f with no fired end), %.2f pairs, %.2f dropped by the rules, %.2f edges lowered, %.3f of them to length 0\n",
+                    double(rc.counts.hint_lookups) / double(std::max(rc.both, 1L)), double(rc.counts.hint_fallback_rows) / double(std::max(rc.both, 1L)),
+                    double(rc.counts.hint_pairs) / double(std::max(rc.both, 1L)), double(rc.counts.hint_dropped) / double(std::max(rc.both, 1L)),
+                    double(rc.counts.hint_edges) / double(std::max(rc.both, 1L)), double(rc.counts.hint_erased) / double(std::max(rc.both, 1L)));
+        {
+            long mism = 0;
+            std::string where;
+            for (int v = 0; v < CR::kVariants; ++v) { mism += rc.mismatch[v]; if (rc.mismatch[v]) where += std::string(" ") + correlated_variant_name(v) + " " + std::to_string(rc.mismatch[v]); }
+            CHECK(mism == 0, "memory d=3: decode_correlated differs from the reference:%s", where.c_str());
+            CHECK(rc.mism_random == 0, "memory d=3: decode_correlated differs from the reference in %ld shots with options drawn at random", rc.mism_random);
+            // every variant is a different decoder on these shots, so the recount can tell them apart
+            bool distinct = rc.differs[CR::Matching] > 0 && rc.other_hints[CR::Matching] == 0;
+            for (int v = 2; v < CR::kVariants; ++v) distinct = distinct && rc.other_hints[v] > 0;
+            CHECK(distinct, "memory d=3: a variant never takes other hints than the default, or the matching second pass never predicts differently");
+        }
+        CHECK(rc.mism_counted == 0, "memory d=3: the counted decode differs from the plain one in %ld shots", rc.mism_counted);
+        CHECK(rc.bad_correction == 0, "memory d=3: in %ld shots the correction does not give back the defects or the prediction", rc.bad_correction);
+        CHECK(rc.rebuilt > 300 && rc.mism_rebuilt == 0, "memory d=3: a decoder rebuilt with the hinted probabilities decodes differently in %ld of %ld shots (%ld left out: an erasure)", rc.mism_rebuilt,
+              rc.rebuilt, rc.not_rebuilt);
+        // the operation counts: one joint pass per shot with defects of the decoded type, one pass on the other type
+        // where both have defects; every defect loaded once; one table row per edge of the first correction
+        const auto& k = rc.counts;
+        CHECK(k.joint_runs == rc.decoded && k.other_runs == rc.both && k.hint_transfers == rc.both && k.joint.loads == rc.defects && k.other.loads == rc.other_defects && k.hint_lookups == rc.first_edges &&
+              k.other.corrections == rc.first_edges && k.joint.corrections == rc.correction_edges && k.other.growth_iters == rc.other_iterations && k.joint.growth_iters == rc.joint_iterations &&
+              rc.both > 0 && rc.both < rc.decoded && k.joint.finds >= k.joint.unions && k.joint.edge_updates <= k.joint.edge_visits,
+              "memory d=3: operation counts of the passes (%ld / %ld runs for %ld / %ld shots; %ld lookups for %ld edges)", k.other_runs, k.joint_runs, rc.both, rc.decoded, k.hint_lookups,
+              rc.first_edges);
+        CHECK(k.hint_lookups == rc.rows && k.hint_pairs == rc.pairs && k.hint_fallback_rows == rc.fallback_rows && k.hint_fallback_pairs == rc.fallback_pairs && k.hint_dropped == rc.pairs - rc.kept &&
+              k.hint_edges == rc.lowered && k.hint_erased == rc.erased && rc.kept < rc.pairs && rc.lowered <= rc.kept && rc.fallback_rows > 0 && rc.fallback_rows < rc.rows && rc.erased > 0 &&
+              rc.erased < rc.lowered, "memory d=3: operation counts of the hints (%ld pairs, %ld in rows without a fired end, %ld dropped, %ld lowered, %ld erased; recount %ld, %ld, %ld, %ld, %ld)",
+              k.hint_pairs, k.hint_fallback_pairs, k.hint_dropped, k.hint_edges, k.hint_erased, rc.pairs, rc.fallback_pairs, rc.pairs - rc.kept, rc.lowered, rc.erased);
+        // the run: every entry is the decoder of the recount, and the comparisons between entries are its
+        CHECK(mix[1].errors == rc.err && mix[1].any_errors == rc.any && mix[0].any_errors == rc.any_uf && mix[1].worse_than[0] == rc.worse && mix[0].worse_than[1] == rc.better &&
+              mix[2].differ_with[1] == rc.differs[CR::Unfiltered] && mix[3].differ_with[1] == rc.differs[CR::Matching] && mix[4].differ_with[1] == rc.differs[CR::UnfilteredMatching] &&
+              mix[1].worse_than[2] - mix[2].worse_than[1] == mix[1].any_errors - mix[2].any_errors, "memory d=3: run_surgery_decoders differs from the recount (any wrong %ld vs %ld)", mix[1].any_errors,
+              rc.any);
+        CHECK(!mix[1].correlated.every_hint() && mix[2].correlated.every_hint() && !mix[3].correlated.every_hint() && mix[4].correlated.every_hint(),
+              "memory d=3: run_surgery_decoders reports other hint options than it was given");
+        bool statistics = rc.max_defects > 1 && rc.leaks > 0;
+        for (const auto& r : mix)
+            statistics = statistics && r.mean_defects == double(rc.defects) / double(shots) && r.max_defects == rc.max_defects && r.leak_events_per_shot == double(rc.leaks) / double(shots) &&
+                         r.detection_rate == r.mean_defects / M.jdem.n_det;
+        CHECK(statistics, "memory d=3: defects or leakage events of run_surgery_decoders differ from the recount (%.4f per shot, at most %d, %.4f leakage events; recount %.4f, %d, %.4f)", mix[0].mean_defects,
+              mix[0].max_defects, mix[0].leak_events_per_shot, double(rc.defects) / double(shots), rc.max_defects, double(rc.leaks) / double(shots));
+        // the same through one CorrelatedOptions for the whole run, and through each decoder alone; unfiltered hints
+        // against a second recount, which has no rules in it (surgery_recount)
+        {
+            const std::vector<SurgeryDecoder> modes = {SurgeryDecoder::JointUF, SurgeryDecoder::CorrelatedUF, SurgeryDecoder::Correlated};
+            const auto rs = run_surgery_decoders(M, shots, 17, modes), old = run_surgery_decoders(M, shots, 17, modes, -1, unfiltered);
+            const auto old_rc = surgery_recount(M, shots, 17, modes, unfiltered);
+            const auto alone = run_surgery_frame(M, shots, 17, SurgeryDecoder::CorrelatedUF), alone_m = run_surgery_frame(M, shots, 17, SurgeryDecoder::Correlated);
+            auto same = [](const SurgeryResult& x, const SurgeryResult& y) { return x.errors == y.errors && x.any_errors == y.any_errors && x.decoder == y.decoder; };
+            CHECK(same(rs[0], mix[0]) && same(rs[1], mix[1]) && same(rs[2], mix[3]) && same(old[1], mix[2]) && same(old[2], mix[4]) && same(alone, mix[1]) && same(alone_m, mix[3]) &&
+                  alone.worse_than == std::vector<long>{0}, "memory d=3: a two-pass decoder alone, or with the options of the run, differs from its entry in a run with options per decoder");
+            bool recounted = true;
+            for (std::size_t m = 0; m < modes.size(); ++m)
+                recounted = recounted && old[m].errors == old_rc.err[m] && old[m].any_errors == old_rc.any[m] && old[m].differ_with == old_rc.differ[m] && old[m].worse_than == old_rc.worse[m];
+            CHECK(recounted && old[1].differ_with[0] > 0 && mix[1].differ_with[0] > 0, "memory d=3: unfiltered hints differ from the recount, or two passes never differ from one");
+            std::vector<SurgeryDecoderSpec> bad = specs;
+            bad[3].correlated.passes = 4;          // a matching second pass cannot take more than two passes
+            CHECK(throws([&] { run_surgery_decoders(M, 10, 1, bad); }) && throws([&] { run_surgery_decoders(M, 10, 1, std::vector<SurgeryDecoderSpec>{}); }),
+                  "run_surgery_decoders accepted a decoder with options it cannot take, or no decoder");
+        }
+        // the cost profile: the same decodes (its failures are those of the run, its counts those of the recount), and every
+        // histogram of cycles against the recount, on the two designs and on a model in which no two prices are equal; with
+        // two passes, and with four, where a shot runs each pass twice
+        {
+            UFCostModel odd;
+            odd.name = "odd"; odd.fixed = 101; odd.empty = 7;
+            const long prices[] = {3, 5, 11, 13, 17, 19, 23, 29, 31, 37, 41};
+            for (int i = 0; i < UFOpCounts::kFields; ++i) odd.per[i] = prices[i];
+            odd.hint_fixed = 59; odd.hint_row = 43; odd.hint_pair = 47; odd.hint_kept = 53;
+            const std::vector<UFCostModel> models = {odd, UFCostModel::serial_bram(), UFCostModel::parallel_growth()};
+            const auto P = run_correlated_profile(M, shots, 17, models);
+            const auto& c = P.counts;
+            bool same = P.shots == shots && P.decoded == rc.decoded && P.both == rc.both && P.any_plain == mix[0].any_errors && P.any_correlated == mix[1].any_errors && P.plain.loads == rc.defects;
+            for (int i = 0; i < UFOpCounts::kFields; ++i) same = same && c.other.get(i) == k.other.get(i) && c.joint.get(i) == k.joint.get(i);
+            same = same && c.other_runs == k.other_runs && c.joint_runs == k.joint_runs && c.hint_transfers == k.hint_transfers && c.hint_lookups == k.hint_lookups && c.hint_pairs == k.hint_pairs && c.hint_dropped == k.hint_dropped &&
+                   c.hint_fallback_rows == k.hint_fallback_rows && c.hint_fallback_pairs == k.hint_fallback_pairs && c.hint_edges == k.hint_edges && c.hint_erased == k.hint_erased;
+            CHECK(same, "memory d=3: run_correlated_profile decodes differently from the run or the recount (%ld / %ld wrong, run %ld / %ld)", P.any_plain, P.any_correlated, mix[0].any_errors,
+                  mix[1].any_errors);
+            auto cycles_agree = [](const CorrelatedProfile& Q, const ProfileRecount& r) {
+                return Q.plain_cycles == r.plain && Q.first_cycles == r.first && Q.hint_cycles == r.hint && Q.second_cycles == r.second && Q.correlated_cycles == r.whole;
+            };
+            CorrelatedOptions four, three;
+            four.passes = 4; three.passes = 3;
+            const auto P4 = run_correlated_profile(M, shots, 17, models, four);
+            CHECK(cycles_agree(P, profile_recount(M, shots, 17, models)) && P.plain_cycles.size() == 3 && P.hint_cycles[0].size() > 50, "memory d=3: the cycles of the profile differ from the recount");
+            const long four_wrong = run_surgery_frame(M, shots, 17, SurgeryDecoder::CorrelatedUF, -1, four).any_errors;
+            CHECK(cycles_agree(P4, profile_recount(M, shots, 17, models, four)) && P4.counts.other_runs == 2 * P4.both && P4.counts.joint_runs == P4.decoded + P4.both && P4.any_correlated == four_wrong,
+                  "memory d=3: the profile with four passes differs from the recount or the run (%ld first and %ld second passes, %ld wrong, run %ld)", P4.counts.other_runs, P4.counts.joint_runs,
+                  P4.any_correlated, four_wrong);
+            std::printf("    model cycles per shot, one pass / two passes (first + hints + second): serial %.1f / %.1f (%.1f + %.1f + %.1f), parallel growth %.1f / %.1f\n",
+                        StreamProfile::mean(P.plain_cycles[1]), StreamProfile::mean(P.correlated_cycles[1]), StreamProfile::mean(P.first_cycles[1]), StreamProfile::mean(P.hint_cycles[1]),
+                        StreamProfile::mean(P.second_cycles[1]), StreamProfile::mean(P.plain_cycles[2]), StreamProfile::mean(P.correlated_cycles[2]));
+            CHECK(throws([&] { run_correlated_profile(M, 10, 1, models, three); }) && run_correlated_profile(M, 0, 1, models).shots == 0 && run_correlated_profile(M, 0, 1, models).plain_cycles[0].empty(),
+                  "run_correlated_profile accepted an odd number of passes, or counted shots it was not given");
+        }
+        // unfiltered hints are the decoder of results/surgery_study.txt, shot by shot and with either second pass: every pair
+        // in the rows that the first correction names goes to decode_scaled. The rows are sorted likeliest first; in the order
+        // of the joint edges, as they were, they give the same
+        {
+            auto by_edge = M.correlated;
+            for (auto& row : by_edge) std::sort(row.begin(), row.end());
+            SurgeryShot shot(M);
+            UFScratch first;
+            DecodeScratch plain[2];
+            CorrelatedScratch two_pass[2];
+            long apart = 0, hinted = 0, reordered = 0;
+            for (std::size_t o = 0; o < by_edge.size(); ++o) reordered += by_edge[o] != M.correlated[o];
+            for (long s = 0; s < 6000; ++s) {
+                shot.sample(17, s);
+                std::vector<std::pair<int, double>> scaled;
+                if (!shot.other.empty()) {
+                    M.other_uf->decode(shot.other, first);
+                    for (int o : first.correction) scaled.insert(scaled.end(), by_edge[std::size_t(o)].begin(), by_edge[std::size_t(o)].end());
+                }
+                hinted += !scaled.empty();
+                for (int k = 0; k < 2; ++k) {
+                    const DecodeMethod second = k == 0 ? U : X;
+                    apart += decode_correlated(M, shot.fired, shot.other, two_pass[k], second, unfiltered) != unsigned(M.joint->decode_scaled(shot.fired, scaled, plain[k], second));
+                }
+            }
+            CHECK(apart == 0 && hinted > 1000 && reordered > 10, "memory d=3: unfiltered hints differ from decode_scaled with every pair of the rows in %ld of 12000 decodes (%ld shots with hints, "
+                  "%ld rows in another order)", apart, hinted, reordered);
+        }
+        // the gain is in the correlation: with the other-type defects of the shot before, two passes do worse than with
+        // their own by more than three standard errors; with their own they beat plain union-find by as much, and the
+        // rules beat unfiltered hints
+        {
+            const auto h = hint_controls(M, 20000, 17);
+            const double z = double(h.shuffled_worse - h.shuffled_better) / std::sqrt(double(std::max(h.shuffled_worse + h.shuffled_better, 1L)));
+            CHECK(z > 3 && h.mism_no_tables == 0, "memory d=3: with another shot's hints %ld wrong against %ld (%.1f standard errors); with empty tables it differs from union-find in %ld shots",
+                  h.any_shuffled, h.any, z, h.mism_no_tables);
+            const long n = 40000;
+            const auto rs = run_surgery_decoders(M, n, 25, std::vector<SurgeryDecoderSpec>{{SurgeryDecoder::JointUF, {}}, {SurgeryDecoder::CorrelatedUF, {}}, {SurgeryDecoder::CorrelatedUF, unfiltered}});
+            const long fixed = rs[0].worse_than[1], broken = rs[1].worse_than[0];
+            const double zu = double(fixed - broken) / std::sqrt(double(std::max(fixed + broken, 1L)));
+            std::printf("    %ld shots: failures %ld (union-find), %ld (two passes), %ld (two passes, unfiltered hints); against union-find %ld fixed, %ld broken (%.1f standard errors)\n", n,
+                        rs[0].any_errors, rs[1].any_errors, rs[2].any_errors, fixed, broken, zu);
+            CHECK(zu > 3 && rs[1].any_errors < rs[2].any_errors, "memory d=3: two passes against one: %ld fixed, %ld broken (%.1f standard errors); failures %ld with the rules, %ld with unfiltered "
+                  "hints", fixed, broken, zu, rs[1].any_errors, rs[2].any_errors);
+        }
+        // every single fault: the sweeps against their recounts; unfiltered hints break some with either second pass, the
+        // default rules none. Pairs of faults against their recounts.
+        {
+            const auto s_def = sweep_single_faults(M, faults, U), m_def = sweep_single_faults(M, faults, X), s_unf = sweep_single_faults(M, faults, U, unfiltered),
+                       m_unf = sweep_single_faults(M, faults, X, unfiltered);
+            std::printf("    %ld single faults (p %.3f): broken by unfiltered hints %ld (p %.2e, union-find second pass) and %ld (p %.2e, matching); by the default rules %ld and %ld\n", s_def.cases,
+                        s_def.total_p, s_unf.broken, s_unf.broken_p, m_unf.broken, m_unf.broken_p, s_def.broken, m_def.broken);
+            CHECK(same_sweep(s_def, reference_fault_sweep(M, faults, U, {})) && same_sweep(m_def, reference_fault_sweep(M, faults, X, {})) && same_sweep(s_unf, reference_fault_sweep(M, faults, U, unfiltered)),
+                  "memory d=3: sweep_single_faults differs from its recount");
+            CHECK(s_def.cases > 1000 && s_unf.broken > 0 && m_unf.broken > 0 && s_def.broken == 0 && m_def.broken == 0, "memory d=3: single faults broken: %ld / %ld with unfiltered hints (expected some), "
+                  "%ld / %ld with the default rules (expected none)", s_unf.broken, m_unf.broken, s_def.broken, m_def.broken);
+            // the mechanisms carry the numbers of their noise channels, and pairs within one channel are left out
+            const auto listed = enumerate_faults(M.frame, M.view);
+            const auto split = surgery_fault_signatures(faults, M.obs.size());
+            bool numbered = listed.size() == faults.size() && split.size() == M.obs.size();
+            for (std::size_t i = 0; numbered && i < faults.size(); ++i) {
+                numbered = faults[i].channel >= 0 && faults[i].channel == listed[i].channel;
+                for (const auto& one : split) numbered = numbered && one[i].channel == faults[i].channel;
+            }
+            auto alone = faults;
+            for (auto& f : alone) f.channel = -1;
+            const long within = sweep_fault_pairs(M, alone, 30000, 9, U).cases - sweep_fault_pairs(M, faults, 30000, 9, U).cases;
+            CHECK(numbered && within > 0, "memory d=3: the faults do not carry their channels (%ld of 30000 draws within one)", within);
+            const auto p_def = sweep_fault_pairs(M, faults, 3000, 9, U), p_m = sweep_fault_pairs(M, faults, 3000, 9, X, unfiltered);
+            CHECK(same_sweep(p_def, reference_pair_sweep(M, faults, 3000, 9, U, {})) && same_sweep(p_m, reference_pair_sweep(M, faults, 3000, 9, X, unfiltered)) && p_def.cases > 2000 && p_def.wrong_plain > 0,
+                  "memory d=3: sweep_fault_pairs differs from its recount (%ld pairs decoded, %ld wrong)", p_def.cases, p_def.wrong);
+        }
+        // without the tables the enumerator is refused, as the matching version is; so is a run whose options the
+        // matching second pass cannot take
+        const auto P = prepare_surgery(D, R, nm, E, 'Z');
+        CorrelatedScratch cws;
+        CorrelatedOptions four;
+        four.passes = 4;
+        CHECK(throws([&] { run_surgery_frame(P, 10, 1, SurgeryDecoder::CorrelatedUF); }) && throws([&] { decode_correlated(P, {0}, {0}, cws); }) && !P.other_uf && P.correlated_back.empty() &&
+              throws([&] { run_surgery_frame(M, 10, 1, SurgeryDecoder::Correlated, -1, four); }) && !throws([&] { run_surgery_frame(M, 10, 1, SurgeryDecoder::CorrelatedUF, -1, four); }),
+              "a correlated decoder ran without its tables, or with options it cannot take");
+    }
+}
 // FNV-1a digest of lattice-surgery circuits: gates (op, qubits, classical bit, name), detectors with their type and
 // round, reference bits, observables (name, type, bits, expected value) and the round count. Labels are left out.
 struct SurgeryDigest {
@@ -5483,6 +7344,14 @@ static void test_surgery_routing() {
     {
         const auto E = surgery_parity(5, 'Z', '0', '0');
         const auto D = surgery_chip(E.sched.lat, "beta1"); const auto R = analyze(D);
+        // the study's max |ZZ| column: the report after calibrate_chip_cz on the cached pair classes (no simulation), where
+        // analyze alone leaves the typed residual
+        const std::string cache = temp_path("surgery_routing_cz_cache.json");
+        std::filesystem::copy_file(std::string(QPUFORGE_SOURCE_DIR) + "/results/cz_cache.json", cache, std::filesystem::copy_options::overwrite_existing);
+        auto Rc = R; calibrate_chip_cz(D, Rc, false, cache);
+        { std::error_code ec; std::filesystem::remove(cache, ec); }
+        double zz_pairs = 0; int n_cal = 0;
+        for (const auto& pr : Rc.pairs) { zz_pairs = std::max(zz_pairs, std::abs(pr.zz_idle_kHz)); n_cal += pr.cz_calibrated; }
         const int w = 5, hh = 11, n = int(D.qubits.size());
         int nd = 0; std::set<int> feeds, freqs; std::set<std::pair<int, int>> combos;
         for (const auto& q : D.qubits) { nd += q.role == "data"; feeds.insert(q.feedline); }
@@ -5493,12 +7362,14 @@ static void test_surgery_routing() {
             combos.insert({fa, fb});
         }
         const int couplers = 4 * (w - 1) * (hh - 1) + 2 * (w + hh - 2), lines = 2 * n + int(D.couplings.size()) + 2 * int(feeds.size());
-        std::printf("  chip account, d=5, two adjacent patches: %d qubits (%d data), %zu couplers, %zu feedlines, %d lines, %zu design frequencies, %zu CZ combinations, %d collisions, max |ZZ| %.2f kHz\n",
-                    n, nd, D.couplings.size(), feeds.size(), lines, freqs.size(), combos.size(), R.n_collisions, R.max_abs_zz_kHz);
+        std::printf("  chip account, d=5, two adjacent patches: %d qubits (%d data), %zu couplers, %zu feedlines, %d lines, %zu design frequencies, %zu CZ combinations, %d collisions, max |ZZ| %.2f kHz "
+                    "(%.2f before CZ calibration)\n", n, nd, D.couplings.size(), feeds.size(), lines, freqs.size(), combos.size(), R.n_collisions, Rc.max_abs_zz_kHz, R.max_abs_zz_kHz);
         CHECK(n == 109 && nd == 55 && int(D.couplings.size()) == couplers && couplers == 188 && int(feeds.size()) == (n + 8) / 9 && lines == 432,
               "d=5 chip account: %d qubits, %d data, %zu couplers, %zu feedlines, %d lines", n, nd, D.couplings.size(), feeds.size(), lines);
         CHECK(freqs.size() == 8 && combos.size() == 16 && R.n_collisions == 0 && R.max_abs_zz_kHz < 5.5, "d=5 chip account: %zu frequencies, %zu CZ combinations, %d collisions, "
               "max |ZZ| %.2f kHz", freqs.size(), combos.size(), R.n_collisions, R.max_abs_zz_kHz);
+        CHECK(n_cal == couplers && Rc.max_abs_zz_kHz == zz_pairs && zz_pairs > 4.0 && zz_pairs < R.max_abs_zz_kHz, "d=5 chip account after CZ calibration: %d of %d pairs calibrated, "
+              "max |ZZ| %.3f kHz (the pairs' %.3f, before calibration %.2f)", n_cal, couplers, Rc.max_abs_zz_kHz, zz_pairs, R.max_abs_zz_kHz);
     }
     // d = 3, strips of length 3 on a Beta-1 physics chip: decoded observables, DEM, single-fault distance (separate and
     // joint decoders), and the cost of the strip
@@ -5563,6 +7434,723 @@ static void test_surgery_routing() {
     }
 }
 
+// Routes with bends (surgery.hpp: SurgeryRect, SurgeryRegion::more, region_faces, surgery_detail::notch_corners and
+// route_path, surgery_parity with a shift, surgery_parity_bus) and the circuit-level fault distance.
+// GF(2) rank of a set of supports (data qubit ids below n)
+static int gf2_rank(std::vector<std::vector<int>> rows, int n) {
+    const std::size_t W = std::size_t((n + 63) / 64);
+    std::vector<std::vector<std::uint64_t>> m;
+    for (const auto& r : rows) { std::vector<std::uint64_t> b(W, 0); for (int q : r) b[std::size_t(q / 64)] ^= 1ULL << (q % 64); m.push_back(b); }
+    int rank = 0;
+    for (int col = 0; col < n && rank < int(m.size()); ++col) {
+        const std::size_t w = std::size_t(col / 64); const std::uint64_t bit = 1ULL << (col % 64);
+        int piv = -1;
+        for (int r = rank; r < int(m.size()); ++r) if (m[std::size_t(r)][w] & bit) { piv = r; break; }
+        if (piv < 0) continue;
+        std::swap(m[std::size_t(piv)], m[std::size_t(rank)]);
+        for (int r = 0; r < int(m.size()); ++r)
+            if (r != rank && (m[std::size_t(r)][w] & bit)) for (std::size_t k = 0; k < W; ++k) m[std::size_t(r)][k] ^= m[std::size_t(rank)][k];
+        ++rank;
+    }
+    return rank;
+}
+static void test_surgery_bends() {
+    std::puts("[surgery-bends] routes with bends: faces of a union of rectangles, notched corners, stabiliser algebra, tableau check, fault distance");
+    // (1) a rectangle gives the faces of the rule of PR #21, written out here: weight-2 X faces along the top and bottom,
+    // weight-2 Z faces along the sides, no corner faces; any origin, sizes 1 to 6
+    {
+        int bad = 0, n = 0;
+        for (int i0 : {0, 1, 2, 3}) for (int j0 : {0, 1, 2}) for (int w = 1; w <= 6; ++w) for (int h = 1; h <= 6; ++h) {
+            std::vector<std::tuple<int, int, char, std::vector<std::pair<int, int>>>> want;
+            for (int b = 0; b <= h; ++b) for (int a = 0; a <= w; ++a) {
+                const bool tb = b == 0 || b == h, lr = a == 0 || a == w;
+                if (tb && lr) continue;
+                const int A = i0 + a, B = j0 + b;
+                const char type = (A + B) % 2 == 0 ? 'X' : 'Z';
+                if ((tb && type != 'X') || (lr && type != 'Z')) continue;
+                const std::array<std::pair<int, int>, 4> c{{{A - 1, B - 1}, {A, B - 1}, {A - 1, B}, {A, B}}};
+                const std::array<int, 4> ord = type == 'X' ? std::array<int, 4>{{0, 1, 2, 3}} : std::array<int, 4>{{0, 2, 1, 3}};
+                std::vector<std::pair<int, int>> sup;
+                for (int k : ord) if (c[std::size_t(k)].first >= i0 && c[std::size_t(k)].first < i0 + w && c[std::size_t(k)].second >= j0 && c[std::size_t(k)].second < j0 + h) sup.push_back(c[std::size_t(k)]);
+                want.push_back({2 * B, 2 * A, type, sup});
+            }
+            std::sort(want.begin(), want.end());
+            std::map<std::pair<int, int>, int> at;   // number the data cells so that supports can be compared
+            for (int j = j0; j < j0 + h; ++j) for (int i = i0; i < i0 + w; ++i) at[{2 * i + 1, 2 * j + 1}] = int(at.size());
+            std::vector<std::tuple<int, int, char, std::vector<std::pair<int, int>>>> got;
+            for (const auto& f : region_faces(SurgeryRegion{i0, j0, w, h, 0, {}}, at)) {
+                std::vector<std::pair<int, int>> sup;
+                for (int k = 0; k < 4; ++k) if (f.order[std::size_t(k)] >= 0) for (const auto& [xy, q] : at) if (q == f.order[std::size_t(k)]) sup.push_back({(xy.first - 1) / 2, (xy.second - 1) / 2});
+                got.push_back({f.y, f.x, f.type, sup});
+            }
+            std::sort(got.begin(), got.end());
+            ++n; bad += got != want;
+        }
+        CHECK(bad == 0, "region_faces on %d rectangles: %d differ from the rule of PR #21", n, bad);
+    }
+    // (2) shapes that region_faces refuses, each with its reason
+    {
+        auto refuses = [](const SurgeryRegion& R, const char* why) {
+            try { region_faces(R, {}); } catch (const std::exception& e) { return std::string(e.what()).find(why) != std::string::npos; }
+            return false;
+        };
+        SurgeryRegion pinch{0, 0, 3, 3, 0, {{3, 3, 3, 3, 0}}};                    // two blocks touching at a corner only
+        SurgeryRegion naked{0, 0, 3, 3, 0, {{0, 3, 4, 3, 'Z'}}};                  // corner (8, 6) between two Z boundaries is a Z face
+        SurgeryRegion mixed{0, 0, 3, 3, 0, {{0, 3, 5, 3, 0}}};                    // concave corner (6, 6) between Z (A's side) and X
+        SurgeryRegion change{0, 0, 3, 3, 0, {{3, 0, 3, 3, 'Z'}}};                 // A's top (X) runs on into a Z boundary
+        // the straight XX region of two adjacent patches written as a union (A, the strip, B) has the faces of the rectangle
+        SurgeryRegion seam{0, 0, 3, 3, 'X', {{3, 0, 1, 3, 'X'}, {4, 0, 3, 3, 0}}};
+        bool fine = true;
+        try {
+            const auto u = region_faces(seam, {}), r = region_faces(SurgeryRegion{0, 0, 7, 3, 'X', {}}, {});
+            fine = u.size() == r.size();
+            for (std::size_t k = 0; fine && k < u.size(); ++k) fine = u[k].x == r[k].x && u[k].y == r[k].y && u[k].type == r[k].type && u[k].support.size() == r[k].support.size();
+        } catch (const std::exception&) { fine = false; }
+        CHECK(refuses(pinch, "corner only") && refuses(naked, "convex corner") && refuses(mixed, "concave corner") && refuses(change, "straight edge") && fine,
+              "region_faces refusals: pinch %d, naked corner %d, mixed concave corner %d, type change along an edge %d; a valid union accepted %d",
+              refuses(pinch, "corner only"), refuses(naked, "convex corner"), refuses(mixed, "concave corner"), refuses(change, "straight edge"), fine);
+        // notch_corners cuts the naked corner, and the region is then accepted with a weight-3 Z face at the notch
+        SurgeryRegion fixed = naked;
+        const auto cut = surgery_detail::notch_corners(fixed);
+        int w3 = 0; bool ok = cut.size() == 1 && cut[0] == std::make_pair(3, 3) && !fixed.contains(3, 3) && fixed.contains(2, 3) && fixed.contains(3, 4);
+        try { for (const auto& f : region_faces(fixed, {})) w3 += f.support.size() == 3 && f.type == 'Z' && f.x == 6 && f.y == 8; } catch (const std::exception&) { ok = false; }
+        CHECK(ok && w3 == 1, "notch_corners: cut %zu cells, weight-3 face at the notch %d", cut.size(), w3);
+        bool threw = false;
+        try { SurgeryRegion m{0, 0, 3, 3, 0, {}}; surgery_detail::remove_cell(m, 1, 1); } catch (const std::exception&) { threw = true; }
+        CHECK(threw, "remove_cell took a cell of the main rectangle");
+        // rules of the whole region (make_surgery_lattice). Each of these passes every rule of region_faces, or is refused
+        // for a reason that says less: two patches with nothing between them, or a piece of route that touches neither; a
+        // ring of route; routes on the wrong side of a patch; a route past B (it would measure Z_A and Z_B one by one), one
+        // that ends nowhere (Z_A alone) and one that ends inside B; boundaries of the wrong type; sizes and coordinates
+        struct Refused { const char* what; std::vector<SurgeryPatch> ps; SurgeryRegion R; const char* why; };
+        const std::vector<SurgeryPatch> beside = {{"A", 0, 0}, {"B", 4, 0}}, stacked = {{"A", 0, 0}, {"B", 0, 4}}, far = {{"A", 0, 0}, {"B", 0, 6}};
+        const std::vector<Refused> table = {
+            {"nothing between (ZZ)", far, {0, 0, 3, 3, 'Z', {{0, 6, 3, 3, 0}}}, "separate pieces"},
+            {"nothing between (XX)", beside, {0, 0, 3, 3, 'X', {{4, 0, 3, 3, 0}}}, "separate pieces"},
+            {"loose route", far, {0, 0, 3, 3, 'Z', {{6, 2, 1, 1, 0}, {0, 6, 3, 3, 0}}}, "separate pieces"},
+            {"ring", far, {0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 1, 1, 'Z'}, {2, 4, 1, 1, 'Z'}, {0, 5, 3, 1, 'Z'}, {0, 6, 3, 3, 0}}}, "hole"},
+            {"ZZ along the sides", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {3, 0, 2, 7, 'Z'}}}, "top or bottom side"},
+            {"XX below A", stacked, {0, 0, 3, 3, 'X', {{0, 3, 3, 1, 'X'}, {0, 4, 3, 3, 0}}}, "left or right side"},
+            {"past B", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {0, 3, 3, 5, 'Z'}, {1, 8, 2, 1, 'Z'}}}, "join two patches"},
+            {"B left out", {{"A", 0, 0}, {"B", 4, 6}}, {0, 0, 3, 3, 'Z', {{0, 3, 7, 2, 'Z'}, {0, 5, 6, 1, 'Z'}}}, "join two patches"},
+            {"part of B", stacked, {0, 0, 3, 3, 'Z', {{0, 3, 3, 2, 0}}}, "part of patch B"},
+            {"no route", stacked, {0, 0, 3, 3, 'Z', {{0, 0, 1, 1, 0}}}, "needs a route"},
+            {"strip of type Z (XX)", beside, {0, 0, 3, 3, 'X', {{3, 0, 1, 3, 'Z'}, {4, 0, 3, 3, 0}}}, "route's boundary"},
+            {"one cell of type Z (XX)", beside, {0, 0, 3, 3, 'X', {{3, 1, 1, 1, 'Z'}, {4, 0, 3, 3, 0}}}, "side of a patch"},
+            {"B with Z sides (ZZ)", stacked, {0, 0, 3, 3, 'Z', {{0, 3, 3, 1, 'Z'}, {0, 4, 3, 3, 'Z'}}}, "side of a patch"},
+            {"height -1", far, {0, 0, 3, -1, 'Z', {}}, "odd sizes"},
+            {"width -3", far, {0, 0, -3, 9, 'Z', {}}, "odd sizes"},
+            {"route near INT_MAX", stacked, {0, 0, 3, 3, 'Z', {{0, 4, 3, 3, 0}, {0, 3, 3, 1, 'Z'}, {std::numeric_limits<int>::max() - 1, 3, 3, 1, 'Z'}}}, "above 2048"},
+            {"region near INT_MAX", far, {std::numeric_limits<int>::max() - 1, 0, 3, 3, 'Z', {}}, "above 2048"},
+            {"patch near INT_MAX", {{"A", 0, 0}, {"B", 0, std::numeric_limits<int>::max() - 1}}, {0, 0, 3, 9, 'Z', {}}, "above 2048"},
+            {"height 2049", far, {0, 0, 3, 2049, 'Z', {}}, "above 2048"},
+            {"patches on the same data", {{"A", 0, 0}, {"B", 2, 2}}, {0, 0, 3, 3, 0, {}}, "patches A and B share data qubits"},
+            {"part of A alone, Z edge", far, {0, 0, 3, 1, 0, {{0, 1, 3, 1, 'Z'}, {1, 2, 2, 1, 'Z'}}}, "edges by orientation"},
+        };
+        std::string accepted;
+        for (const auto& t : table) {
+            std::string got = "accepted";
+            try { make_surgery_lattice(3, t.ps, {t.R}); } catch (const std::exception& e) { got = e.what(); }
+            if (got.find(t.why) == std::string::npos) accepted += std::string(accepted.empty() ? "" : "; ") + t.what + ": " + got;
+        }
+        // and what must pass: the straight strip as a rectangle and as a union, one over a third patch (two pieces of route:
+        // the parity of each pair), and a patch grown into its gap (one rectangle, as before)
+        const std::vector<SurgeryPatch> three = {{"A", 0, 0}, {"C", 0, 4}, {"B", 0, 8}};
+        for (const auto& [ps, R] : {std::make_pair(far, SurgeryRegion{0, 0, 3, 9, 'Z', {}}), std::make_pair(far, SurgeryRegion{0, 0, 3, 3, 'Z', {{0, 6, 3, 3, 0}, {0, 3, 3, 3, 0}}}),
+                                    std::make_pair(three, SurgeryRegion{0, 0, 3, 3, 'Z', {{0, 8, 3, 3, 0}, {0, 3, 3, 5, 'Z'}}}), std::make_pair(far, SurgeryRegion{0, 0, 3, 5, 'Z', {}})})
+            try { make_surgery_lattice(3, ps, {R}); } catch (const std::exception& e) { accepted += std::string(accepted.empty() ? "" : "; ") + "a valid region: " + e.what(); }
+        CHECK(accepted.empty(), "make_surgery_lattice on %zu regions to refuse and 4 to accept: %s", table.size(), accepted.c_str());
+    }
+    // (2b) what the rules let through, against the algebra: two patches at d = 3, B at seven places, and one route rectangle
+    // of every place, size and edge type around them, ZZ and XX. In every region accepted the X and Z faces commute, it
+    // encodes one logical qubit, and the product of its new faces of the merge's type is Z_A Z_B (X_A X_B) up to the
+    // patches' own faces. The 132 accepted: where B is in line with A (four places) the straight strip, as each of the 16
+    // rectangles that add exactly its cells, with edges by orientation or of the merge's type (4 x 32); an XX bus two
+    // columns wide beside the stacked pairs ({3, 0, 2, 8} and {3, 0, 2, 10}); and a ZZ band one row deep for B at (2, 4)
+    // and (4, 4) ({0, 3, 5, 1} and {0, 3, 7, 1})
+    {
+        using surgery_detail::Gf2Row; using surgery_detail::Gf2Span;
+        int n = 0, accepted = 0, wrong = 0;
+        for (const auto& [bi, bj] : {std::make_pair(4, 0), std::make_pair(6, 0), std::make_pair(0, 4), std::make_pair(0, 6), std::make_pair(4, 2), std::make_pair(2, 4), std::make_pair(4, 4)}) {
+            const std::vector<SurgeryPatch> ps = {{"A", 0, 0}, {"B", bi, bj}};
+            for (int i = 0; i < bi + 5; ++i) for (int j = 0; j < bj + 5; ++j) for (int w = 1; i + w <= bi + 5; ++w) for (int h = 1; j + h <= bj + 5; ++h) for (char e : {char(0), 'X', 'Z'}) for (char ty : {'Z', 'X'}) {
+                const SurgeryRegion R{0, 0, 3, 3, ty, {{bi, bj, 3, 3, 0}, {i, j, w, h, e}}};
+                ++n;
+                SurgeryLattice L;
+                try { L = make_surgery_lattice(3, ps, {R}); } catch (const std::exception&) { continue; }
+                ++accepted;
+                std::map<int, int> bit;   // data qubit of the region -> bit (81 at most)
+                for (const auto& [a, b] : R.cells()) { const int k = int(bit.size()); bit.emplace(L.data_qubit(a, b), k); }
+                auto flip = [&](Gf2Row& r, const std::vector<int>& qs) { for (int q : qs) { const int k = bit.at(q); r[std::size_t(k) / 64] ^= 1ULL << (unsigned(k) % 64); } };
+                auto row = [&](const std::vector<int>& qs) { Gf2Row r(2, 0); flip(r, qs); return r; };
+                Gf2Span same, other, own;   // the region's faces of the merge's type and of the other, the patches' of the merge's
+                std::set<int> own_q;
+                for (int p = 0; p < 2; ++p) for (const auto& f : region_faces(L.patch_region(p), L.at)) { own_q.insert(f.qubit); if (f.type == ty) own.insert(row(f.support)); }
+                Gf2Row prod(2, 0);
+                std::vector<Gf2Row> xs, zs;
+                for (const auto& f : region_faces(R, L.at)) {
+                    if (f.type == ty) same.insert(row(f.support)); else other.insert(row(f.support));
+                    if (f.type == ty && !own_q.count(f.qubit)) flip(prod, f.support);
+                    (f.type == 'X' ? xs : zs).push_back(row(f.support));
+                }
+                int anti = 0;
+                for (const auto& x : xs) for (const auto& z : zs) anti += (__builtin_popcountll(x[0] & z[0]) + __builtin_popcountll(x[1] & z[1])) & 1;
+                for (int p = 0; p < 2; ++p) flip(prod, ty == 'Z' ? surgery_detail::patch_row_qubits(L, p, 0) : surgery_detail::patch_col_qubits(L, p, 0));
+                const Gf2Row rest = own.reduce(prod);
+                wrong += anti != 0 || int(bit.size() - same.rows.size() - other.rows.size()) != 1 || rest[0] != 0 || rest[1] != 0;
+            }
+        }
+        std::printf("  %d merged regions of two patches and one route rectangle: %d accepted, %d of them not a parity measurement\n", n, accepted, wrong);
+        CHECK(accepted == 132 && wrong == 0, "%d of the %d merged regions accepted (of %d; 132 expected) do not measure the parity", wrong, accepted, n);
+    }
+    // (3) stabiliser algebra of every bent merged region at d = 3 and 5: the faces commute, the merged region encodes
+    // one logical qubit, and the product of the new faces of the merge's type is the product of the two patch logicals
+    // next to the seam (Z_A Z_B or X_A X_B) as an operator
+    {
+        struct Shape { const char* name; char type; int d, gap, shift, bus; int notches; };
+        const std::vector<Shape> shapes = {{"ZZ S", 'Z', 3, 3, 4, 0, 0}, {"ZZ S", 'Z', 3, 3, 2, 0, 0}, {"ZZ S", 'Z', 5, 5, 6, 0, 0}, {"XX S", 'X', 3, 3, 4, 0, 2},
+                                           {"XX S", 'X', 5, 5, 6, 0, 2}, {"ZZ U", 'Z', 3, 1, 0, 3, 1}, {"ZZ U", 'Z', 5, 3, 0, 5, 1}, {"XX U", 'X', 3, 1, 0, 3, 1},
+                                           {"XX U", 'X', 5, 1, 0, 9, 1}};
+        for (const auto& sh : shapes) {
+            const char in0 = sh.type == 'Z' ? '0' : '+';
+            const auto E = sh.bus ? surgery_parity_bus(sh.d, sh.type, in0, in0, {}, sh.gap, sh.bus) : surgery_parity(sh.d, sh.type, in0, in0, {}, sh.gap, sh.shift);
+            const auto& L = E.sched.lat;
+            const auto& R = E.sched.phases[1].regions[0];
+            const auto& faces = E.phase_faces[1];
+            std::vector<int> local(L.sites.size(), -1);
+            int n = 0;
+            for (const auto& [i, j] : R.cells()) local[std::size_t(L.data_qubit(i, j))] = n++;
+            std::vector<std::vector<int>> xs, zs;
+            int w3 = 0;
+            for (const auto& f : faces) {
+                std::vector<int> sup; for (int q : f.support) sup.push_back(local[std::size_t(q)]);
+                (f.type == 'X' ? xs : zs).push_back(sup);
+                w3 += f.support.size() == 3;
+            }
+            int anti = 0;
+            for (const auto& a : xs) for (const auto& b : zs) { int o = 0; for (int q : a) o += std::count(b.begin(), b.end(), q); anti += o % 2; }
+            const int k = n - gf2_rank(xs, n) - gf2_rank(zs, n);
+            // product of the new faces of the merge's type against the seam logicals
+            std::set<int> own;
+            for (int p = 0; p < 2; ++p) for (const auto& f : region_faces(L.patch_region(p), L.at)) own.insert(f.qubit);
+            std::vector<char> prod(std::size_t(n), 0), want(std::size_t(n), 0);
+            for (const auto& f : faces) if (f.type == sh.type && !own.count(f.qubit)) for (int q : f.support) prod[std::size_t(local[std::size_t(q)])] ^= 1;
+            const int a_seam = sh.d - 1, b_seam = sh.bus ? sh.d - 1 : 0;
+            for (int t = 0; t < sh.d; ++t) {
+                const auto& pa = L.patches[0]; const auto& pb = L.patches[1];
+                const int qa = sh.type == 'Z' ? L.data_qubit(pa.i0 + t, pa.j0 + a_seam) : L.data_qubit(pa.i0 + a_seam, pa.j0 + t);
+                const int qb = sh.type == 'Z' ? L.data_qubit(pb.i0 + t, pb.j0 + b_seam) : L.data_qubit(pb.i0 + b_seam, pb.j0 + t);
+                want[std::size_t(local[std::size_t(qa)])] ^= 1; want[std::size_t(local[std::size_t(qb)])] ^= 1;
+            }
+            // every data cell of the merged region holds at least one face of each type
+            std::vector<int> nx(std::size_t(n), 0), nz(std::size_t(n), 0);
+            for (const auto& s : xs) for (int q : s) ++nx[std::size_t(q)];
+            for (const auto& s : zs) for (int q : s) ++nz[std::size_t(q)];
+            int bare = 0; for (int q = 0; q < n; ++q) bare += nx[std::size_t(q)] == 0 || nz[std::size_t(q)] == 0;
+            int notches = 0;
+            {
+                // cells of the region's bounding rectangles that are left out: the rectangles as built before the notches
+                SurgeryRegion unnotched = R;
+                if (sh.bus) unnotched.more = sh.type == 'Z' ? std::vector<SurgeryRect>{{sh.d + sh.gap, 0, sh.d, sh.d, 0}, {0, sh.d, 2 * sh.d + sh.gap, sh.bus, 'Z'}}
+                                                            : std::vector<SurgeryRect>{{0, sh.d + sh.gap, sh.d, sh.d, 0}, {sh.d, 0, sh.bus, 2 * sh.d + sh.gap, 'X'}};
+                else unnotched.more = sh.type == 'Z' ? std::vector<SurgeryRect>{{0, sh.d, sh.shift + sh.d, sh.gap, 'Z'}, {sh.shift, sh.d + sh.gap, sh.d, sh.d, 0}}
+                                                     : std::vector<SurgeryRect>{{sh.d, 0, sh.gap, sh.shift + sh.d, 'X'}, {sh.d + sh.gap, sh.shift, sh.d, sh.d, 0}};
+                notches = int(unnotched.cells().size()) - n;
+            }
+            std::printf("  %s d=%d %s %d: %d data, %zu X + %zu Z faces (%d of weight 3), %d notched corners, k = %d\n", sh.name, sh.d, sh.bus ? "bus" : "band", sh.bus ? sh.bus : sh.gap,
+                        n, xs.size(), zs.size(), w3, notches, k);
+            CHECK(anti == 0 && k == 1 && prod == want && bare == 0 && notches == sh.notches,
+                  "%s d=%d: %d anticommuting face pairs, k = %d, product of the new faces %s the seam logicals, %d data in no face of a type, %d notches (expected %d)", sh.name, sh.d,
+                  anti, k, prod == want ? "equals" : "differs from", bare, notches, sh.notches);
+        }
+    }
+    // (4) noiseless tableau check: every logical input of the S- and U-routes at d = 3, and the Z-basis and X-basis
+    // inputs at d = 5; merging from the first round as well at d = 3
+    {
+        int runs = 0, bad = 0;
+        std::uint64_t seed = 8100;
+        SurgeryRounds pre0; pre0.pre = 0;
+        auto tab = [&](const SurgeryExperiment& E, int samples) {
+            const auto c = check_surgery_noiseless(E, samples, ++seed);
+            ++runs;
+            if (surgery_failed(c)) { ++bad; std::printf("    %s: fired %d, wrong observables %d, reference %d/%d\n", E.sched.name.c_str(), c.fired, c.wrong_observables, c.wrong_reference, c.random_reference); }
+        };
+        for (char ty : {'Z', 'X'})
+            for (const char* in : {"00", "01", "10", "11", "++", "+-", "-+", "--"}) {
+                tab(surgery_parity(3, ty, in[0], in[1], {}, 3, 4), 3);
+                tab(surgery_parity(3, ty, in[0], in[1], {}, 5, 2), 2);
+                tab(surgery_parity_bus(3, ty, in[0], in[1], {}, 1, 3), 3);
+                tab(surgery_parity_bus(3, ty, in[0], in[1], {}, 3, 4), 2);
+                tab(surgery_parity(3, ty, in[0], in[1], pre0, 3, 4), 2);
+                tab(surgery_parity_bus(3, ty, in[0], in[1], pre0, 1, 3), 2);
+            }
+        for (char ty : {'Z', 'X'})
+            for (const char* in : {"01", "+-"}) { tab(surgery_parity(5, ty, in[0], in[1], {}, 5, 6), 2); tab(surgery_parity_bus(5, ty, in[0], in[1], {}, 1, 5), 2); }
+        std::printf("  noiseless tableau check: %d experiments through bent routes, %d failed\n", runs, bad);
+        CHECK(bad == 0, "noiseless bent routes: %d experiments with a fired detector or a wrong observable", bad);
+        // the outcomes: ZZ through an S on |01> gives m_ZZ = 1; X_A X_B through a bus on |+-> is 1
+        const auto m = check_surgery_noiseless(surgery_parity(3, 'Z', '0', '1', {}, 3, 4), 2, 5);
+        const auto x = check_surgery_noiseless(surgery_parity_bus(3, 'Z', '+', '-', {}, 1, 3), 2, 6);
+        CHECK(m.observable_values.size() == 3 && m.observable_values[0] == 1 && x.observable_values.size() == 1 && x.observable_values[0] == 1,
+              "bent routes: m_ZZ on |01> and X_A X_B on |+->");
+        // negative controls: each route qubit of the conserved product's string matters
+        int missed = 0, total = 0;
+        for (int variant = 0; variant < 2; ++variant) {
+            const auto E0 = variant ? surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3) : surgery_parity(3, 'Z', '+', '+', {}, 3, 4);
+            const std::size_t nb = E0.observables[0].bits.size(), patch_bits = 2 * 3;
+            for (std::size_t k = patch_bits; k < nb; ++k) {
+                auto E = E0;
+                auto& bits = E.observables[0].bits;
+                bits.erase(bits.begin() + std::ptrdiff_t(k));
+                int wrong = 0; for (int s = 0; s < 6; ++s) wrong += check_surgery_noiseless(E, 1, std::uint64_t(900 + s)).wrong_observables;
+                missed += wrong == 0; ++total;
+            }
+        }
+        CHECK(missed == 0 && total > 4, "dropping a route qubit from X_A X_B through a bent route went unnoticed (%d of %d)", missed, total);
+    }
+    // (4b) schedules of one's own: separate, one or more merged phases, split
+    {
+        auto build = [](const std::vector<SurgeryPatch>& ps, const std::vector<SurgeryRegion>& listed, const std::vector<std::vector<SurgeryRegion>>& merged, char basis, int rounds) {
+            SurgerySchedule S;
+            S.lat = make_surgery_lattice(3, ps, listed);
+            std::vector<SurgeryRegion> sep; for (int p = 0; p < int(ps.size()); ++p) sep.push_back(S.lat.patch_region(p));
+            S.init_basis = S.final_basis = std::vector<char>(ps.size(), basis); S.init_flip = std::vector<char>(ps.size(), 0);
+            S.phases.push_back({"separate", sep, 1});
+            for (const auto& m : merged) S.phases.push_back({"merged", m.empty() ? sep : m, rounds});
+            S.phases.push_back({"split", sep, 1});
+            return build_surgery(S);
+        };
+        // two buses in consecutive phases, the second over the first's cells (3 deep, then 5): its three new faces of the
+        // other type lie on route data that were prepared in their basis but have been through the first bus's rounds, so
+        // their first value is random. They get no detector in that round and one in the next, and no detector fires
+        // without noise; with the patches apart for a phase in between, the data are prepared again and the first round has one
+        int fired = 0, first = 0, second = 0, first_apart = 0;
+        for (char ty : {'Z', 'X'}) {
+            const auto b3 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 3), b5 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 5);
+            const SurgeryRegion r3 = b3.sched.phases[1].regions[0], r5 = b5.sched.phases[1].regions[0];
+            const auto& ps = b3.sched.lat.patches;
+            for (char basis : {'Z', 'X'})
+                for (bool between : {false, true}) {
+                    const auto E = between ? build(ps, {r3, r5}, {{r3}, {}, {r5}}, basis, 2) : build(ps, {r3, r5}, {{r3}, {r5}}, basis, 2);
+                    const auto c = check_surgery_noiseless(E, 8, 8800);
+                    fired += c.fired + c.wrong_reference + c.random_reference;
+                    const int g = between ? 5 : 3;   // the first round of the second bus
+                    for (int k = 1; k <= 3; ++k) {
+                        const std::string at = ty == 'Z' ? "X@(" + std::to_string(4 * k) + ",12) r" : "Z@(12," + std::to_string(4 * k - 2) + ") r";
+                        const auto has = [&](int r) { return int(std::count(E.detector_label.begin(), E.detector_label.end(), at + std::to_string(r))); };
+                        (between ? first_apart : first) += has(g);
+                        second += has(g + 1);
+                    }
+                }
+        }
+        CHECK(fired == 0 && first == 0 && first_apart == 12 && second == 24,
+              "routes in consecutive phases: %d firings or wrong references without noise; detectors of the new faces in the first round %d (0), after a separate phase %d (12), in the second round %d (24)",
+              fired, first, first_apart, second);
+        // regions that make_surgery_lattice never saw or would refuse, and two merges on one data qubit
+        const std::vector<SurgeryPatch> four = {{"A", 0, 0}, {"B", 4, 0}, {"C", 8, 0}, {"D", 12, 0}}, far = {{"A", 0, 0}, {"B", 0, 6}}, cross = {{"A", 0, 0}, {"B", 8, 4}, {"C", 2, 4}, {"D", 6, 0}};
+        auto patch = [](int i0, int j0) { return SurgeryRegion{i0, j0, 3, 3, 0, {}}; };
+        // route data may go straight from one merge into the next only if it is the same merge with a deeper or shallower
+        // route, as above. Else logical information can be lost, and build_surgery refuses: a block of route cells beside the
+        // patches, then a strip over one of its columns; ZZ, then XX across it; ZZ of A and B, then of C and B over the same
+        // cells; ZZ twice between the same patches, through a strip and through a loop round both that crosses it 2 deep; and
+        // A alone, grown into its gap, then a bus over the same cells (one region inside the other, but not the same patches).
+        // With the patches apart for a phase in between, each is built and fires nothing
+        {
+            struct Pair { const char* what; std::vector<SurgeryPatch> ps; std::vector<SurgeryRegion> first, then; };
+            const SurgeryRegion loop{4, 2, 3, 3, 'Z', {{4, 10, 3, 3, 0}, {4, 0, 6, 2, 'Z'}, {8, 0, 2, 8, 'Z'}, {2, 6, 8, 2, 'Z'}, {2, 6, 1, 10, 'Z'}, {2, 13, 5, 2, 'Z'}, {2, 15, 4, 1, 'Z'}}};
+            const std::vector<Pair> pairs = {
+                {"block, then strip", {{"C", 2, 0}, {"D", 2, 10}}, {{0, 4, 3, 3, 'Z', {}}, patch(2, 0), patch(2, 10)}, {{2, 0, 3, 13, 'Z', {}}}},
+                {"ZZ, then XX", {{"A", 4, 0}, {"B", 4, 8}, {"C", 0, 4}, {"D", 8, 4}}, {{4, 0, 3, 11, 'Z', {}}, patch(0, 4), patch(8, 4)}, {{0, 4, 11, 3, 'X', {}}, patch(4, 0), patch(4, 8)}},
+                {"A and B, then C and B", {{"A", 8, 2}, {"B", 4, 8}, {"C", 4, 0}}, {{4, 8, 3, 3, 'Z', {{8, 2, 3, 3, 0}, {5, 5, 6, 1, 'Z'}, {4, 6, 8, 2, 'Z'}}}, patch(4, 0)}, {{4, 0, 3, 11, 'Z', {}}, patch(8, 2)}},
+                {"strip, then loop", {{"A", 4, 2}, {"B", 4, 10}}, {{4, 2, 3, 11, 'Z', {}}}, {loop}},
+                {"A grown, then a bus", {{"A", 2, 2}, {"B", 6, 2}}, {{2, 2, 3, 5, 'Z', {}}, patch(6, 2)}, {{2, 2, 3, 3, 'Z', {{6, 2, 3, 3, 0}, {1, 5, 8, 2, 'Z'}}}}},
+            };
+            std::string wrong; int apart_fired = 0;
+            for (const auto& c : pairs) {
+                const std::vector<SurgeryRegion> listed{c.first[0], c.then[0]};
+                for (bool back : {false, true}) {
+                    std::string got = "accepted";
+                    try { build(c.ps, listed, {back ? c.then : c.first, back ? c.first : c.then}, 'Z', 1); } catch (const std::exception& e) { got = e.what(); }
+                    if (got.find("straight from one merge into another") == std::string::npos) wrong += std::string(wrong.empty() ? "" : "; ") + c.what + (back ? ", backwards: " : ": ") + got;
+                }
+                for (char basis : {'Z', 'X'}) { const auto n = check_surgery_noiseless(build(c.ps, listed, {c.first, {}, c.then}, basis, 1), 4, 8900); apart_fired += n.fired + n.wrong_reference + n.random_reference; }
+            }
+            // the other logicals' product survives the change of region if the faces of the merge's type of both phases together
+            // do not measure one patch's logical alone (Z_A for ZZ). So it does between the buses 3 and 5 deep, both ways, and
+            // not between the strip and the loop, nor between A grown and the bus
+            using surgery_detail::Gf2Row; using surgery_detail::Gf2Span;
+            auto kept = [](const std::vector<SurgeryPatch>& ps, const SurgeryRegion& R, const SurgeryRegion& Q) {
+                const auto L = make_surgery_lattice(3, ps, {R, Q});
+                auto row = [&](const std::vector<int>& qs) { Gf2Row r(std::size_t(L.n_qubits() + 63) / 64, 0); for (int q : qs) r[std::size_t(q) / 64] ^= 1ULL << (unsigned(q) % 64); return r; };
+                Gf2Span faces;
+                for (const auto* X : {&R, &Q}) for (const auto& f : region_faces(*X, L.at)) if (f.type == R.merge) faces.insert(row(f.support));
+                const auto alone = faces.reduce(row(R.merge == 'Z' ? surgery_detail::patch_row_qubits(L, 0, 0) : surgery_detail::patch_col_qubits(L, 0, 0)));
+                return std::any_of(alone.begin(), alone.end(), [](std::uint64_t w) { return w != 0; });
+            };
+            int nested = 0;
+            for (char ty : {'Z', 'X'}) {
+                const auto b3 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 3), b5 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 5);
+                nested += kept(b3.sched.lat.patches, b3.sched.phases[1].regions[0], b5.sched.phases[1].regions[0]);
+                try { const auto n = check_surgery_noiseless(build(b3.sched.lat.patches, {b3.sched.phases[1].regions[0], b5.sched.phases[1].regions[0]}, {{b5.sched.phases[1].regions[0]}, {b3.sched.phases[1].regions[0]}}, ty == 'Z' ? 'X' : 'Z', 2), 4, 8950); nested += n.fired == 0; } catch (const std::exception&) {}
+            }
+            const int lose = !kept(pairs[3].ps, pairs[3].first[0], loop) + !kept(pairs[4].ps, pairs[4].first[0], pairs[4].then[0]);
+            CHECK(wrong.empty() && apart_fired == 0 && nested == 4 && lose == 2,
+                  "merges that take over route data: %s; with the patches apart in between %d firings or wrong references; the same merge with another depth kept %d of 4; the product lost in %d of 2",
+                  wrong.empty() ? "all refused" : wrong.c_str(), apart_fired, nested, lose);
+        }
+        // a flipped input (|1> or |->) is a string from one side of the patch to the other, applied before the first round. If
+        // the patch is merged from the start through a route that joins one of these sides, and the string ends there at a
+        // face without route data, it is no logical of the region: that face, which the preparation fixes, fired in every run.
+        // It is refused; with a phase before it in which the patches are apart it is built, and so is the flip in the other basis
+        {
+            struct Part { std::vector<SurgeryPatch> ps; SurgeryRegion R; std::vector<char> flip; char basis; };
+            const std::vector<Part> parts = {
+                {{{"A", 2, 0}, {"B", 0, 6}}, {2, 0, 3, 1, 'Z', {{2, 1, 3, 2, 'Z'}, {2, 3, 1, 3, 'Z'}, {0, 6, 3, 1, 'Z'}, {0, 7, 3, 2, 0}}}, {0, 1}, 'Z'},
+                {{{"A", 0, 0}, {"B", 6, 2}}, {0, 0, 1, 3, 'X', {{1, 0, 2, 3, 'X'}, {3, 2, 3, 1, 'X'}, {6, 2, 1, 3, 'X'}, {7, 2, 2, 3, 0}}}, {1, 0}, 'X'}};
+            int refused = 0, built = 0, fires = 0;
+            for (const auto& c : parts)
+                for (int kind = 0; kind < 4; ++kind) {   // 0: flipped and merged from the start; 1: not flipped; 2: flipped, apart first; 3: as 0, the other basis
+                    SurgerySchedule S;
+                    S.lat = make_surgery_lattice(3, c.ps, {c.R});
+                    const std::vector<SurgeryRegion> sep{S.lat.patch_region(0), S.lat.patch_region(1)};
+                    const char basis = kind == 3 ? (c.basis == 'Z' ? 'X' : 'Z') : c.basis;
+                    S.init_basis = S.final_basis = {basis, basis}; S.init_flip = kind == 1 ? std::vector<char>{0, 0} : c.flip;
+                    if (kind == 2) S.phases.push_back({"separate", sep, 1});
+                    S.phases.push_back({"merged", {c.R}, 2}); S.phases.push_back({"split", sep, 1});
+                    try { const auto n = check_surgery_noiseless(build_surgery(S), 4, 8960); ++built; fires += n.fired + n.wrong_reference + n.random_reference; }
+                    catch (const std::exception& e) { refused += kind == 0 && std::string(e.what()).find("cannot start flipped") != std::string::npos; }
+                }
+            // one init basis (Z or X), init flip (0 or 1) and final basis per patch
+            const auto good = surgery_parity(3, 'Z', '0', '0').sched;
+            auto bad = [&](auto change) { auto S = good; change(S); try { build_surgery(S); } catch (const std::exception&) { return 1; } return 0; };
+            const int settings = bad([](SurgerySchedule& S) { S.init_flip.clear(); }) + bad([](SurgerySchedule& S) { S.init_basis.pop_back(); }) + bad([](SurgerySchedule& S) { S.final_basis.push_back('Z'); })
+                                 + bad([](SurgerySchedule& S) { S.init_basis[0] = '0'; }) + bad([](SurgerySchedule& S) { S.final_basis[1] = 0; }) + bad([](SurgerySchedule& S) { S.init_flip[0] = '1'; });
+            CHECK(refused == 2 && built == 6 && fires == 0 && settings == 6, "flipped inputs of a region merged from the start: %d of 2 refused, %d of 6 others built, %d firings or wrong references; %d of 6 wrong settings refused",
+                  refused, built, fires, settings);
+        }
+        // a patch that is in no region of the next phase is read out there in its final basis, whatever it was prepared in:
+        // its four faces of that type close with the outcomes, and none of the other type
+        {
+            int right = 0, fires = 0;
+            for (char init : {'Z', 'X'}) for (char fin : {'Z', 'X'}) {
+                SurgerySchedule S;
+                S.lat = make_surgery_lattice(3, {{"A", 0, 0}, {"B", 0, 4}}, {});
+                S.init_basis = {'Z', init}; S.final_basis = {'Z', fin}; S.init_flip = {0, 1};
+                S.phases.push_back({"both", {S.lat.patch_region(0), S.lat.patch_region(1)}, 2}); S.phases.push_back({"A alone", {S.lat.patch_region(0)}, 1});
+                const auto E = build_surgery(S);
+                const auto n = check_surgery_noiseless(E, 4, 8970);
+                fires += n.fired + n.wrong_reference + n.random_reference;
+                int own = 0, other = 0;
+                for (const auto& l : E.detector_label) if (l.find("split") != std::string::npos) (l[0] == fin ? own : other) += 1;
+                // and its logical has the prepared value if it is read in the basis of its preparation
+                std::vector<int> bits; for (int q : fin == 'Z' ? surgery_detail::patch_row_qubits(E.sched.lat, 1, 0) : surgery_detail::patch_col_qubits(E.sched.lat, 1, 0)) bits.push_back(E.data_bit.at({q, 1}));
+                int ones = 0; for (int k = 0; k < 12; ++k) { const auto r = tableau_records(E.circuit, std::uint64_t(8980 + k), nullptr); int v = 0; for (int b : bits) v ^= r[std::size_t(b)]; ones += v; }
+                right += own == 4 && other == 0 && (init == fin ? ones == 12 : ones > 0 && ones < 12);
+            }
+            CHECK(right == 4 && fires == 0, "a patch read out before the last phase: right in %d of 4 combinations of bases, %d firings or wrong references", right, fires);
+        }
+        // two buses side by side are listed, the phase takes the long one that is their union: the X face between them has no site
+        const SurgeryRegion ab{0, 0, 3, 3, 'Z', {{4, 0, 3, 3, 0}, {0, 3, 7, 3, 'Z'}, {1, 6, 6, 1, 'Z'}}}, cd{8, 0, 3, 3, 'Z', {{12, 0, 3, 3, 0}, {7, 3, 8, 4, 'Z'}}};
+        const SurgeryRegion ad{0, 0, 3, 3, 'Z', {{12, 0, 3, 3, 0}, {0, 3, 15, 3, 'Z'}, {1, 6, 14, 1, 'Z'}}};
+        // a ZZ route one row deep and an XX route one column wide share the data qubit (5, 3) and no face
+        const SurgeryRegion zz{0, 0, 3, 3, 'Z', {{8, 4, 3, 3, 0}, {0, 3, 11, 1, 'Z'}}}, xx{2, 4, 3, 3, 'X', {{6, 0, 3, 3, 0}, {5, 0, 1, 7, 'X'}}};
+        auto why = [&](const std::vector<SurgeryPatch>& ps, const std::vector<SurgeryRegion>& listed, const std::vector<SurgeryRegion>& phase) {
+            try { build(ps, listed, {phase}, 'Z', 1); } catch (const std::exception& e) { return std::string(e.what()); }
+            return std::string("accepted");
+        };
+        const std::string unlisted = why(four, {ab, cd}, {ad, patch(4, 0), patch(8, 0)}), listed = why(four, {ab, cd, ad}, {ad, patch(4, 0), patch(8, 0)});
+        const std::string wrong_type = why(far, {SurgeryRegion{0, 0, 3, 9, 'Z', {}}}, {SurgeryRegion{0, 0, 3, 9, 'X', {}}});
+        const std::string crossing = why(cross, {zz, xx}, {zz, xx}), alone = why(cross, {zz, xx}, {zz, patch(2, 4), patch(6, 0)});
+        CHECK(unlisted.find("not on the lattice") != std::string::npos && listed == "accepted" && wrong_type.find("left or right side") != std::string::npos
+              && crossing.find("overlap") != std::string::npos && alone == "accepted",
+              "regions of a phase: a face without a site: %s; the same region listed: %s; an XX merge of a ZZ strip: %s; crossing merges: %s; one of them alone: %s",
+              unlisted.c_str(), listed.c_str(), wrong_type.c_str(), crossing.c_str(), alone.c_str());
+    }
+    // (5) arguments
+    {
+        int refused = 0;
+        auto no = [&](auto f) { try { f(); } catch (const std::exception&) { ++refused; } };
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 3, 3); });     // odd shift
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 1, 4); });     // bent route through a band 1 deep
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 3, -2); });
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 2); });  // bus 2 deep
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 2, 3); });  // even distance between the patches
+        no([] { surgery_experiment("cnot", 3, "00", 0, {}, 1, 2, 0); });
+        no([] { surgery_experiment("zz", 3, "00", 0, {}, 3, 2, 3); });
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 101, 2); });     // above kMaxBend: a band 101 deep, a shift of 100,
+        no([] { surgery_parity(3, 'Z', '0', '0', {}, 3, 100); });     // a bus 100 deep, patches 101 apart on a bus
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 100); });
+        no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 101, 3); });
+        CHECK(refused == 11, "bent-route arguments: %d of 11 refused", refused);
+        // the distance is checked before anything is added to it
+        refused = 0;
+        auto far = [&](auto f) { try { f(); } catch (const std::exception& e) { refused += std::string(e.what()).find("distance must be odd") != std::string::npos; } };
+        const int top = std::numeric_limits<int>::max();
+        far([&] { surgery_parity(top, 'Z', '0', '0'); });
+        far([&] { surgery_parity(top, 'X', '0', '0', {}, 3, 4); });
+        far([&] { surgery_parity_bus(top, 'Z', '0', '0', {}, 1, 3); });
+        far([&] { surgery_cnot(top, '0', '0'); });
+        far([] { make_surgery_lattice(2049, {{"A", 0, 0}}, {}); });
+        far([] { surgery_parity(4, 'Z', '0', '0'); });
+        CHECK(refused == 6, "a distance that is even or above 2047: %d of 6 refused", refused);
+        // shift 0 is the straight strip, bit for bit: a frozen digest of 112 circuits with strips 3 and 5 (ZZ and XX on
+        // the eight inputs, here with shift 0; the CNOT on the eight inputs; the reference-qubit CNOT; d = 3 and 5),
+        // computed on main before routes with bends (9a7d034). And by name, a bent route is surgery_parity's
+        SurgeryDigest s; int ns = 0;
+        for (int d : {3, 5})
+            for (int gap : {3, 5}) {
+                for (char ty : {'Z', 'X'})
+                    for (const char* in : {"00", "01", "10", "11", "++", "+-", "-+", "--"}) { s.add(surgery_parity(d, ty, in[0], in[1], {}, gap, 0)); ++ns; }
+                for (const char* in : {"00", "01", "10", "11", "++", "+-", "-+", "--"}) { s.add(surgery_cnot(d, in[0], in[1], 0, {}, true, gap)); ++ns; }
+                for (char prep : {'Z', 'X'}) for (char ro : {'Z', 'X'}) { s.add(surgery_cnot_reference(d, prep, ro, {}, gap)); ++ns; }
+            }
+        SurgeryDigest c, e; c.add(surgery_experiment("xx", 3, "01", 0, {}, 3, 4, 0)); e.add(surgery_parity(3, 'X', '0', '1', {}, 3, 4));
+        CHECK(ns == 112 && s.h == 0x8191c02139574ae0ULL && c.h == e.h, "straight strips 3 and 5 differ from main's (digest %016llx over %d experiments), or a bent route by name",
+              (unsigned long long)s.h, ns);
+    }
+    // (6) the circuit-level fault distance: on hand-made graphs, then on the patches and routes at d = 3
+    {
+        auto fault = [](std::vector<int> d, int mask) { SurgeryFault f; f.dets = std::move(d); f.mask = std::uint8_t(mask); f.p = 0.01; return f; };
+        // boundary -0- d0 -1- d1 -2- boundary, the observable on the first edge only: the cycle through all three is the
+        // shortest odd one (3). A second edge d0 - boundary without the observable closes an odd cycle of 2 with the
+        // first; a mechanism that flips the observable and no detector is distance 1; with the observable on no edge there
+        // is no odd cycle (-1); a mechanism that flips three detectors is left out (and counted)
+        std::vector<SurgeryFault> chain = {fault({0}, 1), fault({0, 1}, 0), fault({1}, 0)};
+        const auto c3 = surgery_fault_distance(chain, 2, 0);
+        auto two = chain; two.push_back(fault({0}, 0));
+        const auto c2 = surgery_fault_distance(two, 2, 0);
+        auto one = chain; one.push_back(fault({}, 1));
+        const auto c1 = surgery_fault_distance(one, 2, 0);
+        auto none = chain; none[0].mask = 0;
+        const auto c0 = surgery_fault_distance(none, 2, 0);
+        auto hyper = chain; hyper.push_back(fault({0, 1, 2}, 1));
+        const auto ch = surgery_fault_distance(hyper, 3, 0);
+        const bool path_ok = c3.path.size() == 3 && std::set<int>(c3.path.begin(), c3.path.end()) == std::set<int>{0, 1, 2};
+        // with distance 1 the count of hyperedges and the range check still cover the whole list, in either order: an
+        // undetectable flip before and after a three-detector mechanism (and a second flip: the path is the first), and
+        // a detector out of range before and after the flip. n_det is out of range too, wherever it stands in a mechanism:
+        // it is the boundary's vertex in the graph, not a detector. A detector named twice, an observable that is not a bit
+        // of the mask and a negative number of detectors are refused as well
+        const auto u_first = surgery_fault_distance({fault({}, 1), fault({0, 1, 2}, 0), fault({}, 1)}, 3, 0);
+        const auto u_last = surgery_fault_distance({fault({0, 1, 2}, 0), fault({}, 1), fault({}, 1)}, 3, 0);
+        const bool order_ok = u_first.distance == 1 && u_first.hyperedges == 1 && u_first.path == std::vector<int>{0}
+                           && u_last.distance == 1 && u_last.hyperedges == 1 && u_last.path == std::vector<int>{1};
+        int range_thrown = 0;
+        for (const auto& bad : {std::vector<SurgeryFault>{fault({7}, 0), fault({}, 1)}, std::vector<SurgeryFault>{fault({}, 1), fault({7}, 0)}, std::vector<SurgeryFault>{fault({3}, 0)},
+                                std::vector<SurgeryFault>{fault({0, 3}, 0)}, std::vector<SurgeryFault>{fault({3, 0}, 0)}, std::vector<SurgeryFault>{fault({0, -1}, 0)}})
+            try { (void)surgery_fault_distance(bad, 3, 0); } catch (const std::runtime_error&) { ++range_thrown; }
+        for (const auto& [f, n_det, bit] : {std::make_tuple(fault({1, 1}, 1), 3, 0), std::make_tuple(fault({0}, 1), 3, 8), std::make_tuple(fault({0}, 1), 3, 32), std::make_tuple(fault({0}, 1), 3, -1),
+                                            std::make_tuple(fault({}, 1), -1, 0), std::make_tuple(fault({}, 1), std::numeric_limits<int>::max(), 0)})
+            try { (void)surgery_fault_distance({f}, n_det, bit); } catch (const std::runtime_error&) { ++range_thrown; }
+        const auto top = surgery_fault_distance({fault({0}, 0x80), fault({0}, 0)}, 1, 7);   // the last bit of the mask
+        CHECK(c3.distance == 3 && path_ok && c2.distance == 2 && c1.distance == 1 && c0.distance == -1 && ch.distance == 3 && ch.hyperedges == 1
+              && order_ok && range_thrown == 12 && top.distance == 2,
+              "fault distance on hand-made graphs: %d (path %zu), %d, %d, %d, %d (%d hyperedges); distance 1 in either order: %d and %d hyperedges, %d of 12 arguments refused, bit 7: %d",
+              c3.distance, c3.path.size(), c2.distance, c1.distance, c0.distance, ch.distance, ch.hyperedges, u_first.hyperedges, u_last.hyperedges, range_thrown, top.distance);
+        // cycles away from the boundary (the search starts from every vertex): an odd triangle d0 d1 d2 beside an even
+        // path to the boundary (3), and a pentagon d4 ... d8 not connected to the boundary at all, with a parallel edge of
+        // the same parity (5); with the pentagon's observable edge doubled by one of even parity it closes a 2-cycle
+        std::vector<SurgeryFault> tri = {fault({0, 1}, 1), fault({1, 2}, 0), fault({0, 2}, 0), fault({2}, 0)};
+        const auto t3 = surgery_fault_distance(tri, 3, 0);
+        std::vector<SurgeryFault> pent = {fault({4, 5}, 1), fault({5, 6}, 0), fault({6, 7}, 0), fault({7, 8}, 0), fault({8, 4}, 0), fault({5, 6}, 0)};
+        const auto p5 = surgery_fault_distance(pent, 9, 0);
+        auto pent2 = pent; pent2.push_back(fault({4, 5}, 0));
+        const auto p2 = surgery_fault_distance(pent2, 9, 0);
+        CHECK(t3.distance == 3 && p5.distance == 5 && p2.distance == 2, "fault distance of cycles away from the boundary: triangle %d, pentagon %d, doubled edge %d", t3.distance,
+              p5.distance, p2.distance);
+    }
+    // (7) hook-aware CZ orders in the route (surgery_detail::orient_route_hooks, on by default): the faces it changes,
+    // the classical record it keeps (surgery_patch_orders), and a valid circuit either way. The S band 3 deep takes the
+    // turned orders; the U bus 3 deep keeps the patches' (turning its free chains does not raise the model distance)
+    {
+        const auto S = surgery_parity(3, 'Z', '+', '+', {}, 3, 4), U = surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), X = surgery_parity(3, 'X', '0', '0', {}, 3, 4);
+        auto changed = [](const SurgeryExperiment& E) {
+            const auto P = surgery_patch_orders(E);
+            int n = 0, wrong_type = 0, keeps_ends = 0;
+            for (std::size_t k = 0; k < E.phase_faces[1].size(); ++k) {
+                const auto& a = E.phase_faces[1][k]; const auto& b = P.phase_faces[1][k];
+                if (a.order == b.order) continue;
+                ++n; wrong_type += a.type != E.sched.phases[1].regions[0].merge;
+                // NW first and SE last in both orders: steps 0 and 3 unchanged
+                keeps_ends += a.order[0] == b.order[0] && a.order[3] == b.order[3];
+            }
+            return std::array<int, 3>{n, wrong_type, keeps_ends};
+        };
+        const auto cs = changed(S), cu = changed(U), cx = changed(X);
+        bool record = true;
+        for (const auto* E : {&S, &U, &X}) { const auto P = surgery_patch_orders(*E); record = record && P.detectors == E->detectors && P.observables.size() == E->observables.size(); }
+        // straight regions never change; every other phase keeps the patches' orders
+        const auto St = surgery_parity(3, 'Z', '+', '+', {}, 3);
+        const auto cst = changed(St);
+        int clean = 0;
+        for (const auto* E : {&S, &U, &X}) for (int b : {0, 1})
+            clean += !surgery_failed(check_surgery_noiseless(b ? surgery_patch_orders(*E) : *E, 3, std::uint64_t(700 + b)));
+        std::printf("  hook-aware orders: %d faces reoriented in the ZZ S at d=3, %d in the ZZ U, %d in the XX S; straight strip %d\n", cs[0], cu[0], cx[0], cst[0]);
+        // the hook model takes the error type X or Z only: 0, the merge of a patch on its own, is refused
+        bool hook_refused = false;
+        try { (void)surgery_detail::hook_distance(S.sched.lat, S.sched.phases[1].regions[0], S.phase_faces[1], 0); } catch (const std::runtime_error&) { hook_refused = true; }
+        CHECK(cs[0] > 0 && cu[0] == 0 && cx[0] > 0 && cs[1] + cu[1] + cx[1] == 0 && cs[2] == cs[0] && cu[2] == cu[0] && cx[2] == cx[0] && cst[0] == 0 && record && clean == 6 && hook_refused,
+              "hook-aware orders: reoriented %d/%d/%d (other type %d, ends moved %d), straight %d, record kept %d, valid circuits %d of 6, hook model without an error type refused %d", cs[0], cu[0], cx[0],
+              cs[1] + cu[1] + cx[1], cs[0] + cu[0] + cx[0] - cs[2] - cu[2] - cx[2], cst[0], record, clean, hook_refused);
+    }
+    // the choice against every other: the hook-model distance (surgery_detail::hook_distance, errors of the merge's
+    // type) of the orders build_surgery uses equals the largest over every subset of the free chains turned
+    // (route_free_chains, turn_face), and is never below that of the patches' orders. Routes at d = 3 (U 3 to 7 deep;
+    // S 3, 5 and 7 deep, shifted 2, 4 and 6) and a few at d = 5, ZZ and XX. The orders are turned for the S bands 3 deep
+    // at d = 3 (not the XX one shifted 2, which the patches' orders already give 3), the S bands 5 deep shifted 6 at
+    // d = 5, and one U: the XX bus 6 deep at d = 5, where the turned orders raise the model distance from 3 to 4
+    {
+        int shapes = 0, worse = 0, not_best = 0, raised = 0, u_raised = 0, subsets = 0;
+        auto check = [&](const SurgeryExperiment& E, bool u) {
+            const auto P = surgery_patch_orders(E);
+            const auto& L = E.sched.lat; const auto& R = E.sched.phases[1].regions[0];
+            const char t = R.merge;
+            const auto& faces = P.phase_faces[1];
+            const auto ch = surgery_detail::route_free_chains(L, R, faces);
+            const int po = surgery_detail::hook_distance(L, R, faces, t), used = surgery_detail::hook_distance(L, R, E.phase_faces[1], t);
+            int best = po;
+            for (unsigned m = 1; m < (1u << ch.size()); ++m) {
+                auto fs = faces;
+                for (std::size_t c = 0; c < ch.size(); ++c) if ((m >> c) & 1) for (int k : ch[c]) surgery_detail::turn_face(L, R, fs[std::size_t(k)]);
+                best = std::max(best, surgery_detail::hook_distance(L, R, fs, t));
+                ++subsets;
+            }
+            ++shapes; worse += used < po; not_best += used != best; raised += used > po; u_raised += u && used > po;
+        };
+        for (char ty : {'Z', 'X'}) {
+            const char a = ty == 'Z' ? '+' : '0';
+            for (int g = 3; g <= 7; ++g) check(surgery_parity_bus(3, ty, a, a, {}, 1, g), true);
+            for (int g : {3, 5, 7}) for (int sh : {2, 4, 6}) check(surgery_parity(3, ty, a, a, {}, g, sh), false);
+            check(surgery_parity_bus(5, ty, a, a, {}, 1, 6), true);
+            check(surgery_parity_bus(5, ty, a, a, {}, 1, 9), true);
+            check(surgery_parity(5, ty, a, a, {}, 5, 6), false);
+            check(surgery_parity(5, ty, a, a, {}, 9, 2), false);
+        }
+        std::printf("  hook model: %d routes, %d subsets of free chains; the orders used raise the distance over the patches' in %d (in a U: %d)\n", shapes, subsets, raised,
+                    u_raised);
+        CHECK(shapes == 36 && worse == 0 && not_best == 0 && raised == 8 && u_raised == 1,
+              "hook-aware orders against every subset of the free chains: %d of %d below the patches' orders, %d not the best, %d raised (%d in a U)", worse, shapes, not_best, raised,
+              u_raised);
+    }
+    // (8) the U bus has no hook-safe 4-step schedule: an exhaustive search over the CZ orders of every face that is not a
+    // patch's own (24 per face), the patches' faces fixed, for an assignment in which the Z faces of the bus between the
+    // two patches leave horizontal hooks. Constraints: four faces meet each data qubit at four different steps, and two
+    // faces of different types that share two data qubits meet both in the same order. The same search on the S finds one.
+    {
+        auto search = [](const SurgeryExperiment& E, int lo, int hi) {   // the zone: Z faces with lo <= A <= hi in the band's inner rows
+            const auto& L = E.sched.lat; const auto& F = E.phase_faces[1];
+            const int d = L.d, nf = int(F.size());
+            std::set<int> own;   // the patches' faces with their patch support
+            for (int p = 0; p < 2; ++p) for (const auto& pf : region_faces(L.patch_region(p), L.at))
+                for (const auto& f : F) if (f.qubit == pf.qubit) { auto a = pf.support, b = f.support; std::sort(a.begin(), a.end()); std::sort(b.begin(), b.end()); if (a == b) own.insert(f.qubit); }
+            std::vector<std::array<int, 4>> perms; { std::array<int, 4> a{{0, 1, 2, 3}}; do perms.push_back(a); while (std::next_permutation(a.begin(), a.end())); }
+            std::vector<std::array<int, 4>> corner(static_cast<std::size_t>(nf));   // data qubit at NW NE SW SE (-1 absent)
+            std::vector<std::vector<std::array<int, 4>>> dom(static_cast<std::size_t>(nf));
+            for (int k = 0; k < nf; ++k) {
+                const auto& f = F[std::size_t(k)];
+                const int A = f.x / 2, B = f.y / 2;
+                const std::array<std::pair<int, int>, 4> c{{{A - 1, B - 1}, {A, B - 1}, {A - 1, B}, {A, B}}};
+                for (int i = 0; i < 4; ++i) { const int q = L.data_qubit(c[std::size_t(i)].first, c[std::size_t(i)].second); corner[std::size_t(k)][std::size_t(i)] = q >= 0 && std::count(f.support.begin(), f.support.end(), q) ? q : -1; }
+                if (own.count(f.qubit)) { dom[std::size_t(k)] = {f.type == 'X' ? std::array<int, 4>{{0, 1, 2, 3}} : std::array<int, 4>{{0, 2, 1, 3}}}; continue; }
+                const bool zone = f.type == 'Z' && A >= lo && A <= hi && B > d && B < 2 * d;
+                for (const auto& p : perms) {
+                    if (zone) { int a = -1, b = -1; for (int i = 0; i < 4; ++i) { if (p[std::size_t(i)] == 2) a = i; if (p[std::size_t(i)] == 3) b = i; }
+                                if (corner[std::size_t(k)][std::size_t(a)] < 0 || corner[std::size_t(k)][std::size_t(b)] < 0 || a / 2 != b / 2) continue; }
+                    bool dup = false;
+                    for (const auto& o : dom[std::size_t(k)]) { bool same = true; for (int i = 0; i < 4; ++i) if (corner[std::size_t(k)][std::size_t(i)] >= 0 && o[std::size_t(i)] != p[std::size_t(i)]) same = false; dup = dup || same; }
+                    if (!dup) dom[std::size_t(k)].push_back(p);
+                }
+            }
+            std::vector<std::vector<int>> nb(static_cast<std::size_t>(nf));
+            for (int a = 0; a < nf; ++a) for (int b = 0; b < nf; ++b) {
+                bool sh = false; for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) sh = sh || (a != b && corner[std::size_t(a)][std::size_t(i)] >= 0 && corner[std::size_t(a)][std::size_t(i)] == corner[std::size_t(b)][std::size_t(j)]);
+                if (sh) nb[std::size_t(a)].push_back(b);
+            }
+            std::vector<int> pick(static_cast<std::size_t>(nf), -1), ord(static_cast<std::size_t>(nf));
+            std::iota(ord.begin(), ord.end(), 0);
+            std::sort(ord.begin(), ord.end(), [&](int a, int b) { return std::make_pair(F[std::size_t(a)].y, F[std::size_t(a)].x) < std::make_pair(F[std::size_t(b)].y, F[std::size_t(b)].x); });
+            auto fits = [&](int a, int b) {
+                const auto& pa = dom[std::size_t(a)][std::size_t(pick[std::size_t(a)])]; const auto& pb = dom[std::size_t(b)][std::size_t(pick[std::size_t(b)])];
+                int shared = 0, a_first = 0;
+                for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j)
+                    if (corner[std::size_t(a)][std::size_t(i)] >= 0 && corner[std::size_t(a)][std::size_t(i)] == corner[std::size_t(b)][std::size_t(j)]) {
+                        if (pa[std::size_t(i)] == pb[std::size_t(j)]) return false;
+                        ++shared; a_first += pa[std::size_t(i)] < pb[std::size_t(j)];
+                    }
+                return !(shared == 2 && F[std::size_t(a)].type != F[std::size_t(b)].type && a_first == 1);
+            };
+            bool found = false;
+            std::function<void(int)> go = [&](int k) {
+                if (found) return;
+                if (k == nf) { found = true; return; }
+                const int f = ord[std::size_t(k)];
+                for (int v = 0; v < int(dom[std::size_t(f)].size()) && !found; ++v) {
+                    pick[std::size_t(f)] = v;
+                    bool ok = true; for (int g : nb[std::size_t(f)]) if (pick[std::size_t(g)] >= 0 && !fits(f, g)) { ok = false; break; }
+                    if (ok) go(k + 1);
+                    if (!found) pick[std::size_t(f)] = -1;
+                }
+            };
+            go(0);
+            return found;
+        };
+        // the gap column between the patches is data column d: Z faces at A = d and d + 1
+        const bool u = search(surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 3), 3, 4), sr = search(surgery_parity(3, 'Z', '0', '0', {}, 3, 4), 3, 4);
+        CHECK(!u && sr, "hook-safe 4-step schedule: U bus %s, S band %s", u ? "found" : "none", sr ? "found" : "none");
+    }
+    // on the chip (Beta-1 physics, its noise model): the straight strip keeps distance 3 for every observable; with the
+    // patches' CZ order a bend costs the conserved product that crosses the band (hook errors there run along the short
+    // way across it), and nothing else; hook-aware orders restore it in the S. The U buses here keep the patches'
+    // orders (turning does not raise the model distance at these depths), and a bus 2d - 1 deep restores it (with every
+    // free chain turned it would not: the XX U 5 below had 2). For the conserved product (the one decoded observable of
+    // a ZZ on |++> or an XX on |00>) the hook model gives the same number
+    {
+        // `lat` names the lattice: cases on one lattice share its chip (surgery_chip takes most of the time here)
+        struct Case { const char* name; const char* lat; SurgeryExperiment E; std::vector<int> want; };
+        std::vector<Case> cases;
+        cases.push_back({"ZZ strip 3 |00>", "zz strip 3", surgery_parity(3, 'Z', '0', '0', {}, 3), {3, 3, 3}});
+        cases.push_back({"ZZ strip 3 |++>", "zz strip 3", surgery_parity(3, 'Z', '+', '+', {}, 3), {3}});
+        cases.push_back({"ZZ S |00>", "zz S", surgery_parity(3, 'Z', '0', '0', {}, 3, 4), {3, 3, 3}});
+        cases.push_back({"ZZ S |++>", "zz S", surgery_parity(3, 'Z', '+', '+', {}, 3, 4), {3}});
+        cases.push_back({"ZZ S |++>, patch orders", "zz S", surgery_patch_orders(surgery_parity(3, 'Z', '+', '+', {}, 3, 4)), {2}});
+        cases.push_back({"XX S |00>", "xx S", surgery_parity(3, 'X', '0', '0', {}, 3, 4), {3}});
+        cases.push_back({"ZZ U 3 |++>", "zz U 3", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 3), {2}});
+        cases.push_back({"ZZ U 5 |++>", "zz U 5", surgery_parity_bus(3, 'Z', '+', '+', {}, 1, 5), {3}});
+        cases.push_back({"XX U 3 |00>", "xx U 3", surgery_parity_bus(3, 'X', '0', '0', {}, 1, 3), {2}});
+        cases.push_back({"XX U 5 |00>", "xx U 5", surgery_parity_bus(3, 'X', '0', '0', {}, 1, 5), {3}});
+        struct Chip { std::map<std::pair<int, int>, int> at; ChipDesign D; ChipReport R; };
+        std::map<std::string, Chip> chips;
+        int chip_mismatch = 0;
+        int model_off = 0;
+        for (auto& c : cases) {
+            if (!chips.count(c.lat)) { auto D = surgery_chip(c.E.sched.lat, "beta1"); auto R = analyze(D); chips.emplace(c.lat, Chip{c.E.sched.lat.at, std::move(D), std::move(R)}); }
+            const auto& ch = chips.at(c.lat);
+            const auto& D = ch.D; const auto& R = ch.R;
+            chip_mismatch += ch.at != c.E.sched.lat.at;
+            auto M = prepare_surgery(D, R, noise_model(D, R), c.E, surgery_decode_basis(c.E));
+            const auto faults = surgery_faults(M);
+            std::vector<int> got;
+            for (std::size_t k = 0; k < M.obs.size(); ++k) {
+                const auto fd = surgery_fault_distance(faults, int(M.view.detectors.size()), int(k));
+                got.push_back(fd.distance);
+                // the path is a set of that many mechanisms that together flip no decoded detector and the observable
+                std::map<int, int> syn; int par = 0;
+                for (int i : fd.path) { for (int dt : faults[std::size_t(i)].dets) syn[dt] ^= 1; par ^= (faults[std::size_t(i)].mask >> k) & 1; }
+                int left = 0; for (const auto& kv : syn) left += kv.second;
+                if (left != 0 || par != 1 || int(std::set<int>(fd.path.begin(), fd.path.end()).size()) != fd.distance) got.back() = -100;
+            }
+            std::string s; for (int g : got) s += std::to_string(g) + " ";
+            const auto& mr = c.E.sched.phases[1].regions[0];
+            const int model = got.size() == 1 ? surgery_detail::hook_distance(c.E.sched.lat, mr, c.E.phase_faces[1], mr.merge) : -1;
+            if (got.size() == 1) { s += "(hook model " + std::to_string(model) + ")"; model_off += model != got[0]; }
+            std::printf("  fault distance, d=3 %s: %s\n", c.name, s.c_str());
+            CHECK(got == c.want, "fault distance d=3 %s: %s", c.name, s.c_str());
+        }
+        CHECK(model_off == 0 && chip_mismatch == 0, "the hook model differs from the circuit-level fault distance of the conserved product in %d cases (%d on another lattice's chip)",
+              model_off, chip_mismatch);
+    }
+}
+
 // q18 (docs/design/flux-line-distortion.md): the opt-in flux-line distortion term. Off by default and then invisible
 // (no key written, the same bits); on, it is added on top of residual_ctrl_err and reaches err_2q_ctrl (what the
 // emulators read). No pulse simulation here: the Alpha-1 v1.1 calibrations come from a copy of results/cz_cache.json.
@@ -5624,6 +8212,37 @@ static void test_flux_line() {
         auto run = [&](const ChipDesign& D, ChipReport& R) { R = analyze(D); return calibrate_chip_cz(D, R, false, cache); };
         ChipReport R0, Rz, Rd, Ron;
         const auto c0 = run(D0, R0);
+        {   // the chip summary follows the calibration: its largest idle ZZ is that of the report's pairs after the write-back
+            double m = 0;
+            for (const auto& p : R0.pairs) m = std::max(m, std::abs(p.zz_idle_kHz));
+            const double ma = analyze(D0).max_abs_zz_kHz;
+            CHECK(R0.max_abs_zz_kHz == m && ma != m, "after calibrate_chip_cz the summary's max |idle ZZ| is %.3f kHz, the pairs' %.3f (analyze alone: %.3f)",
+                  R0.max_abs_zz_kHz, m, ma);
+            // ... over every pair, as analyze forms it: a pair without a coupler is not calibrated and still counts
+            ChipReport Rp = analyze(D0);
+            PairReport extra;
+            extra.a = Rp.q[0].id; extra.b = Rp.q[1].id; extra.designed = false; extra.zz_idle_kHz = -7;
+            bool fresh = true;
+            for (const auto& p : Rp.pairs) fresh = fresh && !((p.a == extra.a && p.b == extra.b) || (p.a == extra.b && p.b == extra.a));
+            Rp.pairs.push_back(extra);
+            calibrate_chip_cz(D0, Rp, false, cache);
+            const auto& kept = Rp.pairs.back();
+            CHECK(Rp.mean_err_2q == R0.mean_err_2q, "a pair without a coupler counts in the mean CZ error: %.6e, without it %.6e", Rp.mean_err_2q, R0.mean_err_2q);
+            CHECK(fresh && Rp.max_abs_zz_kHz == 7 && kept.zz_idle_kHz == -7 && !kept.cz_calibrated,
+                  "a pair without a coupler (idle ZZ %.1f kHz, calibrated: %d) sets the summary: %.3f kHz", kept.zz_idle_kHz, int(kept.cz_calibrated), Rp.max_abs_zz_kHz);
+            // a measured model re-forms the gate errors that were not measured as the calibration forms them: the report's
+            // own T1 as the only measurement leaves every calibrated CZ error and the summary where they are
+            Characterisation own;
+            for (const auto& q : R0.q) { MeasuredQubit mq; mq.id = q.id; mq.T1_us = q.T1_us; own.qubits.push_back(mq); }
+            const auto Mo = model_from_measurement(D0, R0, own);
+            double moved = std::abs(Mo.R.mean_err_2q / R0.mean_err_2q - 1); int n_cal = 0;
+            for (std::size_t k = 0; k < R0.pairs.size(); ++k) {
+                if (!R0.pairs[k].designed) continue;
+                moved = std::max(moved, std::abs(Mo.R.pairs[k].err_2q / R0.pairs[k].err_2q - 1)); n_cal += R0.pairs[k].cz_calibrated;
+            }
+            CHECK(moved < 1e-9 && n_cal == int(c0.size()) && Mo.R.max_abs_zz_kHz == R0.max_abs_zz_kHz,
+                  "a measured model of the calibrated chip moves a CZ error by %.1e (%d calibrated pairs)", moved, n_cal);
+        }
         auto Dz = D0; Dz.flux_line.enabled = true;                               // on, zero error
         auto Dd = D0; Dd.flux_line.enabled = false; Dd.flux_line.static_offset = 1e-3;   // configured but off
         auto Don = D0; Don.flux_line.enabled = true; Don.flux_line.static_offset = 3e-4; Don.flux_line.tails = {{1e-3, 200.0}};
@@ -6229,6 +8848,8 @@ static const std::vector<std::pair<const char*, void (*)()>> kTests = {
     {"surgery_cnot", test_surgery_cnot},
     {"surgery_joint", test_surgery_joint},
     {"surgery_routing", test_surgery_routing},
+    {"correlated_uf", test_correlated_uf},
+    {"surgery_bends", test_surgery_bends},
     {"flux_line", test_flux_line},
     {"cz_spectators", test_cz_spectators},
     {"cz_spectator_followups", test_cz_spectator_followups},

@@ -62,9 +62,11 @@ data-qubit herald and the operation model [`results/decoder_study2.txt`](results
 | Layer | Module | What it does |
 |---|---|---|
 | Lattice surgery | `surgery.hpp` | Several surface-code patches on one lattice with merge and split schedules: logical ZZ and XX measurement between two patches and the three-patch logical CNOT, with detectors and observables across the merge and split boundaries, Pauli-frame corrections, a stabiliser-tableau check of the noiseless circuit, one exact matching decoder per observable and the memory experiments' noise model. The qubits that join at a merge are prepared just in time. With Beta-1 physics the ZZ outcome is wrong in 0.72 % of measurements at d = 3 and 0.15 % at d = 5; a CNOT on \|00⟩ gets some output wrong in 2.5 % and 0.62 % of runs (`results/surgery_study.txt`, [design note](docs/design/lattice-surgery.md)) |
-| Joint and correlated decoding | `surgery.hpp` | One decoder pass for all observables of an operation: exact matching or union-find on one graph whose edges carry an observable mask (`SurgeryDecoder::Joint`, `JointUF`; `qpuforge surgery --decoder joint`). On 1,600,000 shots it gives the same prediction as the separate decoders in every shot, in 1.9–3.7× less decode time. A two-pass correlated decoder (`Correlated`) uses the detectors of both Pauli types: at d = 5 with Beta-1 physics it lowers the CNOT's "some output wrong" from 0.62 % to 0.40 %, at 11 times the decode time of joint matching (164 µs per shot against 14.5 µs), so it is an offline reference, not a real-time candidate |
+| Joint and correlated decoding | `surgery.hpp` | One decoder pass for all observables of an operation: exact matching or union-find on one graph whose edges carry an observable mask (`SurgeryDecoder::Joint`, `JointUF`; `qpuforge surgery --decoder joint`). On 1,600,000 shots it gives the same prediction as the separate decoders in every shot, in 1.4–2.3× less decode time with matching and 1.7–2.6× with union-find. A two-pass correlated decoder uses the detectors of both Pauli types: at d = 5 with Beta-1 physics it lowers the CNOT's "some output wrong" from 0.62 % to 0.39 % with matching for the second pass (`Correlated`) and to 0.40 % with union-find in both (`CorrelatedUF`, below) |
+| Correlated union-find | `surgery.hpp` | Two weighted union-find passes joined by a table: the first decodes the detectors of the other Pauli type, and the edges it finds make the edges that share a fault mechanism with them cheaper for the second (`decode_correlated`, `qpuforge surgery --decoder correlated-uf`). On the same shots, with Beta-1 physics, it fails 0.79 and 0.60 times as often as one pass at d = 3 and 5 (memory, ZZ, XX and CNOT together) and 0.38 times at d = 7 (memory only), and takes 1.4 to 2.5 times the decode time. For the CNOT at d = 5 that is 19 µs per shot against 8.1 µs; exact joint matching takes 14 µs and a matching second pass 115 µs. As software it is no faster than joint matching; union-find is for the hardware model, where two passes cost 2.1 to 2.9 times the cycles of one (parallel growth; nothing synthesised). Three rules decide which edges are made cheaper and by how much: without them some single faults are decoded wrongly at d = 3, and at an eighth of the noise two passes are worse than one (memory in the Z basis). With unfiltered hints that model decodes each of the 1,600,000 shots of `results/surgery_study.txt` within 1211 cycles (4.84 µs at 250 MHz) of its last round, at most 0.15 of the operation on average. Decodes whole experiments; the windowed, real-time version is not built (`results/correlated_uf_study.txt`, [design note](docs/design/correlated-union-find.md)) |
 | Routing strips | `surgery.hpp` | ZZ, XX and the CNOT between patches that are not adjacent, through a straight routing strip of chosen length that is merged with both patches and read out at the split (`gap`; `qpuforge surgery --gap 3`). The strip adds no rounds and 2d qubits per row. The error of the merge outcome, and of the logical that crosses the strip, grows about linearly with the strip: at d = 5 with Beta-1 physics the ZZ outcome is wrong in 0.15 % of measurements for adjacent patches and 0.42 % through a strip of 7, and a CNOT on \|00⟩ gets some output wrong in 0.62 % and 1.09 % of runs |
-| Chip account | `surgery_study` | Two d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines when adjacent and 169 qubits with a strip of 7; the three patches of a CNOT need 169 to 289 qubits. The 8-frequency plan and the 16 CZ calibrations of Beta-1 cover every lattice without a frequency collision. No layout or mask |
+| Routes with bends | `surgery.hpp` | ZZ and XX through a route that bends twice: an S between offset patches (`surgery_parity(..., gap, shift)`; `qpuforge surgery --shift 6 --gap 5`) and a U bus along two side-by-side or stacked patches (`surgery_parity_bus`; `--bus 5`). A region is a union of rectangles; shapes that would break the code are refused and unprotected corners notched. With the patches' CZ order, hook errors cut the fault distance of the product that crosses a band g deep to (g + 1)/2 when the shift is d + 1 or more (the study's S; with a smaller shift the hook model's distance can be larger). Turning the hooks of the route where a model of hook errors shows a gain gives the full distance with an S band only d deep; a U bus must be 2d − 1 deep. At d = 5 with Beta-1 physics the product that crosses the route is wrong in 0.50 % of measurements through the S (0.66 % with the patches' order), 0.39 % through a U bus 9 deep and 0.43 % through a straight strip 5 long; the merge outcome pays for the route's area (0.60 % through the S, 0.32 % through the strip) |
+| Chip account | `surgery_study` | Two d = 5 patches need 109 qubits, 188 couplers, 13 feedlines and 432 lines when adjacent and 169 qubits with a strip of 7; side by side over a U bus 5 deep, 207 qubits and 826 lines, and 218 qubits with the straight strip between them as well, so that ZZ and XX run on one lattice; the three patches of a CNOT need 169 to 289 qubits. The 8-frequency plan and the 16 CZ calibrations of Beta-1 cover every lattice without a frequency collision. No layout or mask |
 
 ### What's new in v0.4
 
@@ -104,6 +106,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ./build/cz_spectator_study     # CZ with spectators   -> results/cz_spectator_study.{txt,json}
 ./build/parallel_window_study  # parallel-window union-find -> results/parallel_window_study.{txt,json}
 ./build/leak_prior_study       # leakage in the decoder's model -> results/leak_prior_study.{txt,json}
+./build/correlated_uf_study    # correlated union-find -> results/correlated_uf_study.{txt,json}
 python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data (also: gamma)
 ```
 
@@ -111,7 +114,7 @@ python3 tools/fill_spec.py beta    # BETA-1.md from its template and review data
 
 The `json` and `gds` unit groups (64 checks) cover the JSON parser/writer (including a lossless design-file round trip for the `gen0`, `alpha1`, `alpha1v11` and `beta1` presets) and the GDSII stream writer (record framing, UNITS encoding, coordinate/record-length guards, reproducible `SOURCE_DATE_EPOCH` dates).
 
-- The five `smoke` entries run the review programs and the surgery study end to end with 200 shots, and the flux-line study on a reduced set. They write into the build tree and
+- The six `smoke` entries run the review programs, the surgery study and the correlated union-find study end to end with 200 shots, and the flux-line study on a reduced set. They write into the build tree and
   leave the committed outputs untouched.
 - Each review program also takes `--out DIR`, `--cache FILE` and `--smoke`; see `examples/review_io.hpp`.
 - Committed review outputs, except the historical Alpha-1 v1.0 review, record their source commit, compiler, seeds and
@@ -160,13 +163,16 @@ Circuit files are read as a subset of OpenQASM 2.0: `include "qelib1.inc"`, `qre
 parameters are numbers and `pi` with `+ - * / ^` and parentheses. `barrier` and `id` have no effect: the compiler
 schedules every gate as early as it can, and `id` takes no time. `gate`, `opaque`, `if`, other gates and other include
 files are refused, and so is a statement that cannot be read in full. `run` and `budget` simulate at most 28 qubits,
-counting those that routing passes through, and take at most 64 classical bits.
+counting those that routing passes through.
 
 Unknown options are errors: each command accepts only the options its usage lists (`qpuforge` without arguments), and an
 unknown, misspelt or repeated option, a missing value or a malformed number stops it before it reads any file. Exit
 status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC- and connectivity-clean), 3 `hwgate`: gate not passed,
 `surgery`: a noiseless check failed.
 `qpuforge --help` (or `-h`, `help`) prints the usage and `qpuforge <command> --help` prints one command's usage, on stdout, exit 0.
+
+For a circuit that resets a qubit, or uses one again after its measurement, `run` prints the outcomes, one shot per
+trajectory (`--traj` sets their number, `--shots` has no effect), and no state fidelity, and `budget` refuses it.
 
 ## Physics and emulation model
 
@@ -183,7 +189,7 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 | Inverse design | Targets (f01, α, g, χ) → C_shunt, R_n, C_c, resonator coupling | Iterated against the full capacitance-matrix model |
 | Compiler | Layout, SWAP routing, 1q merging, {RZ, SX, X, CZ, measure, reset} | ≤ 2 physical pulses per 1q gate; per-qubit ASAP timelines cut into exact time slices |
 | Processor | Every slice: native ops → control Pauli errors → ZZ conditional phases → resonant exchange → amplitude damping (T1 + thermal) → dephasing | Quantum trajectories, or exact density matrix (≤ 10 qubits) |
-| Dynamic circuits | Mid-circuit measurement (collapse + assignment error), reset (+ reset error) | Classical record per shot |
+| Dynamic circuits | Mid-circuit measurement (collapse + assignment error), reset (+ reset error) | Classical record per shot (a bit keeps its last measurement); no state fidelity |
 | Error correction | Rotated surface code of any odd d; memory experiment in either basis; detector error model; decoder | Pauli-frame Monte Carlo with state-aware decoherence and coherent-ZZ windows; DEM from single-fault enumeration; exact minimum-weight matching at any number of defects |
 | Correlated errors | Logical-error floor from high-energy impacts | Chip-wide excess decay / dephasing with exponential recovery, sampled at a ladder of severities and integrated over the burst |
 | Hardware gate | Roadmap criteria from a measured-data file; model versus measurement | Measured parameters replace predicted ones; gate errors are split into decoherence, leakage and control parts; the memory experiment is re-simulated |
@@ -196,11 +202,15 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * Two-transmon ZZ vs 2nd-order perturbation theory (within 5 %), and ZZ ∝ g². Inverse design hits f01 within 1 MHz,
   α within 2 MHz and g within 0.05 MHz.
 * Compiler: 48 random circuits (CX, CP, CCX, SWAP, arbitrary U) on 4 chip shapes reproduce the logical state to 1e-14 after
-  routing and time-slice scheduling.
+  routing and time-slice scheduling. The default layout takes the placement with the fewest SWAPs among the identity and
+  the greedy placements from every physical qubit (from every k-th one where the search would take more than about a
+  second, and then from the others only if none of these can be routed): on those circuits 7 to 14 % fewer than from the
+  chip's centre alone, and none for GHZ-n on a line of n qubits.
 * Noise: T1, Ramsey T2 and thermal equilibrium exact vs analytic. Exchange matches the Rabi formula to 1e-9. Trajectories match
   the exact density matrix with every noise source on.
 * Benchmarks: GHZ metric = max over phase of ⟨GHZ_φ|ρ|GHZ_φ⟩. Sampled XEB matches the exact density-matrix XEB.
-* Dynamic circuits: measure/reset/Bell semantics exact; reset error rate statistically correct.
+* Dynamic circuits: measure/reset/Bell semantics exact; reset error rate statistically correct. A classical bit written
+  twice keeps the later measurement in the order of the circuit, in the counts and in the records.
 * Surface code (d = 3, 5, 7): stabilisers commute, logicals anticommute, CZ schedule conflict-free. Noiseless memory
   experiments give zero detection events.
 * Circuit distance: every single fault is corrected at d = 3 (6,434 faults). At d = 5 every single fault (12,975) and 20,000
@@ -298,7 +308,23 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   a shot-by-shot recount. Through routing strips (lengths 3 and 5) the tableau checks pass for ZZ, XX and the CNOT,
   including the reference-qubit process check; removing the strip's closing detectors or a strip qubit from a logical
   is caught, and the adjacent-patch circuits are frozen by a digest. Just in time, no joining qubit is prepared before
-  the rest of its region has finished the phase before, and nothing moves earlier than as soon as possible.
+  the rest of its region has finished the phase before, and nothing moves earlier than as soon as possible. Through
+  routes with bends (S and U, ZZ and XX, d = 3 and 5) the faces commute, the merged region encodes one logical qubit,
+  the product of the new faces is the product of the two seam logicals, and 104 tableau experiments pass; a rectangle
+  keeps the faces of the earlier rule (432 rectangles), and broken shapes (pinches, separate pieces, holes, unprotected
+  corners, routes that meet a patch on the wrong side, run past it or end nowhere) are refused. Of 47,250 regions of
+  two patches and one route rectangle the 132 accepted all measure the parity and nothing else, and two routes in
+  consecutive phases fire no detector without noise. The circuit-level fault distance of every d = 3 observable is 3
+  with straight strips and through an S with hook-aware CZ orders; with the patches' order the S gives 2 for the
+  conserved product, and so does the U through a bus 3 deep, which keeps the patches' order (at d = 3 turning its hooks
+  does not raise the distance of a model with hook errors); a bus 5 deep gives 3 again, for ZZ and XX. Correlated
+  union-find is wrong less often than joint union-find on the same shots, and its operation-count profile decodes those
+  shots the same way and matches a shot-by-shot recount of its cycles.
+* Two-pass correlated decoding: on 6,000 shots of a d = 3 memory, thirteen variants of the decoder give the same
+  prediction and the same hints as a second implementation of the rules, shot for shot. With the default rules every
+  single fault of the detector error model that one pass decodes is decoded, with union-find and with matching for the
+  second pass (that memory, the ZZ measurement and the CNOT in both bases, d = 3); with unfiltered hints some are not.
+  The fault sweeps and the cycle histograms equal recounts. (`results/test_output.txt` predates this group.)
 * Materials sidecar (`forge.materials.v0`, `materials.hpp`, [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md)): the
   placeholder file exactly as atomforge writes it leaves Alpha-1 v1.1 unchanged. Sidecar values of Q_dielectric and the
   junction gap reach `analyze()`: T1_diel matches 2πf/Q to 1e-12 and E_J scales with the gap. The loss tangent becomes
@@ -311,10 +337,10 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 
 | Design (3×3 chip) | t_CZ | mean \|ZZ\| | GHZ-9 | random circuits (10 cycles) | QFT-6 |
 |---|---|---|---|---|---|
-| fixed coupling g = 2 MHz | 275 ns | 13 kHz | 0.74 | 0.71 | 0.32 |
-| fixed coupling g = 6 MHz | 98 ns | 116 kHz | 0.28 | 0.58 | 0.02 |
-| fixed coupling g = 12 MHz | 54 ns | 462 kHz | 0.05 | 0.10 | 0.01 |
-| **tunable coupler** (g_max 40 MHz, 5 kHz residual) | 23 ns | 5 kHz | **0.93** | **0.86** | **0.76** |
+| fixed coupling g = 2 MHz | 275 ns | 13 kHz | 0.74 | 0.71 | 0.33 |
+| fixed coupling g = 6 MHz | 98 ns | 116 kHz | 0.28 | 0.58 | 0.01 |
+| fixed coupling g = 12 MHz | 54 ns | 462 kHz | 0.05 | 0.10 | 0.05 |
+| **tunable coupler** (g_max 40 MHz, 5 kHz residual) | 23 ns | 5 kHz | **0.93** | **0.86** | **0.75** |
 
 Error correction (`examples/alpha1_review.cpp`, distance-3 surface code, logical error per round): Gen-0 fixed coupling
 1.23 % → tunable couplers 0.54 % → plus fast readout 0.54 % → plus active reset **0.45 % (Alpha-1)**. The same physics at
@@ -402,8 +428,9 @@ See [`ROADMAP.md`](ROADMAP.md) for programme phases and exit criteria. Next on t
    its opt-in budget term are in `spectator.hpp`, docs/design/cz-spectators.md); a net-zero (bipolar) CZ and a
    flux-line term in the calibration (the line model and its study are in `fluxline.hpp`).
 3. For the streaming union-find decoder: a synthesis of the parallel-growth design to test the timing assumptions of
-   its cost model, and its tail under bursts. For lattice surgery: routes with bends and a router for more than three
-   patches, a correlated decoder fast enough for real time, and a layout for the patches and their routing region.
+   its cost model, and its tail under bursts. For lattice surgery: a router for more than three patches and the CNOT
+   through bent routes, windowed (streaming) decoding of surgery graphs with the two union-find passes, and a layout for the patches and their
+   routing region.
 4. A herald of data-qubit leakage that does not leave a measure qubit leaked for a round (a second readout after the
    DQLR pulse), and a decoder that keeps the faults of one leakage excitation together (the leakage prior has them as
    independent edges, docs/design/leakage-prior.md).

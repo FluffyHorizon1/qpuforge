@@ -468,6 +468,21 @@ struct ChipReport {
     double mean_err_1q{0}, mean_err_2q{0}, mean_T1_us{0}, mean_T2_us{0}, max_abs_zz_kHz{0};
 };
 
+// The summary of a report, formed from its entries: means over the qubits and over the designed pairs, and the largest
+// idle |ZZ| over every pair. A function that rewrites entries calls it afterwards. The collision count and the warnings
+// stay as analyze formed them from the design.
+inline void summarize_report(ChipReport& R) {
+    R.mean_err_1q = R.mean_err_2q = R.mean_T1_us = R.mean_T2_us = R.max_abs_zz_kHz = 0;
+    const int n = int(R.q.size());
+    int n2 = 0;
+    for (const auto& q : R.q) { R.mean_err_1q += q.err_1q / n; R.mean_T1_us += q.T1_us / n; R.mean_T2_us += q.T2_us / n; }
+    for (const auto& p : R.pairs) {
+        if (p.designed) { R.mean_err_2q += p.err_2q; ++n2; }
+        R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
+    }
+    if (n2) R.mean_err_2q /= n2;
+}
+
 struct AnalyzeOptions { int levels{5}; double parasitic_g_MHz{0.1}; };
 
 inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
@@ -484,7 +499,9 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
         const double cc = c.C_fF * 1e-15;
         C[std::size_t(i) * n + i] += cc; C[std::size_t(j) * n + j] += cc;
         C[std::size_t(i) * n + j] -= cc; C[std::size_t(j) * n + i] -= cc;
-        designed.insert({std::min(i, j), std::max(i, j)});
+        // without capacitance a fixed coupling is no coupler: a CZ there would never end
+        if (c.C_fF != 0 || D.tunable_coupler()) designed.insert({std::min(i, j), std::max(i, j)});
+        else R.warnings.push_back("pair Q" + std::to_string(c.a) + "-Q" + std::to_string(c.b) + ": coupling without capacitance, not a coupler");
     }
     const std::vector<double> Ci = inverse(C, n);
     auto ci = [&](int i, int j) { return Ci[std::size_t(i) * n + j]; };
@@ -668,14 +685,7 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
         R.pairs.push_back(p);
     }
 
-    // --- aggregates
-    int n2 = 0;
-    for (const auto& q : R.q) { R.mean_err_1q += q.err_1q / n; R.mean_T1_us += q.T1_us / n; R.mean_T2_us += q.T2_us / n; }
-    for (const auto& p : R.pairs) {
-        if (p.designed) { R.mean_err_2q += p.err_2q; ++n2; }
-        R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
-    }
-    if (n2) R.mean_err_2q /= n2;
+    summarize_report(R);
     return R;
 }
 

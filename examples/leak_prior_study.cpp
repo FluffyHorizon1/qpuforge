@@ -59,10 +59,21 @@ static Pair pair_of(const ShotRecord& A, const ShotRecord& B, bool quiet = false
 static std::string pair_text(const Pair& p) {
     const double se = std::sqrt(double(p.first + p.second)); const long dl = p.first - p.second;
     char buf[160];
-    std::snprintf(buf, sizeof buf, "%+ld +/- %.1f (z %+.1f; %ld : %ld)", dl, se, se > 0 ? double(dl) / se : 0.0, p.first, p.second);
+    std::snprintf(buf, sizeof buf, "%+ld +/- %.1f (z %+.1f; %ld : %ld) of %ld", dl, se, se > 0 ? double(dl) / se : 0.0, p.first, p.second, p.n_second());
     return buf;
 }
-static long g_compared = 0, g_beyond_2 = 0;                        // comparisons over all shots of sections 2 to 4, and those with |z| > 2
+// The comparisons of sections 2 to 4 over all shots of one set: how many, how many with |z| > 2, and how many of those are expected if no run is
+// better than another. Given the n shots on which two runs differ, either side is then as likely, and the count of one side is binomial (n, 1/2).
+static long g_compared = 0, g_beyond_2 = 0;
+static double g_beyond_2_by_chance = 0;
+static double beyond_2_by_chance(long n) {
+    double p = 0;
+    for (long a = 0; a <= n; ++a) {
+        const double d = double(2 * a - n);
+        if (d * d > 4 * double(n)) p += std::exp(std::lgamma(double(n) + 1) - std::lgamma(double(a) + 1) - std::lgamma(double(n - a) + 1) - double(n) * std::log(2.0));
+    }
+    return p;
+}
 static Json pair_json(const Pair& p) {
     Json o = Json::object();
     const double se = std::sqrt(double(p.first + p.second)); const long dl = p.first - p.second;
@@ -91,9 +102,10 @@ using Pairs = std::array<Pair, kPairs>;
 struct Split { Pairs all, quiet; };                                // all shots; those without a leakage excitation
 static const char* const kPairKey[kPairs] = {"prior_vs_none", "derived_vs_none", "derived_aware_vs_derived", "derived_blind_vs_derived", "derived_aware_vs_derived_blind"};
 static const char* const kPairName[kPairs] = {"prior - none", "derived - none", "derived+aware - derived", "derived+blind - derived", "aware - blind"};
-// the difference in per cent of the second run's failures
+// the difference in per cent of the second run's failures in the same shots
 static std::string percent_text(const Pair& p) {
-    const double base = double(std::max(p.n_second(), 1L));
+    if (p.n_second() == 0) return "- (no failures)";
+    const double base = double(p.n_second());
     char buf[96];
     std::snprintf(buf, sizeof buf, "%+.1f%% +/- %.1f%%", 100 * double(p.first - p.second) / base, 100 * std::sqrt(double(p.first + p.second)) / base);
     return buf;
@@ -117,13 +129,14 @@ static Json decode_point(const char* label, const ChipDesign& D, const ChipRepor
     const auto& P = Mp.leak_prior;
     const double quiet = expected_defects(M.dem), edge = expected_defects(Mp.dem) - quiet;
     const auto LD = leakage_defects(M.frame, M.exp);
-    double seen = 0; for (double z : M.herald_model.prior) seen += z;
+    double seen = 0, most = 0; for (double z : M.herald_model.prior) { seen += z; most = std::max(most, z); }   // measure qubits only
     const long touched = long(std::count_if(P.held.begin(), P.held.end(), [](double v) { return v > 0; }));
-    say("     %s: %.4f excitations and %.4f leaked readouts per shot; the prior adds %.4f expected faults per shot on %ld of %zu edges\n"
-        "        (%d new, %.1e without an edge); herald-aware %.4f (%.0f%%)\n",
-        label, P.events, seen, total(P.held), touched, P.held.size(), P.new_edges, P.dropped_mass, total(Ma.leak_prior.held),
+    say("     %s: %.4f excitations and %.4f leaked measure-qubit readouts per shot (model; at one readout at most %.1e); the prior adds\n"
+        "        %.4f expected faults per shot on %ld of %zu edges (%d new, %.1e without an edge), the herald-aware prior %.4f (%.0f%% of that)\n",
+        label, P.events, seen, most, total(P.held), touched, P.held.size(), P.new_edges, P.dropped_mass, total(Ma.leak_prior.held),
         total(P.held) > 0 ? 100 * total(Ma.leak_prior.held) / total(P.held) : 0.0);
-    o.set("shots", double(n)); o.set("excitations_per_shot_model", P.events); o.set("leaked_readouts_per_shot_model", seen);
+    o.set("shots", double(n)); o.set("excitations_per_shot_model", P.events); o.set("leaked_measure_readouts_per_shot_model", seen);
+    o.set("largest_leak_probability_at_a_measure_readout", most);
     o.set("prior_faults_per_shot", total(P.held)); o.set("prior_edges", double(touched)); o.set("model_edges", double(P.held.size())); o.set("prior_new_edges", double(P.new_edges));
     o.set("prior_without_edge", P.dropped_mass); o.set("prior_herald_aware_faults_per_shot", total(Ma.leak_prior.held));
     for (std::size_t mi = 0; mi < meths.size(); ++mi) {
@@ -150,15 +163,15 @@ static Json decode_point(const char* label, const ChipDesign& D, const ChipRepor
         for (int k : {kPriorNone, kAwareDerived, kBlindDerived, kAwareBlind}) {
             const Pair& p = pr[std::size_t(k)];
             const double d = double(p.first - p.second);
-            ++g_compared; g_beyond_2 += d * d > 4 * double(p.first + p.second);
+            ++g_compared; g_beyond_2 += d * d > 4 * double(p.first + p.second); g_beyond_2_by_chance += beyond_2_by_chance(p.first + p.second);
         }
         say("        %-10s failures of %ld: none %ld, prior %ld; derived %ld, derived+aware %ld, derived+blind %ld%s\n"
             "                   prior - none %s; derived+aware - derived %s; derived+blind - derived %s; aware - blind %s\n",
             method_name(meth), n, r[0].logical_errors, r[1].logical_errors, r[2].logical_errors, r[3].logical_errors, r[4].logical_errors,
             same == n ? "" : "  (SYNDROMES DIFFER)", pair_text(pr[kPriorNone]).c_str(), pair_text(pr[kAwareDerived]).c_str(), pair_text(pr[kBlindDerived]).c_str(),
             pair_text(pr[kAwareBlind]).c_str());
-        say("                   in the %ld shots without an excitation: prior - none %s of %ld; derived+aware - derived %s, derived+blind - derived %s of %ld\n", qu[0].n,
-            pair_text(qu[kPriorNone]).c_str(), qu[kPriorNone].n_second(), pair_text(qu[kAwareDerived]).c_str(), pair_text(qu[kBlindDerived]).c_str(), qu[kBlindDerived].n_second());
+        say("                   in the %ld shots without an excitation: prior - none %s; derived+aware - derived %s; derived+blind - derived %s\n", qu[0].n,
+            pair_text(qu[kPriorNone]).c_str(), pair_text(qu[kAwareDerived]).c_str(), pair_text(qu[kBlindDerived]).c_str());
         Json m = Json::object();
         const char* names[5] = {"none", "prior", "derived", "derived_aware", "derived_blind"};
         for (std::size_t k = 0; k < 5; ++k) { Json f = Json::object(); f.set("failures", double(r[k].logical_errors)); f.set("eps", r[k].eps_per_round); m.set(names[k], f); }
@@ -194,16 +207,16 @@ int main(int argc, char** argv) {
     const int R = 14;                                              // rounds of the memory runs (as in decoder_study2)
     const std::vector<int> dists = g_opt.smoke ? std::vector<int>{3, 5} : std::vector<int>{3, 5, 7};
     const std::vector<DecodeMethod> both = {DecodeMethod::Auto, DecodeMethod::UnionFind};
-    say("Leakage prior study, Gamma-1 (GF-97): %d-round memory-Z runs, %ld shots per decoded point (twice that at d = 7)\n", R, shots);
-    say("Paired comparisons (two runs on the same shots): \"A - B d +/- s (z; a : b)\": a shots fail only in A and b only in B, d = a - b is the\n"
-        "difference in failures and s = sqrt(a + b) its paired standard error. With few such shots the error is rough, and 0 : 0 says only that none\n"
-        "was seen\n");
+    say("Leakage prior study, Gamma-1 physics at d = 3, 5 and 7: %d-round memory-Z runs. Sections 2 and 3: %ld shots per point (twice that at d = 7)\n", R, shots);
+    say("Paired comparisons (two runs on the same shots): \"A - B d +/- s (z; a : b) of n\": a shots fail only in A and b only in B, d = a - b is the\n"
+        "difference in failures, s = sqrt(a + b) its paired standard error, z = d / s, and n the failures of B in the shots compared. A percentage\n"
+        "is d / n. With few shots on which the runs differ the error is rough, and 0 : 0 says only that none was seen\n");
 
     // ------------------------------------------------------------------ 1. the model against the sampler
     say("\n1. Leakage as the only noise of Gamma-1 (every other source off): every detection event comes from an excitation.\n"
         "   excitation model = leakage_defects (one excitation at a time, branch by branch; first order in the leakage probabilities);\n"
         "   edge model = the prior's edges as independent faults (what a decoder with the prior assumes). The sampled mean is over 16 runs with\n"
-        "   their own seeds, its error from their scatter; each model's deviation is given with that error\n");
+        "   their own seeds, its error from their scatter. The deviation of the excitation model is given with that error\n");
     {
         Json mj = Json::object();
         const int parts = 16;
@@ -299,9 +312,9 @@ int main(int argc, char** argv) {
 
     // ------------------------------------------------------------------ 4. an independent repeat
     say("\n4. Repeat of the x10 points with fresh seeds and more shots, exact matching: Gamma-1 as designed, and the data qubits leaking with the\n"
-        "   reset alone at d = 5. No shot is shared with sections 2 and 3. \"Both sets\" adds the counts of the two; percentages are of the\n"
-        "   failures of the second run named. Each comparison is split into the shots without a leakage excitation and those with one: what the\n"
-        "   prior gains in the first part is a gain on Pauli noise, not on leakage\n");
+        "   reset alone at d = 5. No shot is shared with sections 2 and 3. \"Both sets\" adds the counts of the two. Each comparison is split into\n"
+        "   the shots without a leakage excitation and those with one: what the prior gains in the first part is a gain on Pauli noise, not on\n"
+        "   leakage\n");
     {
         Json rj = Json::object();
         struct Repeat { std::string key; int d; int scheme; std::uint64_t seed; long n; };
@@ -318,7 +331,7 @@ int main(int argc, char** argv) {
             say("        both sets, %ld shots, of which %ld without an excitation:\n", q.n + f.all[0].n, pr.quiet[0].n + f.quiet[0].n);
             for (std::size_t k = 0; k < std::size_t(kPairs); ++k) {
                 Pair sum = f.all[k], quiet = f.quiet[k]; sum += pr.all[k]; quiet += pr.quiet[k];
-                say("           %-24s %-26s = %-17s   (first set %s, repeat %s)\n", kPairName[k], pair_text(sum).c_str(), percent_text(sum).c_str(),
+                say("           %-24s %-42s = %-17s   (first set %s, repeat %s)\n", kPairName[k], pair_text(sum).c_str(), percent_text(sum).c_str(),
                     percent_text(f.all[k]).c_str(), percent_text(pr.all[k]).c_str());
                 say("           %-24s   without an excitation %s = %s; with one %s = %s\n", "", pair_text(quiet).c_str(), percent_text(quiet).c_str(),
                     pair_text(sum - quiet).c_str(), percent_text(sum - quiet).c_str());
@@ -332,8 +345,8 @@ int main(int argc, char** argv) {
 
     // ------------------------------------------------------------------ 5. the strength of the prior
     say("\n5. The strength of the prior: d = 5, CZ leakage x10, no heralds, exact matching; the same shots decoded with the blind prior of a chip that\n"
-        "   leaks x3 to x300 (x10 is the right one). The prior holds the right probability of every single fault; the faults of one excitation come\n"
-        "   together, and independent edges of the right probabilities make a group of them look too unlikely\n");
+        "   leaks x3 to x300. The prior of x10 is the right one: it holds the probability of every single fault. But the faults of one excitation\n"
+        "   come together, and to independent edges with the right probabilities a group of them looks too unlikely\n");
     {
         Json tj = Json::object();
         for (int scheme : {-1, 0}) {
@@ -353,8 +366,8 @@ int main(int argc, char** argv) {
                 ShotRecord x; FrameRunOptions o; o.record = &x; o.decoder = Ms.decoder.get();
                 run_memory_frame(M, n, seed, o);
                 const Pair p = pair_of(x, none), quiet = pair_of(x, none, true);
-                say("        prior of x%-3.0f: %s = %s; in the %ld shots without an excitation %s of %ld\n", s, pair_text(p).c_str(), percent_text(p).c_str(), quiet.n,
-                    pair_text(quiet).c_str(), quiet.n_second());
+                say("        prior of x%-3.0f: %s = %s; in the %ld shots without an excitation %s\n", s, pair_text(p).c_str(), percent_text(p).c_str(), quiet.n,
+                    pair_text(quiet).c_str());
                 pj.set("prior_of_x" + std::to_string(int(s)), split_json(p, quiet));
             }
             tj.set(scheme < 0 ? "as_designed" : "data_qubits_leak", pj);
@@ -362,10 +375,13 @@ int main(int argc, char** argv) {
         out.set("prior_strength_d5_x10", tj);
     }
 
-    say("\nSections 2 to 4 print %ld comparisons over all shots of a point, %ld of them with |z| > 2; without any effect about %.0f would be. They are not\n"
-        "independent: exact matching and union-find decode the same shots, and points with the same seed share most of their shots.\n",
-        g_compared, g_beyond_2, 0.0455 * double(g_compared));
+    say("\nSections 2 to 4 print %ld comparisons over all shots of one set, %ld of them with |z| > 2; if no run were better than another, about %.0f would\n"
+        "be (binomial, given the shots on which two runs differ). The sums over both sets are not counted. The comparisons are not independent: exact\n"
+        "matching and union-find decode the same shots, the comparisons of a point share their runs, and points with the same seed share many shots\n"
+        "(not the reset alone with the DQLR schemes: their circuits differ).\n",
+        g_compared, g_beyond_2, g_beyond_2_by_chance);
     out.set("comparisons", double(g_compared)); out.set("comparisons_beyond_2_sigma", double(g_beyond_2));
+    out.set("comparisons_beyond_2_sigma_by_chance", std::round(1000 * g_beyond_2_by_chance) / 1000);
 
     const double secs = since(t_all);
     say("\nstudy complete in %.0f s\n", secs);

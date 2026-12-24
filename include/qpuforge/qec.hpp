@@ -2715,7 +2715,8 @@ inline MemoryResult run_memory_frame(const MemorySetup& M, long shots, std::uint
                             }
                             // Weights are only ever lowered (decode_scaled needs that). With a leakage prior the
                             // complement of a nearly certain herald can be below p0, which holds the prior's part of
-                            // the edge; it then keeps p0. At a false-herald rate of 1e-3 no herald is that certain.
+                            // the edge; it then keeps p0. That takes q (pi + rho) > 1: with the blind prior a leak
+                            // probability above about sqrt(r / f) at the readout, 3 % at a false-herald rate of 1e-3.
                             p = std::max(p, p0);
                             const double f = std::log((1 - p) / p) / ed.w;
                             if (f < 1.0) scaled.push_back({e, std::max(0.0, f)});
@@ -3065,7 +3066,7 @@ inline StreamProfile run_stream_profile(const MemorySetup& M, const StreamingUni
 
 // Exact-noise cross-check: statevector trajectories with mid-circuit measurement (one per shot).
 inline MemoryResult run_memory_statevector(const MemorySetup& M, const NoiseModel& nm, long shots, unsigned seed, bool noisy = true) {
-    require_prior_use(M, nullptr, "run_memory_statevector");     // no heralds, and no leakage either: a setup without a prior fits best
+    if (!M.leak_prior.empty()) throw std::runtime_error("run_memory_statevector: the state-vector emulator has no leakage: it needs a setup without a leakage prior");
     const auto recs = run_records(M.prog, nm, int(shots), seed, noisy);
     long errors = 0; double fired_sum = 0;
     std::vector<int> fired; DecodeScratch ws;

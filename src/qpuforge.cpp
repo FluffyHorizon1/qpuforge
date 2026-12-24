@@ -897,10 +897,7 @@ static int cmd_qec(const Args& a) {
             std::printf("  DQLR with heralding: a data qubit's leakage is moved onto its measure qubit and heralded by that qubit's next readout\n");
     }
     const bool leak_prior = a.flag("--leak-prior");
-    if (leak_prior) {
-        std::printf("leakage prior: the decoder's error model holds the faults that leakage causes%s\n", nm.leakage ? "" : " (leakage is not simulated: nothing to add)");
-        if (nm.leakage && a.flag("--bursts")) std::printf("  the burst profile is decoded without it (and without heralds)\n");
-    }
+    if (leak_prior) std::printf("leakage prior: the decoder's error model holds the faults that leakage causes%s\n", nm.leakage ? "" : " (leakage is not simulated: nothing to add)");
     // The setup of the memory runs and of the veto. The prior is the blind one, for the runs with heralds too: a herald
     // replaces what the weights hold for its readout, and in the measured cases the herald-aware prior was no better
     // (docs/design/leakage-prior.md).
@@ -956,7 +953,8 @@ static int cmd_qec(const Args& a) {
                 std::unique_ptr<MemorySetup> M_pauli;
                 if (!M.leak_prior.empty()) M_pauli = std::make_unique<MemorySetup>(prepare_memory(D, R, nm, r, basis));
                 const auto sv = run_memory_statevector(M_pauli ? *M_pauli : M, nm, sv_shots, seed);
-                std::printf("          exact statevector (%d shots): detection %.4f, P_L %.4f +- %.4f\n", sv_shots, sv.detection_rate, sv.p_logical, sv.p_logical_sem);
+                std::printf("          exact statevector (%d shots%s): detection %.4f, P_L %.4f +- %.4f\n", sv_shots, M_pauli ? ", decoded without the leakage prior" : "", sv.detection_rate,
+                            sv.p_logical, sv.p_logical_sem);
             }
         }
         const double eps = fit_eps_per_round(all);
@@ -976,6 +974,7 @@ static int cmd_qec(const Args& a) {
             const auto b = burst_floor(D, R, nm, B, br, shots, seed + 5, basis);
             std::printf("\n  high-energy impacts, memory-%c (%.2g per s, recovery %.3g ms, peak excess T1 %.3g us, T_phi %.3g us; %d rounds per shot)\n",
                         basis, B.rate_hz, B.tau_ms, B.t1_peak_us, B.tphi_peak_us, br);
+            if (herald || leak_prior || a.text("--decoder", "exact") != "exact") std::printf("    decoded by exact matching, without heralds and without a leakage prior\n");
             std::printf("    severity   eps/round   defects/shot\n");
             std::printf("    %8s   %.5f     %.1f   (quiet chip)\n", "0", b.eps0, b.mean_defects0);
             for (const auto& pt : b.curve) std::printf("    %8.1e   %.5f     %.1f%s\n", pt.s, pt.eps, pt.mean_defects, pt.saturated ? "   (randomised within the run)" : "");
@@ -1002,6 +1001,7 @@ static int cmd_qec(const Args& a) {
                 const auto rv = run_memory_frame(M, shots, seed + 93, vet);
                 std::printf("\n  impact veto, memory-%c (%d rounds): window %d rounds x radius %.1f, threshold %d events (false-veto rate %.1e on %ld burst-free shots, target %.1e)\n",
                             basis, br, V.window_rounds, V.radius, V.threshold, cal.false_rate, cal.shots, target);
+                if (a.text("--decoder", "exact") == "uf-stream" || a.text("--decoder", "exact") == "uf-parallel") std::printf("    decoded by batch union-find\n");
                 std::printf("    impacts injected in %.1f%% of shots (onset uniform in the shot, %s): %ld impacts, %ld caught (%.0f%%)\n",
                             100 * I.p_shot, I.burst.radius > 0 ? "local" : "chip-wide", rv.impacts, rv.impacts_vetoed,
                             100.0 * double(rv.impacts_vetoed) / double(std::max(rv.impacts, 1L)));
@@ -1009,8 +1009,8 @@ static int cmd_qec(const Args& a) {
                             rc.eps_per_round, ri.eps_per_round, rv.eps_kept, 100.0 * double(rv.discarded) / double(rv.shots), 100.0 * double(rc.discarded) / double(rc.shots));
                 std::printf("    failures in impacted shots: %ld without the veto, %ld left after it\n", ri.errors_impacted, rv.errors_impacted_kept);
                 const auto bv = burst_floor_veto(D, R, nm, B, br, shots, seed + 5, V, basis, fro.method);
-                std::printf("    over the burst profile (chip-wide severity ladder): floor %.2e per round without the veto, %.2e with shot-by-shot discard (%.2f ms discarded per impact)\n",
-                            bv.floor_per_round, bv.floor_per_round_veto, bv.discarded_ms);
+                std::printf("    over the burst profile (chip-wide severity ladder%s): floor %.2e per round without the veto, %.2e with shot-by-shot discard (%.2f ms discarded per impact)\n",
+                            herald || leak_prior ? "; without heralds and without a leakage prior" : "", bv.floor_per_round, bv.floor_per_round_veto, bv.discarded_ms);
                 std::printf("    latched veto (discard for a hold time after the onset):");
                 for (const auto& L : bv.latched) std::printf("  %.0f tau: %.1e (dead %.1e)", L.hold_tau, L.floor_per_round, L.dead_time_frac);
                 std::printf("\n");

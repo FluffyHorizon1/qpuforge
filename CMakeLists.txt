@@ -130,11 +130,11 @@ qpuforge_cli_test(herald_factor_is_fixed_only "qpuforge qec: --herald-factor app
   qec ${CLI_CHIP} --herald --herald-weights derived --herald-factor 0.3)
 qpuforge_cli_test(dqlr_herald_needs_dqlr "qpuforge qec: --dqlr-herald needs --leakage-removal lrr\\+dqlr" qec ${CLI_CHIP} --herald --dqlr-herald)
 qpuforge_cli_test(bad_herald_weights "qpuforge qec: --herald-weights expects fixed or derived, got 'model'" qec ${CLI_CHIP} --herald --herald-weights model)
-# accepted: the leakage prior alone, with heralds, with the impact section (whose burst profile is decoded without it:
-# the text says so), and on a chip whose leakage is switched off (nothing to add)
+# accepted: the leakage prior alone, with heralds, with the impact section (the text says which part is decoded without
+# it), and on a chip whose leakage is switched off (nothing to add)
 qpuforge_cli_test(leak_prior "leakage prior: [0-9.]+ excitations per shot; [0-9.]+ expected faults per shot added on [1-9][0-9]* edges \\(0 new\\)"
   qec ${CLI_CHIP} --rounds 2 --shots 500 --leak-prior)
-qpuforge_cli_test(leak_prior_bursts "burst profile is decoded without it(.|\n)*impact veto, memory-Z"
+qpuforge_cli_test(leak_prior_bursts "decoded by exact matching, without heralds and without a leakage prior(.|\n)*impact veto, memory-Z(.|\n)*without heralds and without a leakage prior"
   qec ${CLI_CHIP} --rounds 2 --shots 100 --herald --herald-weights derived --leak-prior --bursts --veto)
 qpuforge_cli_test(leak_prior_no_leakage "leakage prior: .*leakage is not simulated: nothing to add" qec ${CLI_CHIP} --rounds 2 --shots 500 --off leakage --leak-prior)
 qpuforge_cli_test(window_needs_stream "qpuforge qec: --window needs --decoder uf-stream" qec ${CLI_CHIP} --window 4)

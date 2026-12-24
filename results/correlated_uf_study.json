@@ -24,7 +24,7 @@
         "mechanisms_outside_other_graph": 0,
         "mean_defects": 1.70409,
         "failures": {"joint_matching": 1167, "joint_union_find": 1222, "two_pass_matching_unfiltered": 1036, "two_pass_union_find_unfiltered": 1069, "two_pass_matching": 869, "two_pass_union_find": 892},
-        "decode_us_per_shot": {"joint_matching": 0.20178655, "joint_union_find": 0.57401081, "two_pass_matching_unfiltered": 2.34936169, "two_pass_union_find_unfiltered": 1.20441061, "two_pass_matching": 1.78752533, "two_pass_union_find": 1.19465557},
+        "decode_us_per_shot": {"joint_matching": 0.1996584, "joint_union_find": 0.97255491, "two_pass_matching_unfiltered": 2.77208457, "two_pass_union_find_unfiltered": 1.80705699, "two_pass_matching": 2.30012595, "two_pass_union_find": 1.33591772},
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 146, "only_second": 476, "difference": -330, "standard_error": 24.9399278267, "z": -13.2317945061},
           "two_pass_union_find_vs_joint_matching": {"only_first": 175, "only_second": 450, "difference": -275, "standard_error": 25, "z": -11},
@@ -56,7 +56,7 @@
         "mechanisms_outside_other_graph": 0,
         "mean_defects": 1.72806,
         "failures": {"joint_matching": 1152, "joint_union_find": 1155, "two_pass_matching_unfiltered": 930, "two_pass_union_find_unfiltered": 956, "two_pass_matching": 871, "two_pass_union_find": 897},
-        "decode_us_per_shot": {"joint_matching": 0.18441074, "joint_union_find": 0.55092702, "two_pass_matching_unfiltered": 2.16967637, "two_pass_union_find_unfiltered": 1.14282698, "two_pass_matching": 1.62644943, "two_pass_union_find": 1.10339151},
+        "decode_us_per_shot": {"joint_matching": 0.2830741, "joint_union_find": 0.55336169, "two_pass_matching_unfiltered": 2.47727798, "two_pass_union_find_unfiltered": 1.07018564, "two_pass_matching": 1.84375725, "two_pass_union_find": 1.18581832},
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 158, "only_second": 416, "difference": -258, "standard_error": 23.9582971014, "z": -10.7687119376},
           "two_pass_union_find_vs_joint_matching": {"only_first": 166, "only_second": 421, "difference": -255, "standard_error": 24.2280828792, "z": -10.5249763785},
@@ -88,7 +88,7 @@
         "mechanisms_outside_other_graph": 0,
         "mean_defects": 5.55329,
         "failures": {"joint_matching": 191, "joint_union_find": 215, "two_pass_matching_unfiltered": 114, "two_pass_union_find_unfiltered": 117, "two_pass_matching": 113, "two_pass_union_find": 115},
-        "decode_us_per_shot": {"joint_matching": 2.26266599, "joint_union_find": 2.7200677, "two_pass_matching_unfiltered": 26.1403668, "two_pass_union_find_unfiltered": 6.55574822, "two_pass_matching": 19.6172058, "two_pass_union_find": 6.37105139},
+        "decode_us_per_shot": {"joint_matching": 2.11706577, "joint_union_find": 2.80368152, "two_pass_matching_unfiltered": 23.3815928, "two_pass_union_find_unfiltered": 6.36519441, "two_pass_matching": 17.24034506, "two_pass_union_find": 6.2854242},
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 39, "only_second": 139, "difference": -100, "standard_error": 13.3416640641, "z": -7.49531688996},
           "two_pass_union_find_vs_joint_matching": {"only_first": 46, "only_second": 122, "difference": -76, "standard_error": 12.9614813968, "z": -5.86352729856},
@@ -120,7 +120,7 @@
         "mechanisms_outside_other_graph": 0,
         "mean_defects": 5.57273,
         "failures": {"joint_matching": 202, "joint_union_find": 217, "two_pass_matching_unfiltered": 122, "two_pass_union_find_unfiltered": 130, "two_pass_matching": 125, "two_pass_union_find": 129},
-        "decode_us_per_shot": {"joint_matching": 2.20345604, "joint_union_find": 2.81019747, "two_pass_matching_unfiltered": 25.46448152, "two_pass_union_find_unfiltered": 6.45583793, "two_pass_matching": 18.43271258, "two_pass_union_find": 6.18942571},
+        "decode_us_per_shot": {"joint_matching": 2.38716768, "joint_union_find": 2.93693375, "two_pass_matching_unfiltered": 26.99185925, "two_pass_union_find_unfiltered": 6.91194793, "two_pass_matching": 19.92582504, "two_pass_union_find": 7.02495886},
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 30, "only_second": 118, "difference": -88, "standard_error": 12.1655250606, "z": -7.23355544144},
           "two_pass_union_find_vs_joint_matching": {"only_first": 39, "only_second": 112, "difference": -73, "standard_error": 12.2882057274, "z": -5.94065574903},
@@ -152,7 +152,7 @@
         "mechanisms_outside_other_graph": 0,
         "mean_defects": 11.52028,
         "failures": {"joint_matching": 89, "joint_union_find": 94, "two_pass_matching_unfiltered": 34, "two_pass_union_find_unfiltered": 38, "two_pass_matching": 33, "two_pass_union_find": 38},
-        "decode_us_per_shot": {"joint_matching": 10.16410238, "joint_union_find": 6.62215294, "two_pass_matching_unfiltered": 122.586568315, "two_pass_union_find_unfiltered": 16.21442641, "two_pass_matching": 91.441010955, "two_pass_union_find": 15.81814998},
+        "decode_us_per_shot": {"joint_matching": 10.380125385, "joint_union_find": 6.965576305, "two_pass_matching_unfiltered": 118.25182898, "two_pass_union_find_unfiltered": 17.786834995, "two_pass_matching": 91.677022605, "two_pass_union_find": 17.60779816},
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 13, "only_second": 69, "difference": -56, "standard_error": 9.05538513814, "z": -6.18416546019},
           "two_pass_union_find_vs_joint_matching": {"only_first": 16, "only_second": 67, "difference": -51, "standard_error": 9.11043357914, "z": -5.59797725947},
@@ -184,7 +184,7 @@
         "mechanisms_outside_other_graph": 0,
         "mean_defects": 11.54223,
         "failures": {"joint_matching": 74, "joint_union_find": 83, "two_pass_matching_unfiltered": 27, "two_pass_union_find_unfiltered": 28, "two_pass_matching": 29, "two_pass_union_find": 30},
-        "decode_us_per_shot": {"joint_matching": 10.617989275, "joint_union_find": 6.81311477, "two_pass_matching_unfiltered": 131.99074585, "two_pass_union_find_unfiltered": 16.79967407, "two_pass_matching": 96.118043395, "two_pass_union_find": 16.410098575},
+        "decode_us_per_shot": {"joint_matching": 8.323498975, "joint_union_find": 5.429407395, "two_pass_matching_unfiltered": 93.708163725, "two_pass_union_find_unfiltered": 13.189234795, "two_pass_matching": 68.43783164, "two_pass_union_find": 12.8849728},
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 7, "only_second": 60, "difference": -53, "standard_error": 8.18535277187, "z": -6.47498055088},
           "two_pass_union_find_vs_joint_matching": {"only_first": 11, "only_second": 55, "difference": -44, "standard_error": 8.12403840464, "z": -5.41602560309},
@@ -228,14 +228,14 @@
           "separate_union_find": 1258
         },
         "decode_us_per_shot": {
-          "joint_matching": 0.18859284,
-          "joint_union_find": 0.61182275,
-          "two_pass_matching_unfiltered": 2.20141797,
-          "two_pass_union_find_unfiltered": 1.14026926,
-          "two_pass_matching": 1.51286593,
-          "two_pass_union_find": 1.09752989,
-          "separate_matching": 0.34972366,
-          "separate_union_find": 1.50195172
+          "joint_matching": 0.14929606,
+          "joint_union_find": 0.47794784,
+          "two_pass_matching_unfiltered": 1.57393562,
+          "two_pass_union_find_unfiltered": 0.81494975,
+          "two_pass_matching": 1.05805062,
+          "two_pass_union_find": 0.79883183,
+          "separate_matching": 0.23628456,
+          "separate_union_find": 1.12312503
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 117, "only_second": 344, "difference": -227, "standard_error": 21.4709105536, "z": -10.5724440253},
@@ -280,14 +280,14 @@
           "separate_union_find": 1305
         },
         "decode_us_per_shot": {
-          "joint_matching": 0.18579224,
-          "joint_union_find": 0.61152061,
-          "two_pass_matching_unfiltered": 2.18829527,
-          "two_pass_union_find_unfiltered": 1.08733612,
-          "two_pass_matching": 1.47872842,
-          "two_pass_union_find": 1.04305023,
-          "separate_matching": 0.31499089,
-          "separate_union_find": 1.48186478
+          "joint_matching": 0.15471042,
+          "joint_union_find": 0.50705883,
+          "two_pass_matching_unfiltered": 1.6879165,
+          "two_pass_union_find_unfiltered": 0.86167554,
+          "two_pass_matching": 1.10747585,
+          "two_pass_union_find": 0.83772342,
+          "separate_matching": 0.24961559,
+          "separate_union_find": 1.17085359
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 117, "only_second": 332, "difference": -215, "standard_error": 21.1896201004, "z": -10.1464773309},
@@ -332,14 +332,14 @@
           "separate_union_find": 2613
         },
         "decode_us_per_shot": {
-          "joint_matching": 0.73480267,
-          "joint_union_find": 1.43343885,
-          "two_pass_matching_unfiltered": 8.27177366,
-          "two_pass_union_find_unfiltered": 3.17491625,
-          "two_pass_matching": 6.25266699,
-          "two_pass_union_find": 3.14851439,
-          "separate_matching": 1.15732856,
-          "separate_union_find": 2.51478883
+          "joint_matching": 0.59396186,
+          "joint_union_find": 1.11237178,
+          "two_pass_matching_unfiltered": 5.92759484,
+          "two_pass_union_find_unfiltered": 2.4163081,
+          "two_pass_matching": 4.30380118,
+          "two_pass_union_find": 2.37287984,
+          "separate_matching": 0.83272974,
+          "separate_union_find": 1.91866796
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 320, "only_second": 892, "difference": -572, "standard_error": 34.8137903711, "z": -16.4302707032},
@@ -384,14 +384,14 @@
           "separate_union_find": 2535
         },
         "decode_us_per_shot": {
-          "joint_matching": 0.63321925,
-          "joint_union_find": 1.27901506,
-          "two_pass_matching_unfiltered": 7.31081784,
-          "two_pass_union_find_unfiltered": 2.85440828,
-          "two_pass_matching": 5.37659335,
-          "two_pass_union_find": 2.80510892,
-          "separate_matching": 0.98804862,
-          "separate_union_find": 2.21668593
+          "joint_matching": 0.67032848,
+          "joint_union_find": 1.28251808,
+          "two_pass_matching_unfiltered": 7.22896501,
+          "two_pass_union_find_unfiltered": 2.86553628,
+          "two_pass_matching": 5.20789732,
+          "two_pass_union_find": 2.77917311,
+          "separate_matching": 0.97298582,
+          "separate_union_find": 2.26362776
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 292, "only_second": 857, "difference": -565, "standard_error": 33.8969025134, "z": -16.6681896606},
@@ -436,14 +436,14 @@
           "separate_union_find": 287
         },
         "decode_us_per_shot": {
-          "joint_matching": 2.93471444,
-          "joint_union_find": 3.10881717,
-          "two_pass_matching_unfiltered": 32.95501377,
-          "two_pass_union_find_unfiltered": 6.83347596,
-          "two_pass_matching": 22.98041173,
-          "two_pass_union_find": 6.65466588,
-          "separate_matching": 7.0009036,
-          "separate_union_find": 7.94889922
+          "joint_matching": 2.79427032,
+          "joint_union_find": 2.86287805,
+          "two_pass_matching_unfiltered": 29.44818285,
+          "two_pass_union_find_unfiltered": 6.28595699,
+          "two_pass_matching": 20.52151991,
+          "two_pass_union_find": 6.16071464,
+          "separate_matching": 6.33584206,
+          "separate_union_find": 7.40045427
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 39, "only_second": 115, "difference": -76, "standard_error": 12.409673646, "z": -6.12425452659},
@@ -488,14 +488,14 @@
           "separate_union_find": 296
         },
         "decode_us_per_shot": {
-          "joint_matching": 3.09351085,
-          "joint_union_find": 3.23875957,
-          "two_pass_matching_unfiltered": 34.27616039,
-          "two_pass_union_find_unfiltered": 6.92497477,
-          "two_pass_matching": 23.10386378,
-          "two_pass_union_find": 6.6835541,
-          "separate_matching": 7.05267734,
-          "separate_union_find": 8.41467824
+          "joint_matching": 2.70084041,
+          "joint_union_find": 2.81067067,
+          "two_pass_matching_unfiltered": 27.89565326,
+          "two_pass_union_find_unfiltered": 6.05968837,
+          "two_pass_matching": 18.92000308,
+          "two_pass_union_find": 5.91839436,
+          "separate_matching": 5.95663011,
+          "separate_union_find": 7.04092323
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 24, "only_second": 151, "difference": -127, "standard_error": 13.2287565553, "z": -9.60029761443},
@@ -540,14 +540,14 @@
           "separate_union_find": 657
         },
         "decode_us_per_shot": {
-          "joint_matching": 16.18817267,
-          "joint_union_find": 8.71946543,
-          "two_pass_matching_unfiltered": 178.44702056,
-          "two_pass_union_find_unfiltered": 21.42560075,
-          "two_pass_matching": 134.66921802,
-          "two_pass_union_find": 20.95080368,
-          "separate_matching": 28.71679315,
-          "separate_union_find": 16.15499898
+          "joint_matching": 14.42985861,
+          "joint_union_find": 8.08667414,
+          "two_pass_matching_unfiltered": 154.39804492,
+          "two_pass_union_find_unfiltered": 19.49438448,
+          "two_pass_matching": 114.91202233,
+          "two_pass_union_find": 19.32357001,
+          "separate_matching": 24.84577373,
+          "separate_union_find": 14.43615
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 98, "only_second": 355, "difference": -257, "standard_error": 21.2837966538, "z": -12.0749133334},
@@ -592,14 +592,14 @@
           "separate_union_find": 689
         },
         "decode_us_per_shot": {
-          "joint_matching": 14.60964391,
-          "joint_union_find": 8.15576883,
-          "two_pass_matching_unfiltered": 164.94953166,
-          "two_pass_union_find_unfiltered": 20.14496943,
-          "two_pass_matching": 120.34339526,
-          "two_pass_union_find": 19.80458226,
-          "separate_matching": 25.19088008,
-          "separate_union_find": 14.50603268
+          "joint_matching": 13.52173876,
+          "joint_union_find": 7.7735583,
+          "two_pass_matching_unfiltered": 148.46448675,
+          "two_pass_union_find_unfiltered": 19.20505945,
+          "two_pass_matching": 109.36487782,
+          "two_pass_union_find": 18.73188407,
+          "separate_matching": 23.49289117,
+          "separate_union_find": 13.95367187
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 73, "only_second": 366, "difference": -293, "standard_error": 20.9523268398, "z": -13.9841270252},
@@ -644,14 +644,14 @@
           "separate_union_find": 4026
         },
         "decode_us_per_shot": {
-          "joint_matching": 0.26925752,
-          "joint_union_find": 0.79487003,
-          "two_pass_matching_unfiltered": 3.6267499,
-          "two_pass_union_find_unfiltered": 1.55112353,
-          "two_pass_matching": 2.32955403,
-          "two_pass_union_find": 1.52452769,
-          "separate_matching": 0.51022622,
-          "separate_union_find": 1.8755448
+          "joint_matching": 0.29817244,
+          "joint_union_find": 0.82102977,
+          "two_pass_matching_unfiltered": 3.62261577,
+          "two_pass_union_find_unfiltered": 1.57964078,
+          "two_pass_matching": 2.36161499,
+          "two_pass_union_find": 1.52860861,
+          "separate_matching": 0.51204952,
+          "separate_union_find": 1.89087395
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 436, "only_second": 1116, "difference": -680, "standard_error": 39.3954312072, "z": -17.2608848073},
@@ -696,14 +696,14 @@
           "separate_union_find": 3955
         },
         "decode_us_per_shot": {
-          "joint_matching": 0.26848808,
-          "joint_union_find": 0.82050507,
-          "two_pass_matching_unfiltered": 3.64175999,
-          "two_pass_union_find_unfiltered": 1.59076731,
-          "two_pass_matching": 2.39349836,
-          "two_pass_union_find": 1.54647511,
-          "separate_matching": 0.50334111,
-          "separate_union_find": 1.90243069
+          "joint_matching": 0.30603066,
+          "joint_union_find": 0.84387981,
+          "two_pass_matching_unfiltered": 3.62439623,
+          "two_pass_union_find_unfiltered": 1.61471022,
+          "two_pass_matching": 2.39457113,
+          "two_pass_union_find": 1.56538504,
+          "separate_matching": 0.52491081,
+          "separate_union_find": 1.9413545
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 427, "only_second": 1049, "difference": -622, "standard_error": 38.4187454246, "z": -16.1900133158},
@@ -748,14 +748,14 @@
           "separate_union_find": 9073
         },
         "decode_us_per_shot": {
-          "joint_matching": 1.53223201,
-          "joint_union_find": 1.90584736,
-          "two_pass_matching_unfiltered": 14.36149295,
-          "two_pass_union_find_unfiltered": 4.70090843,
-          "two_pass_matching": 10.05931986,
-          "two_pass_union_find": 4.53811965,
-          "separate_matching": 2.50608369,
-          "separate_union_find": 3.24030649
+          "joint_matching": 1.6113469,
+          "joint_union_find": 1.90853641,
+          "two_pass_matching_unfiltered": 14.18988316,
+          "two_pass_union_find_unfiltered": 4.63064524,
+          "two_pass_matching": 10.0205389,
+          "two_pass_union_find": 4.61966413,
+          "separate_matching": 2.5289541,
+          "separate_union_find": 3.24530109
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 1288, "only_second": 3039, "difference": -1751, "standard_error": 65.7799361508, "z": -26.6190589785},
@@ -800,14 +800,14 @@
           "separate_union_find": 8561
         },
         "decode_us_per_shot": {
-          "joint_matching": 1.4560929,
-          "joint_union_find": 1.89063551,
-          "two_pass_matching_unfiltered": 14.58885264,
-          "two_pass_union_find_unfiltered": 4.649205,
-          "two_pass_matching": 10.33854206,
-          "two_pass_union_find": 4.57552128,
-          "separate_matching": 2.35447767,
-          "separate_union_find": 3.21572007
+          "joint_matching": 1.55738604,
+          "joint_union_find": 1.87947177,
+          "two_pass_matching_unfiltered": 14.32135057,
+          "two_pass_union_find_unfiltered": 4.67561744,
+          "two_pass_matching": 10.26162214,
+          "two_pass_union_find": 4.73501722,
+          "separate_matching": 2.40555493,
+          "separate_union_find": 3.30039686
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 1223, "only_second": 2886, "difference": -1663, "standard_error": 64.1014820421, "z": -25.9432379256},
@@ -852,14 +852,14 @@
           "separate_union_find": 1474
         },
         "decode_us_per_shot": {
-          "joint_matching": 6.88322753,
-          "joint_union_find": 5.5743654,
-          "two_pass_matching_unfiltered": 76.08427104,
-          "two_pass_union_find_unfiltered": 12.56131692,
-          "two_pass_matching": 49.34137576,
-          "two_pass_union_find": 12.27882678,
-          "separate_matching": 14.67372242,
-          "separate_union_find": 13.41622771
+          "joint_matching": 7.30512955,
+          "joint_union_find": 5.72842421,
+          "two_pass_matching_unfiltered": 76.07746045,
+          "two_pass_union_find_unfiltered": 12.57263806,
+          "two_pass_matching": 48.9926798,
+          "two_pass_union_find": 12.15927357,
+          "separate_matching": 15.10657238,
+          "separate_union_find": 13.59177357
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 213, "only_second": 686, "difference": -473, "standard_error": 29.9833287011, "z": -15.7754332321},
@@ -904,14 +904,14 @@
           "separate_union_find": 1505
         },
         "decode_us_per_shot": {
-          "joint_matching": 7.15363578,
-          "joint_union_find": 5.85643025,
-          "two_pass_matching_unfiltered": 75.92900518,
-          "two_pass_union_find_unfiltered": 12.74821738,
-          "two_pass_matching": 50.24363806,
-          "two_pass_union_find": 12.39183844,
-          "separate_matching": 14.9698808,
-          "separate_union_find": 13.97315594
+          "joint_matching": 7.86596403,
+          "joint_union_find": 6.33158859,
+          "two_pass_matching_unfiltered": 81.553464,
+          "two_pass_union_find_unfiltered": 13.3263436,
+          "two_pass_matching": 53.05333588,
+          "two_pass_union_find": 13.1823227,
+          "separate_matching": 16.82145622,
+          "separate_union_find": 15.00434
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 219, "only_second": 766, "difference": -547, "standard_error": 31.384709653, "z": -17.4288692184},
@@ -956,14 +956,14 @@
           "separate_union_find": 4773
         },
         "decode_us_per_shot": {
-          "joint_matching": 42.90581322,
-          "joint_union_find": 19.24191233,
-          "two_pass_matching_unfiltered": 551.98984632,
-          "two_pass_union_find_unfiltered": 46.95176888,
-          "two_pass_matching": 380.41721777,
-          "two_pass_union_find": 48.01103191,
-          "separate_matching": 77.79617749,
-          "separate_union_find": 34.34825759
+          "joint_matching": 46.77349126,
+          "joint_union_find": 20.78704411,
+          "two_pass_matching_unfiltered": 609.83152161,
+          "two_pass_union_find_unfiltered": 49.59921608,
+          "two_pass_matching": 409.98942589,
+          "two_pass_union_find": 49.88606535,
+          "separate_matching": 83.60086638,
+          "separate_union_find": 36.50442353
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 758, "only_second": 2690, "difference": -1932, "standard_error": 58.7196730236, "z": -32.9020905689},
@@ -1008,14 +1008,14 @@
           "separate_union_find": 4690
         },
         "decode_us_per_shot": {
-          "joint_matching": 42.23512321,
-          "joint_union_find": 18.31233897,
-          "two_pass_matching_unfiltered": 577.7883637,
-          "two_pass_union_find_unfiltered": 47.21441222,
-          "two_pass_matching": 386.21287811,
-          "two_pass_union_find": 47.64570931,
-          "separate_matching": 75.25008273,
-          "separate_union_find": 32.57847989
+          "joint_matching": 41.23243084,
+          "joint_union_find": 18.50705297,
+          "two_pass_matching_unfiltered": 596.31897898,
+          "two_pass_union_find_unfiltered": 47.81190533,
+          "two_pass_matching": 393.7132417,
+          "two_pass_union_find": 47.7406239,
+          "separate_matching": 76.45855516,
+          "separate_union_find": 32.4427398
         },
         "paired": {
           "two_pass_union_find_vs_joint_union_find": {"only_first": 718, "only_second": 2687, "difference": -1969, "standard_error": 58.3523778436, "z": -33.7432693022},
@@ -2435,8 +2435,8 @@
               "broken_p": 0.00159420088846,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 14425, "wrong_without_hints": 15754, "broken": 5507, "repaired": 6836, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00405732671287
+            "fault_pairs": {"cases": 1996821, "wrong": 14425, "wrong_without_hints": 15754, "broken": 5507, "repaired": 6836, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00405110683102
           },
           {
             "rule": "all",
@@ -2458,8 +2458,8 @@
               "broken_p": 0.00159420088846,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 14334, "wrong_without_hints": 15754, "broken": 5471, "repaired": 6891, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00403080342221
+            "fault_pairs": {"cases": 1996821, "wrong": 14334, "wrong_without_hints": 15754, "broken": 5471, "repaired": 6891, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00402462420056
           },
           {
             "rule": "one_end",
@@ -2481,8 +2481,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 10596, "wrong_without_hints": 15754, "broken": 1366, "repaired": 6524, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00100641152892
+            "fault_pairs": {"cases": 1996821, "wrong": 10596, "wrong_without_hints": 15754, "broken": 1366, "repaired": 6524, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00100486870005
           },
           {
             "rule": "both_ends",
@@ -2504,8 +2504,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 12241, "wrong_without_hints": 15754, "broken": 1854, "repaired": 5367, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00136594946898
+            "fault_pairs": {"cases": 1996821, "wrong": 12241, "wrong_without_hints": 15754, "broken": 1854, "repaired": 5367, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00136385546844
           },
           {
             "rule": "group",
@@ -2527,8 +2527,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 10520, "wrong_without_hints": 15754, "broken": 1390, "repaired": 6624, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.0010240937227
+            "fault_pairs": {"cases": 1996821, "wrong": 10520, "wrong_without_hints": 15754, "broken": 1390, "repaired": 6624, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00102252378702
           },
           {
             "rule": "all_exclusive",
@@ -2550,8 +2550,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 11726, "wrong_without_hints": 15754, "broken": 2104, "repaired": 6132, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00155013898745
+            "fault_pairs": {"cases": 1996821, "wrong": 11726, "wrong_without_hints": 15754, "broken": 2104, "repaired": 6132, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00154776262438
           },
           {
             "rule": "one_end_exclusive",
@@ -2573,8 +2573,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 10588, "wrong_without_hints": 15754, "broken": 1366, "repaired": 6532, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00100641152892
+            "fault_pairs": {"cases": 1996821, "wrong": 10588, "wrong_without_hints": 15754, "broken": 1366, "repaired": 6532, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00100486870005
           },
           {
             "rule": "group_exclusive_own_weights",
@@ -2596,8 +2596,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 10624, "wrong_without_hints": 15754, "broken": 1425, "repaired": 6555, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00104988025528
+            "fault_pairs": {"cases": 1996821, "wrong": 10624, "wrong_without_hints": 15754, "broken": 1425, "repaired": 6555, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00104827078885
           },
           {
             "rule": "group_exclusive",
@@ -2619,13 +2619,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1996934, "wrong": 10509, "wrong_without_hints": 15754, "broken": 1378, "repaired": 6623, "total_p": 1.71537590487},
-            "broken_pairs_per_shot_estimate": 0.00101525262581
+            "fault_pairs": {"cases": 1996821, "wrong": 10509, "wrong_without_hints": 15754, "broken": 1378, "repaired": 6623, "total_p": 1.71537590487},
+            "broken_pairs_per_shot_estimate": 0.00101369624353
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 1996934, "wrong": 10344, "wrong_without_hints": 15148, "broken": 1319, "repaired": 6123, "total_p": 1.71537590487},
-          "fault_pairs_unfiltered": {"cases": 1996934, "wrong": 14241, "wrong_without_hints": 15148, "broken": 5528, "repaired": 6435, "total_p": 1.71537590487}
+          "fault_pairs": {"cases": 1996821, "wrong": 10344, "wrong_without_hints": 15148, "broken": 1319, "repaired": 6123, "total_p": 1.71537590487},
+          "fault_pairs_unfiltered": {"cases": 1996821, "wrong": 14241, "wrong_without_hints": 15148, "broken": 5528, "repaired": 6435, "total_p": 1.71537590487}
         }
       },
       {
@@ -2659,8 +2659,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 19, "wrong_without_hints": 1, "broken": 19, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 3.16636583455e-05
+            "fault_pairs": {"cases": 7995834, "wrong": 19, "wrong_without_hints": 1, "broken": 19, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 3.16478542221e-05
           },
           {
             "rule": "all",
@@ -2682,8 +2682,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 20, "wrong_without_hints": 1, "broken": 20, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 3.33301666795e-05
+            "fault_pairs": {"cases": 7995834, "wrong": 20, "wrong_without_hints": 1, "broken": 20, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 3.33135307601e-05
           },
           {
             "rule": "one_end",
@@ -2705,8 +2705,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 10, "wrong_without_hints": 1, "broken": 10, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 1.66650833398e-05
+            "fault_pairs": {"cases": 7995834, "wrong": 10, "wrong_without_hints": 1, "broken": 10, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 1.665676538e-05
           },
           {
             "rule": "both_ends",
@@ -2728,8 +2728,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 100, "wrong_without_hints": 1, "broken": 99, "repaired": 0, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 0.000164984325064
+            "fault_pairs": {"cases": 7995834, "wrong": 100, "wrong_without_hints": 1, "broken": 99, "repaired": 0, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 0.000164901977262
           },
           {
             "rule": "group",
@@ -2751,8 +2751,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 10, "wrong_without_hints": 1, "broken": 10, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 1.66650833398e-05
+            "fault_pairs": {"cases": 7995834, "wrong": 10, "wrong_without_hints": 1, "broken": 10, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 1.665676538e-05
           },
           {
             "rule": "all_exclusive",
@@ -2774,8 +2774,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 9, "wrong_without_hints": 1, "broken": 9, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 1.49985750058e-05
+            "fault_pairs": {"cases": 7995834, "wrong": 9, "wrong_without_hints": 1, "broken": 9, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 1.4991088842e-05
           },
           {
             "rule": "one_end_exclusive",
@@ -2797,8 +2797,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 5, "wrong_without_hints": 1, "broken": 5, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 8.33254166988e-06
+            "fault_pairs": {"cases": 7995834, "wrong": 5, "wrong_without_hints": 1, "broken": 5, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 8.32838269002e-06
           },
           {
             "rule": "group_exclusive_own_weights",
@@ -2820,8 +2820,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 4, "wrong_without_hints": 1, "broken": 4, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 6.6660333359e-06
+            "fault_pairs": {"cases": 7995834, "wrong": 4, "wrong_without_hints": 1, "broken": 4, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 6.66270615201e-06
           },
           {
             "rule": "group_exclusive",
@@ -2843,13 +2843,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7996007, "wrong": 5, "wrong_without_hints": 1, "broken": 5, "repaired": 1, "total_p": 5.16244366633},
-            "broken_pairs_per_shot_estimate": 8.33254166988e-06
+            "fault_pairs": {"cases": 7995834, "wrong": 5, "wrong_without_hints": 1, "broken": 5, "repaired": 1, "total_p": 5.16244366633},
+            "broken_pairs_per_shot_estimate": 8.32838269002e-06
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 7996007, "wrong": 7, "wrong_without_hints": 1, "broken": 7, "repaired": 1, "total_p": 5.16244366633},
-          "fault_pairs_unfiltered": {"cases": 7996007, "wrong": 19, "wrong_without_hints": 1, "broken": 19, "repaired": 1, "total_p": 5.16244366633}
+          "fault_pairs": {"cases": 7995834, "wrong": 7, "wrong_without_hints": 1, "broken": 7, "repaired": 1, "total_p": 5.16244366633},
+          "fault_pairs_unfiltered": {"cases": 7995834, "wrong": 19, "wrong_without_hints": 1, "broken": 19, "repaired": 1, "total_p": 5.16244366633}
         }
       },
       {
@@ -2883,7 +2883,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -2906,7 +2906,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -2929,7 +2929,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -2952,7 +2952,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -2975,7 +2975,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -2998,7 +2998,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -3021,7 +3021,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -3044,7 +3044,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -3067,13 +3067,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+            "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
             "broken_pairs_per_shot_estimate": 0
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
-          "fault_pairs_unfiltered": {"cases": 1999501, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843}
+          "fault_pairs": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843},
+          "fault_pairs_unfiltered": {"cases": 1999476, "wrong": 0, "wrong_without_hints": 0, "broken": 0, "repaired": 0, "total_p": 10.3855144843}
         }
       },
       {
@@ -3107,8 +3107,8 @@
               "broken_p": 0.00136673892153,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 7896, "wrong_without_hints": 8751, "broken": 2362, "repaired": 3217, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00690782576908
+            "fault_pairs": {"cases": 1998318, "wrong": 7896, "wrong_without_hints": 8751, "broken": 2362, "repaired": 3217, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00690221316065
           },
           {
             "rule": "all",
@@ -3130,8 +3130,8 @@
               "broken_p": 0.00141249359757,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 7961, "wrong_without_hints": 8751, "broken": 2441, "repaired": 3231, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00713886651242
+            "fault_pairs": {"cases": 1998318, "wrong": 7961, "wrong_without_hints": 8751, "broken": 2441, "repaired": 3231, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00713306618338
           },
           {
             "rule": "one_end",
@@ -3153,8 +3153,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 6421, "wrong_without_hints": 8751, "broken": 732, "repaired": 3062, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00214078258381
+            "fault_pairs": {"cases": 1998318, "wrong": 6421, "wrong_without_hints": 8751, "broken": 732, "repaired": 3062, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00213904319796
           },
           {
             "rule": "both_ends",
@@ -3176,8 +3176,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 7070, "wrong_without_hints": 8751, "broken": 825, "repaired": 2506, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00241276725635
+            "fault_pairs": {"cases": 1998318, "wrong": 7070, "wrong_without_hints": 8751, "broken": 825, "repaired": 2506, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00241080688295
           },
           {
             "rule": "group",
@@ -3199,8 +3199,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 6363, "wrong_without_hints": 8751, "broken": 744, "repaired": 3132, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00217587738027
+            "fault_pairs": {"cases": 1998318, "wrong": 6363, "wrong_without_hints": 8751, "broken": 744, "repaired": 3132, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.0021741094799
           },
           {
             "rule": "all_exclusive",
@@ -3222,8 +3222,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 6828, "wrong_without_hints": 8751, "broken": 911, "repaired": 2834, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00266427996428
+            "fault_pairs": {"cases": 1998318, "wrong": 6828, "wrong_without_hints": 8751, "broken": 911, "repaired": 2834, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00266211523681
           },
           {
             "rule": "one_end_exclusive",
@@ -3245,8 +3245,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 6412, "wrong_without_hints": 8751, "broken": 721, "repaired": 3060, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00210861235373
+            "fault_pairs": {"cases": 1998318, "wrong": 6412, "wrong_without_hints": 8751, "broken": 721, "repaired": 3060, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00210689910619
           },
           {
             "rule": "group_exclusive_own_weights",
@@ -3268,8 +3268,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 6365, "wrong_without_hints": 8751, "broken": 713, "repaired": 3099, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00208521582276
+            "fault_pairs": {"cases": 1998318, "wrong": 6365, "wrong_without_hints": 8751, "broken": 713, "repaired": 3099, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.0020835215849
           },
           {
             "rule": "group_exclusive",
@@ -3291,13 +3291,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1998375, "wrong": 6371, "wrong_without_hints": 8751, "broken": 732, "repaired": 3112, "total_p": 3.41888295275},
-            "broken_pairs_per_shot_estimate": 0.00214078258381
+            "fault_pairs": {"cases": 1998318, "wrong": 6371, "wrong_without_hints": 8751, "broken": 732, "repaired": 3112, "total_p": 3.41888295275},
+            "broken_pairs_per_shot_estimate": 0.00213904319796
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 1998375, "wrong": 6156, "wrong_without_hints": 8482, "broken": 715, "repaired": 3041, "total_p": 3.41888295275},
-          "fault_pairs_unfiltered": {"cases": 1998375, "wrong": 7718, "wrong_without_hints": 8482, "broken": 2397, "repaired": 3161, "total_p": 3.41888295275}
+          "fault_pairs": {"cases": 1998318, "wrong": 6156, "wrong_without_hints": 8482, "broken": 715, "repaired": 3041, "total_p": 3.41888295275},
+          "fault_pairs_unfiltered": {"cases": 1998318, "wrong": 7718, "wrong_without_hints": 8482, "broken": 2397, "repaired": 3161, "total_p": 3.41888295275}
         }
       },
       {
@@ -3331,8 +3331,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 4, "wrong_without_hints": 2, "broken": 4, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 5.20629638153e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 4, "wrong_without_hints": 2, "broken": 4, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 5.20535989897e-05
           },
           {
             "rule": "all",
@@ -3354,8 +3354,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 5, "wrong_without_hints": 2, "broken": 5, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 6.50787047692e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 5, "wrong_without_hints": 2, "broken": 5, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 6.50669987371e-05
           },
           {
             "rule": "one_end",
@@ -3377,8 +3377,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 2, "wrong_without_hints": 2, "broken": 2, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 2.60314819077e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 2, "wrong_without_hints": 2, "broken": 2, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 2.60267994949e-05
           },
           {
             "rule": "both_ends",
@@ -3400,8 +3400,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 17, "wrong_without_hints": 2, "broken": 17, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 0.000221267596215
+            "fault_pairs": {"cases": 7998494, "wrong": 17, "wrong_without_hints": 2, "broken": 17, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 0.000221227795706
           },
           {
             "rule": "group",
@@ -3423,8 +3423,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 2, "wrong_without_hints": 2, "broken": 2, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 2.60314819077e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 2, "wrong_without_hints": 2, "broken": 2, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 2.60267994949e-05
           },
           {
             "rule": "all_exclusive",
@@ -3446,8 +3446,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 1.30157409538e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 1.30133997474e-05
           },
           {
             "rule": "one_end_exclusive",
@@ -3469,8 +3469,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 1.30157409538e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 1.30133997474e-05
           },
           {
             "rule": "group_exclusive_own_weights",
@@ -3492,7 +3492,7 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 0, "wrong_without_hints": 2, "broken": 0, "repaired": 2, "total_p": 14.42963603},
+            "fault_pairs": {"cases": 7998494, "wrong": 0, "wrong_without_hints": 2, "broken": 0, "repaired": 2, "total_p": 14.42963603},
             "broken_pairs_per_shot_estimate": 0
           },
           {
@@ -3515,13 +3515,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7998561, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
-            "broken_pairs_per_shot_estimate": 1.30157409538e-05
+            "fault_pairs": {"cases": 7998494, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
+            "broken_pairs_per_shot_estimate": 1.30133997474e-05
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 7998561, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
-          "fault_pairs_unfiltered": {"cases": 7998561, "wrong": 4, "wrong_without_hints": 2, "broken": 4, "repaired": 2, "total_p": 14.42963603}
+          "fault_pairs": {"cases": 7998494, "wrong": 1, "wrong_without_hints": 2, "broken": 1, "repaired": 2, "total_p": 14.42963603},
+          "fault_pairs_unfiltered": {"cases": 7998494, "wrong": 4, "wrong_without_hints": 2, "broken": 4, "repaired": 2, "total_p": 14.42963603}
         }
       },
       {
@@ -3555,8 +3555,8 @@
               "broken_p": 0.00174941698172,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 10829, "wrong_without_hints": 13391, "broken": 2615, "repaired": 5177, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.0202461924208
+            "fault_pairs": {"cases": 1999091, "wrong": 10829, "wrong_without_hints": 13391, "broken": 2615, "repaired": 5177, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.0202380433283
           },
           {
             "rule": "all",
@@ -3578,8 +3578,8 @@
               "broken_p": 0.00157063348889,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 10681, "wrong_without_hints": 13391, "broken": 2498, "repaired": 5208, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.0193403398344
+            "fault_pairs": {"cases": 1999091, "wrong": 10681, "wrong_without_hints": 13391, "broken": 2498, "repaired": 5208, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.0193325553477
           },
           {
             "rule": "one_end",
@@ -3601,8 +3601,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 9623, "wrong_without_hints": 13391, "broken": 1245, "repaired": 5013, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.00963920059803
+            "fault_pairs": {"cases": 1999091, "wrong": 9623, "wrong_without_hints": 13391, "broken": 1245, "repaired": 5013, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.00963532081979
           },
           {
             "rule": "both_ends",
@@ -3624,8 +3624,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 10282, "wrong_without_hints": 13391, "broken": 1100, "repaired": 4209, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.00851656277738
+            "fault_pairs": {"cases": 1999091, "wrong": 10282, "wrong_without_hints": 13391, "broken": 1100, "repaired": 4209, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.00851313486086
           },
           {
             "rule": "group",
@@ -3647,8 +3647,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 9539, "wrong_without_hints": 13391, "broken": 1257, "repaired": 5109, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.0097321085556
+            "fault_pairs": {"cases": 1999091, "wrong": 9539, "wrong_without_hints": 13391, "broken": 1257, "repaired": 5109, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.00972819138191
           },
           {
             "rule": "all_exclusive",
@@ -3670,8 +3670,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 10117, "wrong_without_hints": 13391, "broken": 1390, "repaired": 4664, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.0107618384187
+            "fault_pairs": {"cases": 1999091, "wrong": 10117, "wrong_without_hints": 13391, "broken": 1390, "repaired": 4664, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.0107575067787
           },
           {
             "rule": "one_end_exclusive",
@@ -3693,8 +3693,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 9619, "wrong_without_hints": 13391, "broken": 1203, "repaired": 4975, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.00931402274653
+            "fault_pairs": {"cases": 1999091, "wrong": 9619, "wrong_without_hints": 13391, "broken": 1203, "repaired": 4975, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.00931027385238
           },
           {
             "rule": "group_exclusive_own_weights",
@@ -3716,8 +3716,8 @@
               "broken_p": 0.000178783492834,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 9717, "wrong_without_hints": 13391, "broken": 1357, "repaired": 5031, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.0105063415354
+            "fault_pairs": {"cases": 1999091, "wrong": 9717, "wrong_without_hints": 13391, "broken": 1357, "repaired": 5031, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.0105021127329
           },
           {
             "rule": "group_exclusive",
@@ -3739,13 +3739,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 1999195, "wrong": 9553, "wrong_without_hints": 13391, "broken": 1214, "repaired": 5052, "total_p": 5.56388839208},
-            "broken_pairs_per_shot_estimate": 0.00939918837431
+            "fault_pairs": {"cases": 1999091, "wrong": 9553, "wrong_without_hints": 13391, "broken": 1214, "repaired": 5052, "total_p": 5.56388839208},
+            "broken_pairs_per_shot_estimate": 0.00939540520099
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 1999195, "wrong": 9412, "wrong_without_hints": 13150, "broken": 1173, "repaired": 4911, "total_p": 5.56388839208},
-          "fault_pairs_unfiltered": {"cases": 1999195, "wrong": 10633, "wrong_without_hints": 13150, "broken": 2521, "repaired": 5038, "total_p": 5.56388839208}
+          "fault_pairs": {"cases": 1999091, "wrong": 9412, "wrong_without_hints": 13150, "broken": 1173, "repaired": 4911, "total_p": 5.56388839208},
+          "fault_pairs_unfiltered": {"cases": 1999091, "wrong": 10633, "wrong_without_hints": 13150, "broken": 2521, "repaired": 5038, "total_p": 5.56388839208}
         }
       },
       {
@@ -3779,8 +3779,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 25, "wrong_without_hints": 9, "broken": 21, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000746603969464
+            "fault_pairs": {"cases": 7999255, "wrong": 25, "wrong_without_hints": 9, "broken": 21, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000746541628033
           },
           {
             "rule": "all",
@@ -3802,8 +3802,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 24, "wrong_without_hints": 9, "broken": 20, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.00071105139949
+            "fault_pairs": {"cases": 7999255, "wrong": 24, "wrong_without_hints": 9, "broken": 20, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000710992026698
           },
           {
             "rule": "one_end",
@@ -3825,8 +3825,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 19, "wrong_without_hints": 9, "broken": 15, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000533288549617
+            "fault_pairs": {"cases": 7999255, "wrong": 19, "wrong_without_hints": 9, "broken": 15, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000533244020023
           },
           {
             "rule": "both_ends",
@@ -3848,8 +3848,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 44, "wrong_without_hints": 9, "broken": 40, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.00142210279898
+            "fault_pairs": {"cases": 7999255, "wrong": 44, "wrong_without_hints": 9, "broken": 40, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.0014219840534
           },
           {
             "rule": "group",
@@ -3871,8 +3871,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 19, "wrong_without_hints": 9, "broken": 15, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000533288549617
+            "fault_pairs": {"cases": 7999255, "wrong": 19, "wrong_without_hints": 9, "broken": 15, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000533244020023
           },
           {
             "rule": "all_exclusive",
@@ -3894,8 +3894,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 17, "wrong_without_hints": 9, "broken": 13, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000462183409668
+            "fault_pairs": {"cases": 7999255, "wrong": 17, "wrong_without_hints": 9, "broken": 13, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000462144817354
           },
           {
             "rule": "one_end_exclusive",
@@ -3917,8 +3917,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 17, "wrong_without_hints": 9, "broken": 13, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000462183409668
+            "fault_pairs": {"cases": 7999255, "wrong": 17, "wrong_without_hints": 9, "broken": 13, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000462144817354
           },
           {
             "rule": "group_exclusive_own_weights",
@@ -3940,8 +3940,8 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 19, "wrong_without_hints": 9, "broken": 15, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000533288549617
+            "fault_pairs": {"cases": 7999255, "wrong": 19, "wrong_without_hints": 9, "broken": 15, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000533244020023
           },
           {
             "rule": "group_exclusive",
@@ -3963,13 +3963,13 @@
               "broken_p": 0,
               "repaired_p": 0
             },
-            "fault_pairs": {"cases": 7999332, "wrong": 17, "wrong_without_hints": 9, "broken": 13, "repaired": 5, "total_p": 23.8493945701},
-            "broken_pairs_per_shot_estimate": 0.000462183409668
+            "fault_pairs": {"cases": 7999255, "wrong": 17, "wrong_without_hints": 9, "broken": 13, "repaired": 5, "total_p": 23.8493945701},
+            "broken_pairs_per_shot_estimate": 0.000462144817354
           }
         ],
         "matching_second_pass": {
-          "fault_pairs": {"cases": 7999332, "wrong": 17, "wrong_without_hints": 9, "broken": 14, "repaired": 6, "total_p": 23.8493945701},
-          "fault_pairs_unfiltered": {"cases": 7999332, "wrong": 25, "wrong_without_hints": 9, "broken": 21, "repaired": 5, "total_p": 23.8493945701}
+          "fault_pairs": {"cases": 7999255, "wrong": 17, "wrong_without_hints": 9, "broken": 14, "repaired": 6, "total_p": 23.8493945701},
+          "fault_pairs_unfiltered": {"cases": 7999255, "wrong": 25, "wrong_without_hints": 9, "broken": 21, "repaired": 5, "total_p": 23.8493945701}
         }
       }
     ]
@@ -4370,31 +4370,31 @@
       "seed": 25,
       "shots": 100000,
       "failures_default": 115,
-      "decode_us_per_shot_default": 6.37105139,
+      "decode_us_per_shot_default": 6.2854242,
       "variants": [
         {
           "variant": "four_passes",
           "failures": 116,
           "vs_default": {"only_first": 2, "only_second": 1, "difference": 1, "standard_error": 1.73205080757, "z": 0.57735026919},
-          "decode_us_per_shot": 12.50273406
+          "decode_us_per_shot": 12.21755475
         },
         {
           "variant": "cluster_hints",
           "failures": 116,
           "vs_default": {"only_first": 10, "only_second": 9, "difference": 1, "standard_error": 4.35889894354, "z": 0.229415733871},
-          "decode_us_per_shot": 6.69626182
+          "decode_us_per_shot": 6.45366006
         },
         {
           "variant": "strength_0.75",
           "failures": 114,
           "vs_default": {"only_first": 19, "only_second": 20, "difference": -1, "standard_error": 6.2449979984, "z": -0.160128153805},
-          "decode_us_per_shot": 5.98964124
+          "decode_us_per_shot": 5.9214203
         },
         {
           "variant": "strength_0.5",
           "failures": 129,
           "vs_default": {"only_first": 43, "only_second": 29, "difference": 14, "standard_error": 8.48528137424, "z": 1.64991582277},
-          "decode_us_per_shot": 5.82980542
+          "decode_us_per_shot": 5.83060281
         }
       ]
     },
@@ -4407,31 +4407,31 @@
       "seed": 1325,
       "shots": 100000,
       "failures_default": 2041,
-      "decode_us_per_shot_default": 3.14851439,
+      "decode_us_per_shot_default": 2.37287984,
       "variants": [
         {
           "variant": "four_passes",
           "failures": 2026,
           "vs_default": {"only_first": 16, "only_second": 31, "difference": -15, "standard_error": 6.8556546004, "z": -2.18797487247},
-          "decode_us_per_shot": 5.98553077
+          "decode_us_per_shot": 4.46788575
         },
         {
           "variant": "cluster_hints",
           "failures": 2022,
           "vs_default": {"only_first": 80, "only_second": 99, "difference": -19, "standard_error": 13.3790881603, "z": -1.42012667623},
-          "decode_us_per_shot": 3.25770646
+          "decode_us_per_shot": 2.50192368
         },
         {
           "variant": "strength_0.75",
           "failures": 2052,
           "vs_default": {"only_first": 150, "only_second": 139, "difference": 11, "standard_error": 17, "z": 0.647058823529},
-          "decode_us_per_shot": 2.93309231
+          "decode_us_per_shot": 2.27087616
         },
         {
           "variant": "strength_0.5",
           "failures": 2146,
           "vs_default": {"only_first": 306, "only_second": 201, "difference": 105, "standard_error": 22.5166604984, "z": 4.66321371269},
-          "decode_us_per_shot": 2.84911867
+          "decode_us_per_shot": 2.22370791
         }
       ]
     },
@@ -4444,31 +4444,31 @@
       "seed": 1525,
       "shots": 100000,
       "failures_default": 400,
-      "decode_us_per_shot_default": 20.95080368,
+      "decode_us_per_shot_default": 19.32357001,
       "variants": [
         {
           "variant": "four_passes",
           "failures": 386,
           "vs_default": {"only_first": 7, "only_second": 21, "difference": -14, "standard_error": 5.29150262213, "z": -2.64575131106},
-          "decode_us_per_shot": 42.91786265
+          "decode_us_per_shot": 38.77421028
         },
         {
           "variant": "cluster_hints",
           "failures": 415,
           "vs_default": {"only_first": 45, "only_second": 30, "difference": 15, "standard_error": 8.66025403784, "z": 1.73205080757},
-          "decode_us_per_shot": 22.12239639
+          "decode_us_per_shot": 19.81054549
         },
         {
           "variant": "strength_0.75",
           "failures": 406,
           "vs_default": {"only_first": 51, "only_second": 45, "difference": 6, "standard_error": 9.79795897113, "z": 0.612372435696},
-          "decode_us_per_shot": 19.86393565
+          "decode_us_per_shot": 18.0195166
         },
         {
           "variant": "strength_0.5",
           "failures": 435,
           "vs_default": {"only_first": 104, "only_second": 69, "difference": 35, "standard_error": 13.152946438, "z": 2.66100072444},
-          "decode_us_per_shot": 18.92686848
+          "decode_us_per_shot": 17.21939832
         }
       ]
     },
@@ -4481,31 +4481,31 @@
       "seed": 1520,
       "shots": 100000,
       "failures_default": 2841,
-      "decode_us_per_shot_default": 48.01103191,
+      "decode_us_per_shot_default": 49.88606535,
       "variants": [
         {
           "variant": "four_passes",
           "failures": 2769,
           "vs_default": {"only_first": 59, "only_second": 131, "difference": -72, "standard_error": 13.7840487521, "z": -5.22342900079},
-          "decode_us_per_shot": 96.71388006
+          "decode_us_per_shot": 102.15996072
         },
         {
           "variant": "cluster_hints",
           "failures": 2925,
           "vs_default": {"only_first": 391, "only_second": 307, "difference": 84, "standard_error": 26.4196896272, "z": 3.17944688924},
-          "decode_us_per_shot": 49.47061418
+          "decode_us_per_shot": 51.65976968
         },
         {
           "variant": "strength_0.75",
           "failures": 2872,
           "vs_default": {"only_first": 369, "only_second": 338, "difference": 31, "standard_error": 26.5894716006, "z": 1.16587499239},
-          "decode_us_per_shot": 45.82844092
+          "decode_us_per_shot": 48.06174224
         },
         {
           "variant": "strength_0.5",
           "failures": 3196,
           "vs_default": {"only_first": 882, "only_second": 527, "difference": 355, "standard_error": 37.5366487582, "z": 9.45742392419},
-          "decode_us_per_shot": 43.38737127
+          "decode_us_per_shot": 45.45388034
         }
       ]
     }
@@ -5115,13 +5115,13 @@
     }
   ],
   "shots": 100000,
-  "runtime_s": 4871.42610797,
+  "runtime_s": 5771.55227033,
   "provenance": {
-    "source_commit": "5f2a1a27c5cb32280fa4c647bb10d520dbb3b1ee",
+    "source_commit": "468a103ba424f89ae0f994734ebd59e724f2a8f6",
     "source_tree_dirty": false,
     "compiler": "g++ 13.3.0",
     "openmp_threads": 4,
-    "date_utc": "2026-12-24T11:35:05Z",
+    "date_utc": "2026-12-24T14:51:43Z",
     "seeds": "frame Monte Carlo: memory 11 + 14 rounds (memory-X adds 7919), the seeds of the Gamma-1 review's distance scaling; operations 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X, the seeds of surgery_study; less noise 25 (Z) and 7944 (X); fault pairs 4242; more shots at d = 5 9001 to 9004; leakage only 9101 to 9104",
     "cz_model_version": 4,
     "cz_cache": "results/cz_cache.json",

@@ -409,6 +409,13 @@ foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_dis
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(smoke_${name} PROPERTIES LABELS smoke TIMEOUT 1800)
 endforeach()
+# A run of correlated_uf_study takes more than an hour and writes its outputs at the end. It has to stop at the start if it
+# cannot write them: here a directory has the name of the JSON file.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/unwritable/correlated_uf_study.json)
+add_test(NAME correlated_uf_study_unwritable COMMAND correlated_uf_study --smoke --out ${CMAKE_CURRENT_BINARY_DIR}/unwritable
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+set_tests_properties(correlated_uf_study_unwritable PROPERTIES LABELS unit TIMEOUT 60
+                     PASS_REGULAR_EXPRESSION "^cannot write [^\n]*correlated_uf_study.json\n$")
 
 
 # Hard fill-proof ground-strip gate (tests/test_layout_strip.cpp).

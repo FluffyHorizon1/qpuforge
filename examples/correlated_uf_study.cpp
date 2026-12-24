@@ -19,6 +19,7 @@
 #include <cstdarg>
 #include <map>
 #include <memory>
+#include <sstream>
 
 using namespace qpuforge;
 using namespace review;
@@ -30,6 +31,10 @@ static std::string text(const char* fmt, ...) {
 }
 static std::string g_txt;
 static void say(const std::string& s) { std::fputs(s.c_str(), stdout); std::fflush(stdout); g_txt += s; }
+// The outputs are written at the end of a run of more than an hour, so main() opens them once when it starts (to append,
+// which leaves a file that is there as it is).
+static const char* const kOutputs[] = {"results/correlated_uf_study.json", "results/correlated_uf_study.txt"};
+static int cannot_write(const std::string& path) { std::fprintf(stderr, "cannot write %s\n", path.c_str()); return 2; }
 static double since(std::chrono::steady_clock::time_point t) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); }
 
 // Decoder a against decoder b of one run, on the same shots: a minus b is (only a wrong) - (only b wrong), with the
@@ -163,6 +168,7 @@ static std::string broken_faults(const SurgerySetup& M, const std::vector<Surger
 
 int main(int argc, char** argv) {
     g_opt = parse(argc, argv, 100000);
+    for (const char* o : kOutputs) if (!std::ofstream(g_opt.path(o), std::ios::app)) return cannot_write(g_opt.path(o));
     const long shots = g_opt.shots;
     const bool smoke = g_opt.smoke;
     const auto t_all = std::chrono::steady_clock::now();
@@ -370,8 +376,8 @@ int main(int argc, char** argv) {
             std::vector<FaultSweep> pairs;
             for (const auto& r : kRules) pairs.push_back(sweep_fault_pairs(M, faults, np, 4242, U, options_of(r)));
             const FaultSweep p_m = sweep_fault_pairs(M, faults, np, 4242, X), p_mu = sweep_fault_pairs(M, faults, np, 4242, X, unfiltered);
-            detail += text("\n   %s: %ld shots, joint union-find %ld failures; %ld pairs decoded (summed probability of the mechanisms %.3f), %ld of them wrong without hints\n",
-                           c.label().c_str(), c.shots, rs[JU].any_errors, pairs[0].cases, pairs[0].total_p, pairs[0].wrong_plain);
+            detail += text("\n   %s: %ld shots, joint union-find %ld failures; %ld pairs decoded of %ld drawn (summed probability of the mechanisms %.3f), %ld of them wrong without hints\n",
+                           c.label().c_str(), c.shots, rs[JU].any_errors, pairs[0].cases, pairs[0].drawn, pairs[0].total_p, pairs[0].wrong_plain);
             detail += "     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot\n";
             Json jr = c.json(), rules = Json::array();
             for (std::size_t k = 0; k < kNRules; ++k) {
@@ -380,7 +386,7 @@ int main(int argc, char** argv) {
                 const FaultSweep& q = pairs[k];
                 const Pair pr = pair_of(rs, std::size_t(r.at), CU);
                 expect(rs, std::size_t(r.at), SurgeryDecoder::CorrelatedUF, options_of(r));
-                const double per_shot = q.cases ? double(q.broken) / double(q.cases) * q.total_p * q.total_p / 2 : 0.0;
+                const double per_shot = q.per_shot(q.broken);
                 detail += text("     %-42s %8ld  %-37s | %21ld (%.2e) %9ld | %12ld %7ld %9ld  %.2e\n", r.name, rs[std::size_t(r.at)].any_errors, r.at == CU ? "" : pair_text(pr).c_str(), s.broken,
                                s.broken_p, s.repaired, q.wrong, q.broken, q.repaired, per_shot);
                 Json o = Json::object();
@@ -403,11 +409,11 @@ int main(int argc, char** argv) {
                  "   group as on its own, log((1 - c_max) / c_max), any other log(c_max / c) above it, unless \"own weights\" is named: each edge on its\n"
                  "   own, log((1 - c) / c). An edge with c >= 1/2 costs nothing.\n"
                  "   failures: on the shots of section 1, with the paired comparison against the default rule.\n"
-                 "   pairs: %ld pairs of mechanisms (%ld at d = 5) drawn in proportion to their probability (seed 4242, the same pairs for\n"
-                 "   every rule; a pair that draws one mechanism twice is skipped). From d = 5 up two faults are within the code's reach, so a broken pair\n"
-                 "   is a failure below the distance; at d = 3 two faults can defeat the code itself. \"per shot\": broken / pairs x (summed\n"
-                 "   probability)^2 / 2, the number of such pairs a shot would hold if every pair in it counted on its own; an estimate of scale, not a\n"
-                 "   measurement.\n", n_pairs, 4 * n_pairs));
+                 "   pairs: %ld draws (%ld at d = 5) of two mechanisms, each in proportion to its probability (seed 4242, the same draws for every\n"
+                 "   rule). Two outcomes of one noise channel, or one mechanism twice, cannot occur in one shot: such a draw is no pair and is not\n"
+                 "   decoded. From d = 5 up two faults are within the code's reach, so a broken pair is a failure below the distance; at d = 3 two\n"
+                 "   faults can defeat the code itself. \"per shot\": broken / drawn x (summed probability)^2 / 2, the number of such pairs a shot would\n"
+                 "   hold if every pair in it counted on its own; an estimate of scale, not a measurement.\n", n_pairs, 4 * n_pairs));
         say(detail);
         Json s2 = Json::object();
         s2.set("single_faults", aj); s2.set("pair_seed", 4242); s2.set("points", rj);
@@ -622,9 +628,15 @@ int main(int argc, char** argv) {
     out.set("shots", double(shots)); out.set("runtime_s", secs);
     out.set("provenance", provenance(g_opt, "frame Monte Carlo: memory 11 + 14 rounds (memory-X adds 7919), the seeds of the Gamma-1 review's distance scaling; operations "
                                             "1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X, the seeds of surgery_study; less noise 25 (Z) and 7944 (X); fault pairs 4242; more shots at d = 5 9001 to 9004; leakage only 9101 to 9104"));
-    {
-        std::ofstream f(g_opt.path("results/correlated_uf_study.json")); out.dump(f); f << "\n";
-        std::ofstream t(g_opt.path("results/correlated_uf_study.txt")); t << g_txt;
+    std::ostringstream json;
+    out.dump(json); json << "\n";
+    const std::string contents[] = {json.str(), g_txt};
+    for (int i = 0; i < 2; ++i) {
+        const std::string path = g_opt.path(kOutputs[i]);
+        std::ofstream f(path);
+        f << contents[i];
+        f.close();
+        if (!f) return cannot_write(path);
     }
     return 0;
 }

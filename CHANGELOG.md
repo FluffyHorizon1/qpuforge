@@ -585,6 +585,16 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- A model formed from measured data kept parts of the design's report. `model_from_measurement` put the measured values
+  in place but left the summary (mean T1, T2 and gate errors, largest idle ZZ) at the design's, and with it T2 where
+  only T1 was measured and a gate error where only its parts were. In the truth report of `synthesize_characterisation`
+  (the true parameters of the virtual chip) the gate errors and the summary were the design's too, and T2 left out the
+  hidden dephasing. Both functions now form these entries again, with the formulas of `analyze` and
+  `calibrate_chip_cz`, and one function, `summarize_report`, forms the summary for all four. Where the one-qubit gate
+  error was measured for some qubits only, that of the others uses the mean control error of the measured ones, as the
+  noise model already did. A readout error that was not measured stays the design's. No program prints these reports, and
+  the noise model and the hardware gates never read the fields, so no output and no committed result moves. Twelve new
+  checks in `characterisation` (22 in the group) and two in `flux_line` (25).
 - `calibrate_chip_cz` rewrites every calibrated pair's `zz_idle_kHz` but left `ChipReport::max_abs_zz_kHz` at the value
   `analyze` had formed before the calibration. On Alpha-1 v1.1 the summary read 5.000 kHz, the coupler's typed
   residual, where the calibrated pairs reach 4.465 kHz. It is now recomputed after the write-back over every pair of
@@ -935,6 +945,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   unchanged (for a report as `analyze` forms it, with each pair listed once). It used to keep the value `analyze` had
   formed. `analyze` alone gives what it gave before. Code that took
   the maximum over `R.pairs` itself to avoid the stale summary gets the same value from the summary now.
+- `device.hpp`: `summarize_report(ChipReport&)` forms the summary of a report from its entries; code that changes
+  entries calls it afterwards. In `MeasuredModel::R` and the `truth` report of `synthesize_characterisation` T2, the gate
+  errors and the summary follow the measured (scattered) values; they used to keep some of the design's.
 - `layout.hpp`: the cell-level control-line budget of the reviews is `CellLineBudget` (was `LineBudget`; same members,
   same `line_budget(D, R, S, mo)`, `line_budget_summary`, `line_budget_json` overloads); `LineBudget` is #28's chip-level
   budget. `extract_capacitance` takes an optional `PanelSolution*` (was `excite` and `std::vector<PanelCharge>*`), as in #28.

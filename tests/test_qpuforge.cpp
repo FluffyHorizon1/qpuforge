@@ -2966,6 +2966,105 @@ static void test_characterisation() {
     bool threw = false;
     try { characterisation_from_json(Json::parse("{\"schema\": \"something.else\"}")); } catch (const std::exception&) { threw = true; }
     CHECK(threw, "a file with the wrong schema must be rejected");
+    // (d) the reports of model_from_measurement and synthesize_characterisation describe one chip: T2 and the gate errors
+    //     follow a changed value, and the summary is that of the entries
+    auto rel = [](double a, double b) { return a == b ? 0.0 : std::abs(a - b) / std::max(std::abs(a), std::abs(b)); };
+    auto summary_error = [&](const ChipReport& Q) {
+        double t1 = 0, t2 = 0, e1 = 0, e2q = 0, zz = 0; int n2 = 0;
+        for (const auto& q : Q.q) { t1 += q.T1_us; t2 += q.T2_us; e1 += q.err_1q; }
+        for (const auto& p : Q.pairs) { zz = std::max(zz, std::abs(p.zz_idle_kHz)); if (p.designed) { e2q += p.err_2q; ++n2; } }
+        const double n = double(Q.q.size());
+        return std::max({rel(Q.mean_T1_us, t1 / n), rel(Q.mean_T2_us, t2 / n), rel(Q.mean_err_1q, e1 / n), rel(Q.mean_err_2q, e2q / n2), rel(Q.max_abs_zz_kHz, zz)});
+    };
+    const auto Ra = analyze(D);
+    {   // a full data file: the summary is the measured chip's, not the design's
+        const auto Mv = model_from_measurement(D, Ra, Cv);
+        double t1 = 0, zz = 0;
+        for (const auto& q : Cv.qubits) t1 += q.T1_us / double(Cv.qubits.size());
+        for (const auto& p : Cv.pairs) zz = std::max(zz, std::abs(p.zz_kHz));
+        for (const auto& p : Ra.pairs) if (!p.designed) zz = std::max(zz, std::abs(p.zz_idle_kHz));
+        std::printf("  measured model, summary: mean T1 %.1f us (design %.1f), mean T2 %.1f (%.1f), mean e_1q %.2e (%.2e), mean e_2q %.2e (%.2e), max |ZZ| %.2f kHz (%.2f)\n",
+                    Mv.R.mean_T1_us, Ra.mean_T1_us, Mv.R.mean_T2_us, Ra.mean_T2_us, Mv.R.mean_err_1q, Ra.mean_err_1q, Mv.R.mean_err_2q, Ra.mean_err_2q,
+                    Mv.R.max_abs_zz_kHz, Ra.max_abs_zz_kHz);
+        CHECK(summary_error(Mv.R) < 1e-12 && rel(Mv.R.mean_T1_us, t1) < 1e-12 && Mv.R.max_abs_zz_kHz == zz,
+              "the measured model's summary is not its entries' (%.1e off)", summary_error(Mv.R));
+        CHECK(rel(Mv.R.mean_T1_us, Ra.mean_T1_us) > 1e-3 && rel(Mv.R.mean_T2_us, Ra.mean_T2_us) > 1e-3 && rel(Mv.R.mean_err_2q, Ra.mean_err_2q) > 1e-3,
+              "the scattered chip's summary equals the design's: nothing was compared");
+        double kept = 0;   // what was measured stands in the report as it stands in the file
+        for (std::size_t i = 0; i < Cv.qubits.size(); ++i) kept = std::max({kept, rel(Mv.R.q[i].err_1q, Cv.qubits[i].err_1q), rel(Mv.R.q[i].T2_us, Cv.qubits[i].T2e_us)});
+        for (std::size_t k = 0; k < Cv.pairs.size(); ++k) kept = std::max(kept, rel(Mv.R.pairs[k].err_2q, Cv.pairs[k].err_cz));
+        CHECK(kept == 0, "a measured gate error or T2 is changed by %.1e", kept);
+    }
+    {   // a partial file: half the T2, twice the gate times and a leakage of 1e-4 everywhere, and one gate error of each kind
+        Characterisation Cp; Cp.t_1q_ns = 2 * D.t_1q_ns;
+        for (const auto& q : Ra.q) { MeasuredQubit m; m.id = q.id; m.T2e_us = 0.5 * q.T2_us; if (Cp.qubits.empty()) m.err_1q = 1e-3; Cp.qubits.push_back(m); }
+        for (const auto& p : Ra.pairs) if (p.designed) { MeasuredPair m; m.a = p.a; m.b = p.b; m.t_cz_ns = 2 * p.t_cz_ns; m.leak_cz = 1e-4; if (Cp.pairs.empty()) m.err_cz = 5e-3; Cp.pairs.push_back(m); }
+        const auto Mp = model_from_measurement(D, Ra, Cp);
+        auto g = [&](int id) { const auto& q = Ra.q[std::size_t(D.index_of(id))]; return 0.5 / q.T1_us + 2 / q.T2_us; };   // 1/T1 + 1/T_phi with half the T2
+        const double t1 = 2 * D.t_1q_ns * 1e-3 / 3, c1 = 1e-3 - t1 * g(Ra.q[0].id);   // c1: the only measured control error of a one-qubit gate
+        double part = std::max({summary_error(Mp.R), rel(Mp.R.q[0].err_1q, 1e-3), rel(Mp.R.pairs[0].err_2q, 5e-3)});
+        for (std::size_t i = 0; i < Ra.q.size(); ++i) part = std::max({part, rel(Mp.R.q[i].T2_us, 0.5 * Ra.q[i].T2_us), rel(Mp.R.q[i].err_1q, c1 + t1 * g(Ra.q[i].id))});
+        for (std::size_t k = 1; k < Ra.pairs.size(); ++k) {
+            const auto& p = Ra.pairs[k];
+            part = std::max(part, rel(Mp.R.pairs[k].err_2q, D.err_2q_control + 1e-4 + 0.8 * p.t_cz_ns * 1e-3 * (g(p.a) + g(p.b))));
+        }
+        CHECK(part < 1e-9, "partly measured chip: an entry is %.1e off", part);
+        // a pair without a coupler has no gate error, and a design can count the flux noise of the CZ (Alpha-1 v1.0)
+        auto Re = Ra;
+        PairReport extra; extra.a = Ra.q[0].id; extra.b = Ra.q[1].id; extra.zz_idle_kHz = -7; Re.pairs.push_back(extra);
+        const auto Mx = model_from_measurement(D, Re, {});
+        CHECK(Mx.R.pairs.back().err_2q == 0 && rel(Mx.R.mean_err_2q, Ra.mean_err_2q) < 1e-12 && Mx.R.max_abs_zz_kHz == 7, "a pair without a coupler: e_2q %.1e, mean %.4e", Mx.R.pairs.back().err_2q, Mx.R.mean_err_2q);
+        const auto D1 = alpha1(3);
+        const auto R1 = analyze(D1);
+        const auto M1 = model_from_measurement(D1, R1, {});
+        CHECK(D1.cz_flux_noise && rel(M1.R.mean_err_2q, R1.mean_err_2q) < 1e-9, "Alpha-1 v1.0 without measured data: the mean e_2q moves by %.1e", rel(M1.R.mean_err_2q, R1.mean_err_2q));
+    }
+    {   // only T1 was measured. The design's own T1 changes nothing: T2 and the gate errors are formed as analyze forms them
+        Characterisation Ct;
+        for (const auto& q : Ra.q) { MeasuredQubit m; m.id = q.id; m.T1_us = q.T1_us; Ct.qubits.push_back(m); }
+        const auto Ms = model_from_measurement(D, Ra, Ct);
+        double same = summary_error(Ms.R);
+        for (std::size_t i = 0; i < Ra.q.size(); ++i) same = std::max({same, rel(Ms.R.q[i].T2_us, Ra.q[i].T2_us), rel(Ms.R.q[i].err_1q, Ra.q[i].err_1q)});
+        for (std::size_t k = 0; k < Ra.pairs.size(); ++k) same = std::max(same, rel(Ms.R.pairs[k].err_2q, Ra.pairs[k].err_2q));
+        CHECK(same < 1e-9, "the design's own T1 as the only measurement moves an entry by %.1e", same);
+        // Half of it adds 1/T1 to each decay rate: 1/(2 T1) to 1/T2, t_1q/(3 T1) to e_1q and 0.4 t_CZ (1/T1a + 1/T1b) to e_2q
+        for (auto& m : Ct.qubits) m.T1_us *= 0.5;
+        const auto Mh = model_from_measurement(D, Ra, Ct);
+        double err = summary_error(Mh.R);
+        auto g1 = [&](int id) { return 1.0 / Ra.q[std::size_t(D.index_of(id))].T1_us; };
+        for (std::size_t i = 0; i < Ra.q.size(); ++i)
+            err = std::max({err, rel(1 / Mh.R.q[i].T2_us - 1 / Ra.q[i].T2_us, 0.5 * g1(Ra.q[i].id)),
+                            rel(Mh.R.q[i].err_1q - Ra.q[i].err_1q, D.t_1q_ns * 1e-3 / 3 * g1(Ra.q[i].id))});
+        for (std::size_t k = 0; k < Ra.pairs.size(); ++k) {
+            const auto& p = Ra.pairs[k];
+            if (p.designed) err = std::max(err, rel(Mh.R.pairs[k].err_2q - p.err_2q, 0.4 * p.t_cz_ns * 1e-3 * (g1(p.a) + g1(p.b))));
+        }
+        CHECK(err < 1e-9, "half the T1 as the only measurement: T2, e_1q, e_2q or the summary is %.1e off", err);
+    }
+    {   // the virtual chip's truth report: a file without estimation noise states its entries, and a hidden dephasing of
+        // 8 us adds 1/8 to every 1/T2 of the truth and nothing to the file
+        SynthOptions st; st.seed = 5; st.est_noise = 0; st.zz_est_kHz = 0; st.rounds = {1}; st.shots = 10; st.both_bases = false;
+        ChipReport T0, Th;
+        const auto F0 = synthesize_characterisation(D, Ra, st, &T0);
+        st.hidden_dephasing_us = 8;
+        const auto Fh = synthesize_characterisation(D, Ra, st, &Th);
+        double file = 0, shift = 0;
+        for (std::size_t i = 0; i < T0.q.size(); ++i) {
+            const auto& f = F0.qubits[i]; const auto& q = T0.q[i];
+            file = std::max({file, rel(f.T1_us, q.T1_us), rel(f.T2e_us, q.T2_us), rel(f.err_1q, q.err_1q), rel(f.T2e_us, Fh.qubits[i].T2e_us)});
+            shift = std::max(shift, std::abs(8 * (1 / Th.q[i].T2_us - 1 / q.T2_us) - 1));
+        }
+        std::size_t k = 0;
+        for (const auto& p : T0.pairs) if (p.designed) { file = std::max({file, rel(F0.pairs[k].err_cz, p.err_2q), rel(F0.pairs[k].zz_kHz, p.zz_idle_kHz)}); ++k; }
+        CHECK(k == F0.pairs.size() && file < 1e-12, "the truth report's entries are not what a noiseless file states (%.1e off)", file);
+        CHECK(shift < 1e-9, "hidden dephasing: 1/T2 of the truth moves by the wrong amount (%.1e off)", shift);
+        double gates = 0;   // ... t_1q / 24 us to its e_1q and 0.1 t_CZ / us to its e_2q
+        for (std::size_t i = 0; i < T0.q.size(); ++i) gates = std::max(gates, rel(Th.q[i].err_1q - T0.q[i].err_1q, D.t_1q_ns * 1e-3 / 24));
+        for (std::size_t j = 0; j < T0.pairs.size(); ++j) if (T0.pairs[j].designed) gates = std::max(gates, rel(Th.pairs[j].err_2q - T0.pairs[j].err_2q, 0.1 * T0.pairs[j].t_cz_ns * 1e-3));
+        CHECK(gates < 1e-9, "hidden dephasing: a gate error of the truth moves by the wrong amount (%.1e off)", gates);
+        CHECK(summary_error(T0) < 1e-12 && summary_error(Th) < 1e-12 && Th.mean_T2_us < T0.mean_T2_us && rel(T0.mean_T1_us, Ra.mean_T1_us) > 1e-3,
+              "the truth reports' summaries are not their entries' (%.1e, %.1e off)", summary_error(T0), summary_error(Th));
+    }
 }
 
 // ---------------------------------------------------------------- v0.4: designs
@@ -7782,8 +7881,21 @@ static void test_flux_line() {
             Rp.pairs.push_back(extra);
             calibrate_chip_cz(D0, Rp, false, cache);
             const auto& kept = Rp.pairs.back();
+            CHECK(Rp.mean_err_2q == R0.mean_err_2q, "a pair without a coupler counts in the mean CZ error: %.6e, without it %.6e", Rp.mean_err_2q, R0.mean_err_2q);
             CHECK(fresh && Rp.max_abs_zz_kHz == 7 && kept.zz_idle_kHz == -7 && !kept.cz_calibrated,
                   "a pair without a coupler (idle ZZ %.1f kHz, calibrated: %d) sets the summary: %.3f kHz", kept.zz_idle_kHz, int(kept.cz_calibrated), Rp.max_abs_zz_kHz);
+            // a measured model re-forms the gate errors that were not measured as the calibration forms them: the report's
+            // own T1 as the only measurement leaves every calibrated CZ error and the summary where they are
+            Characterisation own;
+            for (const auto& q : R0.q) { MeasuredQubit mq; mq.id = q.id; mq.T1_us = q.T1_us; own.qubits.push_back(mq); }
+            const auto Mo = model_from_measurement(D0, R0, own);
+            double moved = std::abs(Mo.R.mean_err_2q / R0.mean_err_2q - 1); int n_cal = 0;
+            for (std::size_t k = 0; k < R0.pairs.size(); ++k) {
+                if (!R0.pairs[k].designed) continue;
+                moved = std::max(moved, std::abs(Mo.R.pairs[k].err_2q / R0.pairs[k].err_2q - 1)); n_cal += R0.pairs[k].cz_calibrated;
+            }
+            CHECK(moved < 1e-9 && n_cal == int(c0.size()) && Mo.R.max_abs_zz_kHz == R0.max_abs_zz_kHz,
+                  "a measured model of the calibrated chip moves a CZ error by %.1e (%d calibrated pairs)", moved, n_cal);
         }
         auto Dz = D0; Dz.flux_line.enabled = true;                               // on, zero error
         auto Dd = D0; Dd.flux_line.enabled = false; Dd.flux_line.static_offset = 1e-3;   // configured but off

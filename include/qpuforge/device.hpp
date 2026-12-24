@@ -468,6 +468,21 @@ struct ChipReport {
     double mean_err_1q{0}, mean_err_2q{0}, mean_T1_us{0}, mean_T2_us{0}, max_abs_zz_kHz{0};
 };
 
+// The summary of a report, formed from its entries: means over the qubits and over the designed pairs, and the largest
+// idle |ZZ| over every pair. A function that rewrites entries calls it afterwards. The collision count and the warnings
+// stay as analyze formed them from the design.
+inline void summarize_report(ChipReport& R) {
+    R.mean_err_1q = R.mean_err_2q = R.mean_T1_us = R.mean_T2_us = R.max_abs_zz_kHz = 0;
+    const int n = int(R.q.size());
+    int n2 = 0;
+    for (const auto& q : R.q) { R.mean_err_1q += q.err_1q / n; R.mean_T1_us += q.T1_us / n; R.mean_T2_us += q.T2_us / n; }
+    for (const auto& p : R.pairs) {
+        if (p.designed) { R.mean_err_2q += p.err_2q; ++n2; }
+        R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
+    }
+    if (n2) R.mean_err_2q /= n2;
+}
+
 struct AnalyzeOptions { int levels{5}; double parasitic_g_MHz{0.1}; };
 
 inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
@@ -670,14 +685,7 @@ inline ChipReport analyze(const ChipDesign& D, const AnalyzeOptions& opt = {}) {
         R.pairs.push_back(p);
     }
 
-    // --- aggregates
-    int n2 = 0;
-    for (const auto& q : R.q) { R.mean_err_1q += q.err_1q / n; R.mean_T1_us += q.T1_us / n; R.mean_T2_us += q.T2_us / n; }
-    for (const auto& p : R.pairs) {
-        if (p.designed) { R.mean_err_2q += p.err_2q; ++n2; }
-        R.max_abs_zz_kHz = std::max(R.max_abs_zz_kHz, std::abs(p.zz_idle_kHz));
-    }
-    if (n2) R.mean_err_2q /= n2;
+    summarize_report(R);
     return R;
 }
 

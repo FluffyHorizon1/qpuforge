@@ -106,12 +106,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   uploads `coverage.info` plus the genhtml report as an artifact. The job has
   `continue-on-error: true` and no coverage threshold, so it never gates a merge. It runs on
   `push` and `pull_request` and is skipped on the nightly schedule, like the other PR jobs.
-  Per-test CTest `TIMEOUT` properties are rewritten to 1800 s (so `ctest --timeout 1800` is
-  not ignored; a hung test cannot exceed that). The job itself has a 150-minute timeout, to
-  cover runner variance (on 55574ed, Test finished in 97 minutes on the push runner and was
-  still going at 118 minutes on the PR runner when the old 120-minute cap cancelled it). The
-  compile wrapper keeps `-fprofile-update=atomic` because libqpuforge/tests can run under
-  OpenMP in one process; separate ctest processes already merge `.gcda` via gcc file locking.
+  Per-test CTest `TIMEOUT` properties are rewritten to 600 s (so `ctest --timeout 600` is
+  not ignored; a hung test cannot exceed that). The job itself has a 60-minute timeout.
+  The compile wrapper does not pass `-fprofile-update=atomic`: the Test step runs every
+  process with `OMP_NUM_THREADS=1`, so counters are single-threaded, and separate ctest
+  processes already merge `.gcda` via gcc file locking.
   Workflow permissions stay `contents: read`; artifact upload uses the Actions runtime token.
   Existing jobs are unchanged.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
@@ -538,6 +537,19 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   and the Alpha-1 v1.1 review's "max 4.5" is taken from the calibrations themselves. Two `flux_line` checks (23 in the
   group; one with a pair that has no coupler, which is not calibrated and still counts), and `surgery_routing`'s chip
   account for two adjacent d = 5 patches now calibrates as the study does (one check).
+- CI: `coverage (gcc)` is kept under its 60-minute job timeout. On CI the job's ctest started the tests strictly one
+  after another although it passed `-j$(nproc)`, so on a slow runner the Test step alone took about 57 minutes and the
+  job was cancelled at the cap (#94 `ecdcb2f`, #97 `7090098`); #95 `eb402fb` took 49 minutes. The six slowest tests
+  still in that run are now excluded from coverage only (`coverage_slow_tail`: `coupler_and_flux`, `designs_v04`,
+  `leakage_frame`, `flux_line`, `flux_predistortion`, `stream_ops`; 1415 s of the 3429 s of test time on #94). They
+  still run in the gcc, clang and werror jobs, in the PR asan+ubsan jobs and in sanitizers-nightly. The exclusions are
+  listed in the job summary. The Test step now asks for parallel ctest with `--parallel $(nproc)` and
+  `CTEST_PARALLEL_LEVEL` and logs the requested job count. The 600 s per-test cap, the 60-minute job timeout and
+  `continue-on-error: true` are unchanged.
+- CI: `codeql.yml`, `security.yml` and `reproducibility.yml` use the concurrency form of `ci.yml` and `gpu.yml`
+  (standard 7.9): the group is `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}` and
+  `cancel-in-progress` is `${{ github.event_name == 'pull_request' }}`, so only a superseded pull-request run is
+  cancelled; pushes to main, scheduled and manual runs are not.
 - Parallel-window union-find (#83 follow-up): `--decoder uf-parallel` with a `--buffer` or `--gap` near `INT_MAX`
   overflowed the window arithmetic (undefined behaviour: first-layer windows that held no detector, or a layout loop
   that ran until memory ran out). The constructor now lays the windows out with commit, buffer and gap capped at the

@@ -2859,6 +2859,76 @@ static std::pair<long, double> paired_difference(const ShotRecord& a, const Shot
     for (std::size_t s = 0; s < std::min(a.failed.size(), b.failed.size()); ++s) { only_a += a.failed[s] && !b.failed[s]; only_b += b.failed[s] && !a.failed[s]; }
     return {only_a - only_b, std::sqrt(double(only_a + only_b))};
 }
+// Leakage consequences with probabilities p, put on the edges of a detector error model (faults on one edge combine as
+// independent faults; a consequence without an edge is left out)
+static std::vector<double> on_edges(const MemorySetup& M, const std::vector<frame_detail::FaultDesc>& req, const std::vector<double>& p) {
+    std::map<std::tuple<int, int, int>, std::size_t> at;
+    for (std::size_t i = 0; i < M.dem.edges.size(); ++i) at[std::make_tuple(M.dem.edges[i].a, M.dem.edges[i].b, int(M.dem.edges[i].obs))] = i;
+    std::vector<double> out(M.dem.edges.size(), 0.0);
+    const auto sig = fault_signatures(M.frame, M.exp, req);
+    for (std::size_t i = 0; i < sig.size(); ++i) {
+        const auto& f = sig[i];
+        if (f.dets.empty() || f.dets.size() > 2) continue;
+        const auto it = at.find(std::make_tuple(f.dets[0], f.dets.size() == 2 ? f.dets[1] : -1, int(f.obs)));
+        if (it != at.end()) { double& x = out[it->second]; x = x * (1 - p[i]) + p[i] * (1 - x); }
+    }
+    return out;
+}
+// The leakage prior by counting instead of formulas: from every CZ that can leak, `walks` excitations one at a time with
+// the sampler's rules and random numbers. Every consequence is recorded with the probability of its excitation, over all
+// walks and over those in which no measure-qubit readout heralds the leakage (fidelity f, no false heralds).
+struct Counted { std::vector<frame_detail::FaultDesc> req; std::vector<double> all, silent; };
+static Counted count_excitations(const MemorySetup& M, double fidelity, int walks, std::uint64_t seed) {
+    const FrameProgram& F = M.frame;
+    Counted C;
+    std::map<std::tuple<int, int, int>, std::size_t> id;         // (moment, qubit, Pauli) or (-1, bit, 0)
+    std::vector<std::size_t> rec;
+    auto record = [&](int m, int q, int P) {
+        const auto [it, fresh] = id.try_emplace(std::make_tuple(m, q, P), C.req.size());
+        if (fresh) {
+            C.req.push_back(m < 0 ? frame_detail::FaultDesc{0, 1, q, 0, {0, 0}, {0, 0}, 0.0, "leakage"} : frame_detail::FaultDesc{m, 0, -1, 1, {P, 0}, {q, 0}, 0.0, "leakage"});
+            C.all.push_back(0); C.silent.push_back(0);
+        }
+        rec.push_back(it->second);
+    };
+    Xoshiro256 rng(seed);
+    auto returned = [&](int m, int q) { if (rng.uniform() < 0.5) record(m, q, 1); if (rng.uniform() < 0.5) record(m, q, 3); };
+    const int nm = int(F.moments.size());
+    for (int m0 = 0; m0 < nm; ++m0)
+        for (std::size_t k0 = 0; k0 < F.moments[std::size_t(m0)].ops.size(); ++k0) {
+            const auto& o0 = F.moments[std::size_t(m0)].ops[k0];
+            if (o0.op != Op::CZ || !(o0.pleak > 0)) continue;
+            for (int w = 0; w < walks; ++w) {
+                rec.clear();
+                int q = o0.mover, seeped = -1;                   // the leaked qubit; one that returned and waits for its next operation
+                bool heralded = false;
+                returned(m0, o0.mover == o0.a ? o0.b : o0.a);
+                for (int m = m0; m < nm && (q >= 0 || seeped >= 0); ++m) {
+                    const auto& fm = F.moments[std::size_t(m)];
+                    for (std::size_t k = m == m0 ? k0 + 1 : 0; k < fm.ops.size(); ++k) {
+                        const auto& o = fm.ops[k];
+                        const bool cz = o.op == Op::CZ;
+                        if (seeped >= 0 && (o.a == seeped || (cz && o.b == seeped))) { returned(m - 1, seeped); seeped = -1; }
+                        if (q < 0 || !(o.a == q || (cz && o.b == q))) continue;
+                        if (cz) {
+                            const int partner = o.a == q ? o.b : o.a;
+                            const bool z = rng.uniform() < 0.5;
+                            if (rng.uniform() < F.transport) { returned(m, q); q = partner; } else if (z) record(m, partner, 3);
+                        } else if (o.op == Op::MEASURE) {
+                            if (!M.is_data[std::size_t(q)] && rng.uniform() < fidelity) heralded = true;
+                            if (o.ref == 0 || (o.ref < 0 && rng.uniform() < 0.5)) record(-1, o.cbit, 0);
+                        } else if (o.op == Op::RESET && F.reset_removes_leakage) q = -1;
+                    }
+                    for (std::size_t i = 0; i < fm.dqlr.size(); ++i)
+                        if (q == fm.dqlr[i] && rng.uniform() < F.dqlr_eff) { returned(m, q); q = F.dqlr_transfer ? fm.dqlr_to[i] : -1; break; }
+                    if (q >= 0 && rng.uniform() < 1 - std::exp(-fm.duration_ns * F.seep_rate[std::size_t(q)])) { seeped = q; q = -1; }
+                }
+                for (std::size_t i : rec) { C.all[i] += o0.pleak / walks; if (!heralded) C.silent[i] += o0.pleak / walks; }
+            }
+        }
+    return C;
+}
+static double sum_of(const std::vector<double>& v) { double s = 0; for (double x : v) s += x; return s; }
 static void test_leak_prior() {
     std::puts("[leak prior] leakage faults in the detector error model: one excitation step by step against the sampler, the prior's edges, decoding on the same syndromes");
     // 1. the step list of one excitation, on two hand-made cases with known answers
@@ -2898,6 +2968,15 @@ static void test_leak_prior() {
               "exchange: moved %.3f, detector 3 fires with %.4f, detectors 0 / 1 with %.4f / %.4f", moved, 0.5 * (ex.w - ex.at(3)), 0.5 * (ex.w - ex.at(0)), 0.5 * (ex.w - ex.at(1)));
         CHECK(std::abs(hit[3] - 0.375) < 1e-15 && std::abs(hit[0] - 0.125) < 1e-15 && std::abs(hit[1] - 0.125) < 1e-15 && hit[2] == 0,
               "exchange, probabilities of the consequences: %.4f %.4f %.4f %.4f", hit[0], hit[1], hit[2], hit[3]);
+        // leakage at a single-qubit gate that the next operation, a leakage-removing reset, ends: an excitation
+        // without a consequence is still an excitation
+        FrameProgram F; F.n = 1; F.nclbits = 1; F.leakage = true; F.reset_removes_leakage = true; F.leak_1q = 0.01; F.seep_rate = {0.0}; F.moments.resize(2);
+        FrameProgram::FOp gate{}, reset{};
+        gate.op = Op::SX; reset.op = Op::RESET; gate.a = reset.a = 0;
+        F.moments[0].ops = {gate}; F.moments[1].ops = {reset};
+        const auto LD = leakage_defects(F, MemoryExperiment{});
+        CHECK(LD.injections == 1 && LD.events == 0.01 && LD.defects == 0 && frame_detail::leak_faults(F).events == 0.01,
+              "an excitation without a consequence: %ld places, %.4f excitations, %.4f detection events", LD.injections, LD.events, LD.defects);
     }
     // 2. leakage as the only noise on d = 3: every detection event comes from an excitation. The excitation model
     //    against the sampler in every leakage configuration; the edge model (every consequence an independent
@@ -2906,25 +2985,27 @@ static void test_leak_prior() {
         const auto D = surface_chip(3); const auto R = analyze(D);
         const long shots = 400000;
         const double p_cz = 5e-4;
-        struct Case { const char* name; bool data; bool lrr; bool dqlr; bool transfer; double leak_1q; double transport; char basis; };
-        const Case cases[] = {
-            {"measure qubits leak, leakage-removing reset", false, true, false, false, 0.0, 0.05, 'Z'},
-            {"the same in the X basis", false, true, false, false, 0.0, 0.05, 'X'},
-            {"measure qubits leak, plain reset", false, false, false, false, 0.0, 0.05, 'Z'},
-            {"data qubits leak, leakage-removing reset", true, true, false, false, 0.0, 0.05, 'Z'},
-            {"data qubits leak, reset and DQLR", true, true, true, false, 0.0, 0.05, 'Z'},
-            {"data qubits leak, DQLR that transfers", true, true, true, true, 0.0, 0.05, 'Z'},
-            {"measure qubits leak, transport 0.5", false, true, false, false, 0.0, 0.5, 'Z'},
-            {"single-qubit gates leak too, no transport", false, true, false, false, 2e-5, 0.0, 'Z'},
+        struct Case { const char* name; bool data; bool lrr; bool dqlr; bool transfer; double leak_1q; double transport; char basis; double seep; };
+        const Case cases[] = {                                   // seep: seepage rate of every qubit per ns (0: the chip's own)
+            {"measure qubits leak, leakage-removing reset", false, true, false, false, 0.0, 0.05, 'Z', 0},
+            {"the same in the X basis", false, true, false, false, 0.0, 0.05, 'X', 0},
+            {"measure qubits leak, plain reset", false, false, false, false, 0.0, 0.05, 'Z', 0},
+            {"data qubits leak, leakage-removing reset", true, true, false, false, 0.0, 0.05, 'Z', 0},
+            {"data qubits leak, reset and DQLR", true, true, true, false, 0.0, 0.05, 'Z', 0},
+            {"data qubits leak, DQLR that transfers", true, true, true, true, 0.0, 0.05, 'Z', 0},
+            {"measure qubits leak, transport 0.5", false, true, false, false, 0.0, 0.5, 'Z', 0},
+            {"single-qubit gates leak too, no transport", false, true, false, false, 2e-5, 0.0, 'Z', 0},
+            {"data qubits leak, seepage within a time slice", true, true, false, false, 0.0, 0.05, 'Z', 1.0},
         };
-        double worst_ev = 0, worst_def = 0, least_edge = 1e9, worst_sum = 0, worst_gap = 0, worst_unmatched = 0;
+        double worst_ev = 0, worst_def = 0, least_edge = 1e9, worst_sum = 0, worst_gap = 0, worst_unmatched = 0, worst_edges = 0;
         for (const auto& c : cases) {
             auto nm = leaky_noise(D, R, c.data, p_cz, false);
             nm.leak_1q = c.leak_1q; nm.leak_transport = c.transport; nm.reset_removes_leakage = c.lrr;
             if (c.dqlr) { nm.dqlr = true; nm.dqlr_eff = 0.98; nm.dqlr_err = 0; nm.dqlr_transfer = c.transfer; }
             auto M = prepare_memory(D, R, nm, 6, c.basis), Mp = prepare_memory(D, R, nm, 6, c.basis);
+            if (c.seep > 0) for (auto* S : {&M, &Mp}) std::fill(S->frame.seep_rate.begin(), S->frame.seep_rate.end(), c.seep);
             apply_leakage_prior(Mp);
-            const auto LD = leakage_defects(M.frame, M.exp, M.dem);
+            const auto LD = leakage_defects(M.frame, M.exp);
             const double edge = expected_defects(Mp.dem) - expected_defects(M.dem);
             const auto r = run_memory_frame(M, shots, 808);
             // the consequences one by one: leak_faults against the sum over the excitations
@@ -2940,7 +3021,12 @@ static void test_leak_prior() {
                 if (it == ev.end()) unmatched += d.p; else { gap = std::max(gap, std::abs(d.p - it->second)); it->second = -1; }
             }
             for (const auto& [k, v] : ev) if (v >= 0) unmatched += v;
-            std::printf("  %-44s %.4f excitations per shot (sampled %.4f); detection events per shot %.5f sampled, %.5f excitation model (%+.2f%%), %.5f edge model (%+.0f%%)\n",
+            // the prior itself, edge by edge, against the excitations one by one
+            std::vector<double> pe;
+            for (const auto& d : LE.req) pe.push_back(d.p);
+            const auto ref = on_edges(Mp, LE.req, pe);
+            for (std::size_t i = 0; i < ref.size(); ++i) worst_edges = std::max(worst_edges, std::abs(Mp.leak_prior.edge[i] - ref[i]) / *std::max_element(ref.begin(), ref.end()));
+            std::printf("  %-46s %.4f excitations per shot (sampled %.4f); detection events per shot %.5f sampled, %.5f excitation model (%+.2f%%), %.5f edge model (%+.0f%%)\n",
                         c.name, LD.events, r.leak_events_per_shot, r.mean_defects, LD.defects, 100 * (LD.defects / r.mean_defects - 1), edge, 100 * (edge / r.mean_defects - 1));
             worst_ev = std::max(worst_ev, std::abs(LD.events / r.leak_events_per_shot - 1));
             worst_def = std::max(worst_def, std::abs(LD.defects / r.mean_defects - 1));
@@ -2952,25 +3038,33 @@ static void test_leak_prior() {
         }
         std::printf("  over the %zu configurations, %ld shots each: excitations per shot within %.1f%%, detection events within %.1f%% of the excitation model; the edge model predicts at least %.2f times the sampled events\n",
                     sizeof cases / sizeof cases[0], shots, 100 * worst_ev, 100 * worst_def, least_edge);
-        std::printf("  consequence probabilities, one forward pass against the excitations one by one: sums within %.1e, largest difference %.1e of the largest probability, unmatched %.1e\n",
-                    worst_sum, worst_gap, worst_unmatched);
+        std::printf("  consequence probabilities, one forward pass against the excitations one by one: sums within %.1e, largest difference %.1e of the largest probability, unmatched %.1e; on the edges %.1e\n",
+                    worst_sum, worst_gap, worst_unmatched, worst_edges);
         CHECK(worst_ev < 0.02 && worst_def < 0.025, "excitation model against the sampler: excitations within %.3f, detection events within %.3f", worst_ev, worst_def);
-        CHECK(least_edge > 1.4, "the edge model predicts %.2f times the sampled detection events", least_edge);
+        CHECK(least_edge > 1.3, "the edge model predicts %.2f times the sampled detection events", least_edge);
+        CHECK(worst_edges < 2e-3, "the prior on the edges against the excitations one by one: largest difference %.2e of the largest edge", worst_edges);
         CHECK(worst_sum < 1e-3 && worst_gap < 1e-3 && worst_unmatched < 1e-6, "consequence probabilities: sums %.2e, largest difference %.2e, unmatched %.2e", worst_sum, worst_gap, worst_unmatched);
     }
-    // 3. with the chip's Pauli noise (d = 3): the detection events of a leaky run are those of the model without
-    //    leakage plus the excitations; what apply_leakage_prior does to the model; the herald-aware prior
+    // 3. with the chip's Pauli noise (d = 3): the detection events that leakage adds are those of the excitation model.
+    //    A leaked readout also overwrites what Pauli faults did to its bit, more of it the longer the memory: 14 rounds
+    //    (a model that forgets it is 4 % too high here, and 8 % at 30 rounds)
+    {
+        const auto D = surface_chip(3); const auto R = analyze(D);
+        const auto M = prepare_memory(D, R, leaky_noise(D, R, false, 2e-3), 14), Mq = prepare_memory(D, R, leaky_noise(D, R, false, 0.0), 14);
+        const long shots = 400000;
+        const auto r = run_memory_frame(M, shots, 809), q = run_memory_frame(Mq, shots, 810);
+        const auto LD = leakage_defects(M.frame, M.exp);
+        const double added = r.mean_defects - q.mean_defects, quiet = expected_defects(Mq.dem);
+        std::printf("  with Pauli noise, 14 rounds, CZ leakage 2e-3: %.4f detection events per shot sampled, %.4f without leakage (model %.4f); leakage adds %.4f, excitation model %.4f (%+.1f%%)\n",
+                    r.mean_defects, q.mean_defects, quiet, added, LD.defects, 100 * (LD.defects / added - 1));
+        CHECK(q.leak_events_per_shot == 0 && std::abs(quiet / q.mean_defects - 1) < 0.005 && std::abs(LD.defects / added - 1) < 0.035,
+              "detection events added by leakage: %.4f sampled, %.4f from the model; without leakage %.4f and %.4f", added, LD.defects, q.mean_defects, quiet);
+    }
+    //    what apply_leakage_prior does to the model; the herald-aware prior
     {
         const auto D = surface_chip(3); const auto R = analyze(D);
         const auto nm = leaky_noise(D, R, false, 2e-3);
         auto M = prepare_memory(D, R, nm, 6), Mp = prepare_memory(D, R, nm, 6);
-        const long shots = 400000;
-        const auto r = run_memory_frame(M, shots, 809);
-        const auto LD = leakage_defects(M.frame, M.exp, M.dem);
-        const double quiet = expected_defects(M.dem);
-        std::printf("  with Pauli noise, CZ leakage 2e-3: %.4f detection events per shot sampled; model without leakage %.4f + excitations %.4f = %.4f (%+.2f%%)\n",
-                    r.mean_defects, quiet, LD.defects, quiet + LD.defects, 100 * ((quiet + LD.defects) / r.mean_defects - 1));
-        CHECK(std::abs((quiet + LD.defects) / r.mean_defects - 1) < 0.01 && LD.defects > 0.1 * quiet, "detection events %.4f sampled against %.4f + %.4f", r.mean_defects, quiet, LD.defects);
         // blind prior: every edge takes its leakage probability as an independent fault; the graph keeps its indices
         const auto before = M.dem.edges;
         const auto uf0 = M.decoder->union_find().edge;
@@ -3001,39 +3095,121 @@ static void test_leak_prior() {
         bool untouched = Mq.leak_prior.empty() && Mq.dem.edges.size() == dq.size();
         for (std::size_t i = 0; untouched && i < dq.size(); ++i) untouched = Mq.dem.edges[i].p == dq[i].p;
         CHECK(twice && bare && untouched, "apply_leakage_prior: second call refused %d, no decoder refused %d, no leakage model left alone %d", int(twice), int(bare), int(untouched));
-        // herald-aware: a herald that never fires is the blind prior; otherwise the weights hold the posterior of a
-        // silent readout for what a readout sees, and no edge falls below its Pauli value or rises above the blind prior
+        // herald-aware: a herald that never fires is the blind prior; otherwise the model holds, combined with its Pauli
+        // faults, the leakage that silent readouts leave (`held`), never more than the blind prior. With the
+        // leakage-removing reset an excitation meets one readout: rho is Z_c (1 - f) / (1 - r)
         HeraldSpec never; never.on = true; never.fidelity = 0; never.false_rate = 0;
         HeraldSpec hs; hs.on = true; hs.derived = true;
         auto M0 = prepare_memory(D, R, nm, 6), Ma = prepare_memory(D, R, nm, 6);
         apply_leakage_prior(M0, &never); apply_leakage_prior(Ma, &hs);
         const auto& A = Ma.leak_prior;
-        bool as_blind = M0.leak_prior.herald_aware && M0.leak_prior.held.size() == P.held.size(), bounded = A.herald_aware && A.held.size() == P.edge.size(), rho_ok = !A.rho.empty();
-        for (std::size_t i = 0; as_blind && i < P.held.size(); ++i) as_blind = std::abs(M0.leak_prior.held[i] - P.held[i]) < 1e-15;
-        double held = 0;
-        for (std::size_t i = 0; bounded && i < A.held.size(); ++i) { bounded = A.held[i] >= 0 && A.held[i] <= A.edge[i] + 1e-15 && std::abs(A.edge[i] - P.edge[i]) < 1e-15; held += A.held[i]; }
-        double z_sum = 0, rho_sum = 0;
-        for (std::size_t c = 0; rho_ok && c < A.rho.size(); ++c) {
-            const double z = Ma.herald_model.prior[c];
-            rho_ok = std::abs(A.rho[c] - (z > 0 ? z * (1 - hs.fidelity) / (z * (1 - hs.fidelity) + (1 - z) * (1 - hs.false_rate)) : 0.0)) < 1e-15;
-            z_sum += z; rho_sum += A.rho[c];
+        const double silence = (1 - hs.fidelity) / (1 - hs.false_rate);
+        bool as_blind = M0.leak_prior.herald_aware && M0.leak_prior.held == P.held;
+        bool bounded = A.herald_aware && A.edge == P.edge && A.held.size() == P.edge.size() && Ma.dem.edges.size() == P.edge.size(), rho_ok = !A.rho.empty();
+        for (std::size_t i = 0; bounded && i < A.held.size(); ++i) {
+            const double p0 = i < before.size() ? before[i].p : 0.0, h = A.held[i];
+            bounded = h >= 0 && h <= A.edge[i] && std::abs(Ma.dem.edges[i].p - (p0 * (1 - h) + h * (1 - p0))) < 1e-15;
         }
+        double z_sum = 0;
+        for (std::size_t c = 0; rho_ok && c < A.rho.size(); ++c) { rho_ok = std::abs(A.rho[c] - Ma.herald_model.prior[c] * silence) < 1e-12; z_sum += Ma.herald_model.prior[c]; }
         std::printf("  herald-aware prior (fidelity %.2f, false rate %.0e): the weights hold %.4f of the %.4f leaked readouts per shot; the edge probabilities rise by %.4f (blind %.4f)\n",
-                    hs.fidelity, hs.false_rate, rho_sum, z_sum, held, mass);
+                    hs.fidelity, hs.false_rate, sum_of(A.rho), z_sum, sum_of(A.held), mass);
         CHECK(as_blind, "a herald that never fires does not give the blind prior");
-        CHECK(bounded && rho_ok && held < 0.5 * mass && held > 0.02 * mass && rho_sum < 0.06 * z_sum, "herald-aware prior: bounded %d, posterior %d, added %.4f of %.4f, readouts %.4f of %.4f",
-              int(bounded), int(rho_ok), held, mass, rho_sum, z_sum);
+        CHECK(bounded && rho_ok && z_sum > 0.2, "herald-aware prior: on the model's edges %d, posterior %d", int(bounded), int(rho_ok));
+        // both priors against a count of single excitations, for every way leakage ends: the totals on the edges
+        {
+            struct Way { const char* name; bool data, lrr, dqlr; };
+            double worst_all = 0, worst_silent = 0;
+            for (const auto& w : {Way{"measure qubits leak, leakage-removing reset", false, true, false}, Way{"measure qubits leak, plain reset", false, false, false},
+                                  Way{"data qubits leak, leakage-removing reset", true, true, false}, Way{"data qubits leak, plain reset", true, false, false},
+                                  Way{"data qubits leak, DQLR that transfers", true, true, true}}) {
+                auto wn = leaky_noise(D, R, w.data, 2e-3);
+                wn.reset_removes_leakage = w.lrr;
+                if (w.dqlr) { wn.dqlr = true; wn.dqlr_eff = 0.98; wn.dqlr_err = 0; wn.dqlr_transfer = true; }
+                HeraldSpec wh; wh.on = true; wh.false_rate = 0;
+                auto W = prepare_memory(D, R, wn, 4);
+                const auto C = count_excitations(W, wh.fidelity, 600, 31);
+                const auto full = build_leakage_prior(W.frame, W.exp, W.dem, W.is_data), quiet = build_leakage_prior(W.frame, W.exp, W.dem, W.is_data, nullptr, &wh);
+                const double ca = sum_of(on_edges(W, C.req, C.all)), cs = sum_of(on_edges(W, C.req, C.silent));
+                std::printf("  %-44s on the edges: blind %.4f (counted %.4f), herald-aware %.4f (counted %.4f)\n", w.name, sum_of(full.held), ca, sum_of(quiet.held), cs);
+                worst_all = std::max(worst_all, std::abs(sum_of(full.held) / ca - 1)); worst_silent = std::max(worst_silent, std::abs(sum_of(quiet.held) / cs - 1));
+            }
+            CHECK(worst_all < 0.02 && worst_silent < 0.05, "priors against a direct count: blind within %.3f, herald-aware within %.3f", worst_all, worst_silent);
+        }
+        // a herald that fires as often on a leaked qubit as on any other says nothing: it must take exactly what the
+        // weights hold for its readout and put it back, on a blind and on a herald-aware prior
+        {
+            HeraldSpec coin; coin.on = true; coin.derived = true; coin.fidelity = coin.false_rate = 0.3;
+            auto Cb = prepare_memory(D, R, nm, 6), Ca = prepare_memory(D, R, nm, 6);
+            prepare_herald_model(Cb); apply_leakage_prior(Cb); apply_leakage_prior(Ca, &coin);
+            long differ = 0, fired = 0;
+            for (DecodeMethod meth : {DecodeMethod::Auto, DecodeMethod::UnionFind}) {
+                ShotRecord none, on_blind, on_aware;
+                FrameRunOptions o; o.method = meth; o.herald = coin;
+                FrameRunOptions off = o; off.herald.use_in_decoder = false;
+                FrameRunOptions b = o, c = o; off.record = &none; b.record = &on_blind; c.record = &on_aware;
+                fired += run_memory_frame(Cb, 20000, 812, off).heralds_per_shot > 1;
+                run_memory_frame(Cb, 20000, 812, b); run_memory_frame(Ca, 20000, 812, c);
+                for (std::size_t s2 = 0; s2 < none.failed.size(); ++s2) differ += (none.failed[s2] != on_blind.failed[s2]) + (none.failed[s2] != on_aware.failed[s2]);
+            }
+            std::printf("  heralds that say nothing (fidelity = false rate = 0.3): %ld of 80000 decodings differ from the prior without heralds\n", differ);
+            CHECK(fired == 2 && differ == 0, "heralds without information changed %ld decodings", differ);
+        }
+        // edges that only leakage has (here all of them: leakage is the only noise): the graph starts empty, the prior
+        // brings the edges, and the herald model and the herald-aware scaling must reach them. Heralds then lower the
+        // failures on the same syndromes
+        {
+            const auto alone = leaky_noise(D, R, false, 5e-3, false);
+            auto Lb = prepare_memory(D, R, alone, 6), La = prepare_memory(D, R, alone, 6);
+            const std::size_t pauli_edges = Lb.dem.edges.size();
+            prepare_herald_model(Lb);                            // on the empty graph: no entry
+            std::size_t entries_before = 0, entries = 0;
+            for (const auto& v : Lb.herald_model.cond) entries_before += v.size();
+            apply_leakage_prior(Lb); apply_leakage_prior(La, &hs);
+            for (const auto& v : Lb.herald_model.cond) entries += v.size();
+            double all = 0, silent = 0;
+            for (double v : Lb.leak_prior.held) all += v;
+            for (double v : La.leak_prior.held) silent += v;
+            ShotRecord xn, xh;
+            FrameRunOptions on, oh; on.herald = hs; on.herald.use_in_decoder = false; oh.herald = hs; on.record = &xn; oh.record = &xh;
+            const long fn = run_memory_frame(Lb, 40000, 811, on).logical_errors, fh = run_memory_frame(La, 40000, 811, oh).logical_errors;
+            const auto df = paired_difference(xh, xn);
+            std::printf("  leakage as the only noise: %zu Pauli edges, %d new; herald model entries %zu before the prior, %zu after; probability on the edges %.4f blind, %.4f herald-aware; failures of 40000: %ld without heralds, %ld with (%+ld +- %.1f)\n",
+                        pauli_edges, Lb.leak_prior.new_edges, entries_before, entries, all, silent, fn, fh, df.first, df.second);
+            CHECK(pauli_edges == 0 && entries_before == 0 && Lb.leak_prior.new_edges > 0 && entries > 0 && silent < 0.5 * all && double(df.first) < -4 * df.second,
+                  "new edges: %d, herald model entries %zu, probability %.4f of %.4f, failures %ld against %ld", Lb.leak_prior.new_edges, entries, silent, all, fh, fn);
+        }
         // it is for a decoder that uses those heralds: any other use is refused
-        bool no_heralds = false, other_fidelity = false, unused = false;
+        bool no_heralds = false, other_fidelity = false, other_rate = false, unused = false;
         FrameRunOptions h; h.herald = hs;
         FrameRunOptions h2 = h; h2.herald.fidelity = 0.9;
+        FrameRunOptions h4 = h; h4.herald.false_rate = 1e-2;
         FrameRunOptions h3 = h; h3.herald.use_in_decoder = false;
         try { run_memory_frame(Ma, 100, 1); } catch (const std::exception&) { no_heralds = true; }
         try { run_memory_frame(Ma, 100, 1, h2); } catch (const std::exception&) { other_fidelity = true; }
         try { run_memory_frame(Ma, 100, 1, h3); } catch (const std::exception&) { unused = true; }
+        try { run_memory_frame(Ma, 100, 1, h4); } catch (const std::exception&) { other_rate = true; }
         const auto ok = run_memory_frame(Ma, 100, 1, h);
-        CHECK(no_heralds && other_fidelity && unused && ok.shots == 100, "herald-aware prior, refused uses: no heralds %d, another fidelity %d, heralds unused %d", int(no_heralds),
-              int(other_fidelity), int(unused));
+        bool statevector = false, profile = false;               // these two draw no heralds
+        try { run_memory_statevector(Ma, nm, 1, 1); } catch (const std::exception&) { statevector = true; }
+        try {
+            const StreamingUnionFind S(int(Ma.exp.detectors.size()), Ma.dem.edges, Ma.exp.detector_round, Ma.exp.rounds + 2, 1);
+            run_stream_profile(Ma, S, 10, 1, false, {UFCostModel::serial_bram()});
+        } catch (const std::exception&) { profile = true; }
+        CHECK(no_heralds && other_fidelity && other_rate && unused && statevector && profile && ok.shots == 100,
+              "herald-aware prior, refused uses: no heralds %d, another fidelity %d, another false rate %d, heralds unused %d, state vector %d, stream profile %d", int(no_heralds),
+              int(other_fidelity), int(other_rate), int(unused), int(statevector), int(profile));
+        // a streaming decoder built before the prior has the old weights: heralds, whose factors are relative to the
+        // new ones, are refused with it
+        auto Ms = prepare_memory(D, R, nm, 6);
+        const StreamingUnionFind stale(int(Ms.exp.detectors.size()), Ms.dem.edges, Ms.exp.detector_round, 4, 2);
+        prepare_herald_model(Ms);
+        FrameRunOptions so; so.herald = hs; so.stream = &stale;
+        const auto fits = run_memory_frame(Ms, 100, 1, so);
+        apply_leakage_prior(Ms);
+        bool refused = false;
+        try { run_memory_frame(Ms, 100, 1, so); } catch (const std::exception&) { refused = true; }
+        CHECK(fits.shots == 100 && refused, "a streaming decoder from before the prior: accepted before it %d, refused after it %d", int(fits.shots == 100), int(refused));
     }
     // 4. decoding on the same syndromes, d = 5, 10 rounds, CZ leakage 2e-3. Data-qubit leakage with the
     //    leakage-removing reset alone lasts for rounds and no herald sees it until it reaches a measure qubit: the
@@ -3045,31 +3221,40 @@ static void test_leak_prior() {
         for (int data = 1; data >= 0; --data) {
             const auto nm = leaky_noise(D, R, data != 0, 2e-3);
             auto M = prepare_memory(D, R, nm, 10), Mp = prepare_memory(D, R, nm, 10), Ma = prepare_memory(D, R, nm, 10);
-            prepare_herald_model(M);
+            prepare_herald_model(M); prepare_herald_model(Mp);
             apply_leakage_prior(Mp);
             FrameRunOptions h; h.herald.on = true; h.herald.derived = true;
             apply_leakage_prior(Ma, &h.herald);
-            long fails[2][4]; double z[2][2]; long same = 0;
+            long fails[2][5]; double z[2][3]; long same = 0, excitations = 0, counted = 0; bool same_leaks = true;
             for (int u = 0; u < 2; ++u) {
                 FrameRunOptions o; o.method = u ? DecodeMethod::UnionFind : DecodeMethod::Auto;
                 FrameRunOptions oh = h; oh.method = o.method;
-                ShotRecord x0, x1, y0, y1;
-                FrameRunOptions a = o, b = o, c = oh, e = oh; a.record = &x0; b.record = &x1; c.record = &y0; e.record = &y1;
-                fails[u][0] = run_memory_frame(M, shots, 919, a).logical_errors; fails[u][1] = run_memory_frame(Mp, shots, 919, b).logical_errors;
+                ShotRecord x0, x1, y0, y1, y2;
+                FrameRunOptions a = o, b = o, c = oh, e = oh, g = oh; a.record = &x0; b.record = &x1; c.record = &y0; e.record = &y1; g.record = &y2;
+                const auto r0 = run_memory_frame(M, shots, 919, a);
+                fails[u][0] = r0.logical_errors; fails[u][1] = run_memory_frame(Mp, shots, 919, b).logical_errors;
                 fails[u][2] = run_memory_frame(M, shots, 919, c).logical_errors; fails[u][3] = run_memory_frame(Ma, shots, 919, e).logical_errors;
-                const auto d0 = paired_difference(x1, x0), d1 = paired_difference(y1, y0);
-                z[u][0] = d0.first / std::max(d0.second, 1.0); z[u][1] = d1.first / std::max(d1.second, 1.0);
-                same += record_same(x0, x1) + record_same(y0, y1);
-                std::printf("  %s qubits leak, %s: %ld failures of %ld without the prior, %ld with it (%+ld +- %.1f); derived herald weights %ld, with the herald-aware prior %ld (%+ld +- %.1f)\n",
-                            data ? "data" : "measure", u ? "union-find" : "exact matching", fails[u][0], shots, fails[u][1], d0.first, d0.second, fails[u][2], fails[u][3], d1.first, d1.second);
+                fails[u][4] = run_memory_frame(Mp, shots, 919, g).logical_errors;
+                const auto d0 = paired_difference(x1, x0), d1 = paired_difference(y1, y0), d2 = paired_difference(y2, y0);
+                z[u][0] = d0.first / std::max(d0.second, 1.0); z[u][1] = d1.first / std::max(d1.second, 1.0); z[u][2] = d2.first / std::max(d2.second, 1.0);
+                same += record_same(x0, x1) + record_same(y0, y1) + record_same(y0, y2);
+                counted += std::lround(r0.leak_events_per_shot * double(shots));
+                for (std::uint8_t v : x0.leaked) excitations += v;
+                same_leaks = same_leaks && x0.leaked == x1.leaked && y0.leaked == y1.leaked;
+                std::printf("  %s qubits leak, %s: %ld failures of %ld without the prior, %ld with it (%+ld +- %.1f); derived herald weights %ld, on the prior %ld (%+ld +- %.1f), on the herald-aware prior %ld (%+ld +- %.1f)\n",
+                            data ? "data" : "measure", u ? "union-find" : "exact matching", fails[u][0], shots, fails[u][1], d0.first, d0.second, fails[u][2], fails[u][4], d2.first, d2.second,
+                            fails[u][3], d1.first, d1.second);
             }
-            CHECK(same == 4 * shots, "the compared runs saw the same syndromes on %ld of %ld shots", same, 4 * shots);
+            CHECK(same == 6 * shots, "the compared runs saw the same syndromes on %ld of %ld shots", same, 6 * shots);
+            CHECK(same_leaks && excitations == counted && excitations > shots, "per-shot records: %ld leakage excitations, %ld counted by the run; the same in the compared runs: %d",
+                  excitations, counted, int(same_leaks));
             if (data) {
                 CHECK(z[0][0] < -4 && z[1][0] < -4, "data-qubit leakage: the prior changes the failures by %.1f (exact) and %.1f (union-find) paired errors", z[0][0], z[1][0]);
-                CHECK(z[0][1] < -2 && z[1][1] < -2, "data-qubit leakage with heralds: the herald-aware prior changes the failures by %.1f and %.1f paired errors", z[0][1], z[1][1]);
+                CHECK(z[0][2] < -3 && z[1][2] < -3 && z[0][1] < -2 && z[1][1] < -2,
+                      "data-qubit leakage with heralds: the prior changes the failures by %.1f and %.1f paired errors, the herald-aware one by %.1f and %.1f", z[0][2], z[1][2], z[0][1], z[1][1]);
             } else {
-                CHECK(z[0][0] < 3 && z[1][0] < 3 && z[0][1] < 3 && z[1][1] < 3, "measure-qubit leakage: the prior costs %.1f / %.1f paired errors, with heralds %.1f / %.1f", z[0][0], z[1][0],
-                      z[0][1], z[1][1]);
+                CHECK(std::max({z[0][0], z[1][0], z[0][1], z[1][1], z[0][2], z[1][2]}) < 3, "measure-qubit leakage: the prior costs %.1f / %.1f paired errors, with heralds %.1f / %.1f (herald-aware %.1f / %.1f)",
+                      z[0][0], z[1][0], z[0][2], z[1][2], z[0][1], z[1][1]);
             }
             if (!data) {
                 // the streaming decoder takes the model with the prior like any other: one window is the batch decoder

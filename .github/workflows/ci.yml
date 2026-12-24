@@ -304,8 +304,8 @@ jobs:
           #     single-threaded pulse propagation); at -O0 --coverage its first section
           #     alone took over 400 s locally, so it would hit the 600 s cap. The PR
           #     sanitizer jobs still run it (reduced mode).
-          #   leak_prior: the leakage-prior group (about 40 s in Release on 4 threads,
-          #     about 100 CPU seconds, the same kind of Monte Carlo as herald_weights and
+          #   leak_prior: the leakage-prior group (about 1 min in Release on 4 threads,
+          #     about 160 CPU seconds, the same kind of Monte Carlo as herald_weights and
           #     dqlr_herald), excluded with them. The sanitizer jobs run it.
           COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups|leak_prior)$"
         run: |

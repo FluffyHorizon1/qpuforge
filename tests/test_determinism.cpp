@@ -30,10 +30,10 @@
 using namespace qpuforge;
 
 static std::string hex(double v) { char b[64]; std::snprintf(b, sizeof b, "%a", v); return b; }
-// the per-shot record of a run (outcome and syndrome hash of every shot), folded into one word
+// the per-shot record of a run (outcome, syndrome hash and leakage excitations of every shot), folded into one word
 static std::string record_hex(const ShotRecord& r) {
     std::uint64_t h = splitmix64_mix(r.failed.size());
-    for (std::size_t s = 0; s < r.failed.size(); ++s) h = splitmix64_mix(h ^ r.syndrome[s] ^ std::uint64_t(r.failed[s]));
+    for (std::size_t s = 0; s < r.failed.size(); ++s) h = splitmix64_mix(h ^ r.syndrome[s] ^ std::uint64_t(r.failed[s]) ^ (std::uint64_t(r.leaked[s]) << 8));
     char b[32]; std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(h)); return b;
 }
 
@@ -104,7 +104,7 @@ static std::string frame_digest() {
                 for (double v : Ma.leak_prior.held) pa += v;
                 ShotRecord prec; FrameRunOptions po; po.record = &prec;
                 const long blind = run_memory_frame(Mp, 3000, 47 + unsigned(rounds), po).logical_errors;   // fills prec
-                out += "lp=" + hex(pb) + "/" + hex(pa) + "/" + hex(leakage_defects(M.frame, M.exp, M.dem).defects) + "/" + std::to_string(blind) + "/" +
+                out += "lp=" + hex(pb) + "/" + hex(pa) + "/" + hex(leakage_defects(M.frame, M.exp).defects) + "/" + std::to_string(blind) + "/" +
                        std::to_string(run_memory_frame(Ma, 3000, 47 + unsigned(rounds), hd).logical_errors) + "/" + record_hex(prec) + " ";
             }
             // operation profile of the streaming decoder (integer histograms merged across threads), with the pre-decoder

@@ -1131,11 +1131,11 @@ static void print_surgery_windows(const SurgerySetup& M, const StreamingUnionFin
     }
     const auto& cm = opt.models;
     std::printf("    when each value is final, in us from the start of the program (merge over at %s):\n", over.c_str());
-    std::printf("      %-8s  %-16s  %14s  %24s  %24s\n", "value", "after", "no decode time", "parallel growth", "serial");
-    std::printf("      %-8s  %-16s  %14s  %24s  %24s\n", "", "", "", "mean     99.9 %", "mean     99.9 %");
+    std::printf("      %-8s  %-19s  %14s  %24s  %24s\n", "value", "after", "no decode time", "parallel growth", "serial");
+    std::printf("      %-8s  %-19s  %14s  %24s  %24s\n", "", "", "", "mean    99.9 %", "mean    99.9 %");
     for (std::size_t k = 0; k < r.names.size(); ++k) {
         const std::string after = I.final_round[k] >= I.rounds ? "the readout" : std::to_string(I.final_round[k] + 1) + " of " + n_rounds(I.rounds);
-        std::printf("      %-8s  %-16s  %14.2f", r.names[k].c_str(), after.c_str(), I.final_ns[k] / 1e3);
+        std::printf("      %-8s  %-19s  %14.2f", r.names[k].c_str(), after.c_str(), I.final_ns[k] / 1e3);
         for (std::size_t m = 0; m < cm.size(); ++m) {
             const auto& h = r.decision_cycles[r.at(m, 0, k)];
             std::printf("  %14.2f  %8.2f", StreamProfile::mean(h) / cm[m].clock_mhz, double(StreamProfile::quantile(h, 0.999)) / cm[m].clock_mhz);

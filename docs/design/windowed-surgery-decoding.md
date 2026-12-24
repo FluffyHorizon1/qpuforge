@@ -128,11 +128,11 @@ qpuforge surgery --op zz --d 3 --pre 3 --post 3 --shots 200000 --seed 7300 --dec
     any observable wrong   0.01930 +- 0.00031
     against joint union-find on the same shots: 75 predictions differ; any wrong fixed in 27 shots, broken in 43
     when each value is final, in us from the start of the program (merge over at 4.56):
-      value     after             no decode time           parallel growth                    serial
-                                                           mean     99.9 %           mean     99.9 %
-      m_ZZ      8 of 9 rounds               6.03            6.10      6.46            6.46     12.51
-      Z_A       the readout                 6.75            6.80      7.10            7.16     14.16
-      Z_B       the readout                 6.75            6.80      7.10            7.16     14.16
+      value     after                no decode time           parallel growth                    serial
+                                                               mean    99.9 %            mean    99.9 %
+      m_ZZ      8 of 9 rounds                  6.03            6.10      6.46            6.46     12.51
+      Z_A       the readout                    6.75            6.80      7.10            7.16     14.16
+      Z_B       the readout                    6.75            6.80      7.10            7.16     14.16
     decode times: cost models of a decoder with 1 unit at 250 MHz, nothing synthesised. Work per shot: 3 % (parallel growth) and 15 % (serial) of
     the program's duration
 ```

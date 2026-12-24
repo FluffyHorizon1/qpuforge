@@ -401,9 +401,10 @@ endforeach()
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
   set_tests_properties(cz_spectators cz_spectator_followups cz_spectator_ls4 PROPERTIES ENVIRONMENT "QPUFORGE_SANITIZER_REDUCED=1")
 endif()
-# End-to-end smoke runs of the review programs: 200 shots, outputs in the build tree, committed files untouched.
+# End-to-end smoke runs of the review and study programs: 200 shots, outputs in the build tree, committed files
+# untouched.
 # They reuse results/cz_cache.json (copied); with a stale or missing cache they re-calibrate (a few minutes).
-foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_distortion_study)
+foreach(name alpha1_v11_review beta1_review gamma1_review surgery_study flux_distortion_study correlated_uf_study)
   add_test(NAME smoke_${name} COMMAND ${name} --smoke --out ${CMAKE_CURRENT_BINARY_DIR}/smoke_${name}
            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
   set_tests_properties(smoke_${name} PROPERTIES LABELS smoke TIMEOUT 1800)

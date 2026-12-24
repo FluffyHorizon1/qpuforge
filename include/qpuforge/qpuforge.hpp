@@ -15,3 +15,4 @@
 #include "presets.hpp"
 #include "materials.hpp"
 #include "surgery.hpp"
+#include "surgery_stream.hpp"

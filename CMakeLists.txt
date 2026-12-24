@@ -370,6 +370,8 @@ set(QPUFORGE_TESTS
   "surgery:qec" "surgery_cnot:qec" "surgery_joint:qec" "surgery_routing:qec")
 # fast unit groups for the serialisation layers (JSON parser/writer + design files, GDSII stream writer)
 list(APPEND QPUFORGE_TESTS "json:unit" "gds:unit")
+# sliding-window and parallel-window decoding of lattice-surgery operations (docs/design/windowed-surgery-decoding.md)
+list(APPEND QPUFORGE_TESTS "surgery_stream:qec")
 # forge.materials.v0 sidecar reader (atomforge -> qpuforge, docs/DATA_CONTRACT.md); fixtures in tests/data
 list(APPEND QPUFORGE_TESTS "materials:unit")
 # q18 opt-in flux-line distortion term (docs/design/flux-line-distortion.md); reads a copy of results/cz_cache.json

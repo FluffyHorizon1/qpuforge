@@ -196,7 +196,10 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 * Two-transmon ZZ vs 2nd-order perturbation theory (within 5 %), and ZZ ∝ g². Inverse design hits f01 within 1 MHz,
   α within 2 MHz and g within 0.05 MHz.
 * Compiler: 48 random circuits (CX, CP, CCX, SWAP, arbitrary U) on 4 chip shapes reproduce the logical state to 1e-14 after
-  routing and time-slice scheduling.
+  routing and time-slice scheduling. The default layout takes the placement with the fewest SWAPs among the identity and
+  the greedy placements from every physical qubit (from every k-th one where the search would take more than about a
+  second, and then from the others only if none of these can be routed): on those circuits 7 to 14 % fewer than from the
+  chip's centre alone, and none for GHZ-n on a line of n qubits.
 * Noise: T1, Ramsey T2 and thermal equilibrium exact vs analytic. Exchange matches the Rabi formula to 1e-9. Trajectories match
   the exact density matrix with every noise source on.
 * Benchmarks: GHZ metric = max over phase of ⟨GHZ_φ|ρ|GHZ_φ⟩. Sampled XEB matches the exact density-matrix XEB.
@@ -307,10 +310,10 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
 
 | Design (3×3 chip) | t_CZ | mean \|ZZ\| | GHZ-9 | random circuits (10 cycles) | QFT-6 |
 |---|---|---|---|---|---|
-| fixed coupling g = 2 MHz | 275 ns | 13 kHz | 0.74 | 0.71 | 0.32 |
-| fixed coupling g = 6 MHz | 98 ns | 116 kHz | 0.28 | 0.58 | 0.02 |
-| fixed coupling g = 12 MHz | 54 ns | 462 kHz | 0.05 | 0.10 | 0.01 |
-| **tunable coupler** (g_max 40 MHz, 5 kHz residual) | 23 ns | 5 kHz | **0.93** | **0.86** | **0.76** |
+| fixed coupling g = 2 MHz | 275 ns | 13 kHz | 0.74 | 0.71 | 0.33 |
+| fixed coupling g = 6 MHz | 98 ns | 116 kHz | 0.28 | 0.58 | 0.01 |
+| fixed coupling g = 12 MHz | 54 ns | 462 kHz | 0.05 | 0.10 | 0.05 |
+| **tunable coupler** (g_max 40 MHz, 5 kHz residual) | 23 ns | 5 kHz | **0.93** | **0.86** | **0.75** |
 
 Error correction (`examples/alpha1_review.cpp`, distance-3 surface code, logical error per round): Gen-0 fixed coupling
 1.23 % → tunable couplers 0.54 % → plus fast readout 0.54 % → plus active reset **0.45 % (Alpha-1)**. The same physics at

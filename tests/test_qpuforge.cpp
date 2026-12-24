@@ -28,6 +28,11 @@
 #endif
 
 using namespace qpuforge;
+// For LeakSanitizer (the asan+ubsan job with clang): LLVM's OpenMP runtime does not free what it holds for a team of
+// threads when a larger team follows, as in the check of run() with 160 threads. Any OpenMP program shows it. Only what
+// the runtime allocates for itself is left out; a leak of the library or of a test is still reported.
+extern "C" const char* __lsan_default_suppressions() { return "leak:___kmp_allocate\n"; }
+
 static int g_fail = 0, g_pass = 0;
 #define CHECK(cond, ...) do { if (cond) { ++g_pass; } else { ++g_fail; std::printf("  FAIL %s:%d  ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
@@ -284,6 +289,7 @@ static void test_compiler() {
         const auto R = analyze(D);
         const auto G = chip_graph(D, R);
         double worst = 0; int swaps = 0;
+        long swaps_centre = 0, swaps_identity = 0; int worse = 0, moved = 0, miscounted = 0;
         for (int trial = 0; trial < 12; ++trial) {
             Circuit C; C.n = nl;
             for (int k = 0; k < 40; ++k) {
@@ -300,6 +306,18 @@ static void test_compiler() {
             const auto ref = simulate_logical(C);
             const auto P = compile(C, G);
             swaps += P.n_swaps;
+            {   // the default layout against the two it is chosen over: the placement from the chip's centre alone (all there
+                // was before the search) and the identity
+                std::vector<std::pair<int, int>> meas; bool dynamic = false;
+                const auto low = compile_detail::lower(C, meas, dynamic);
+                std::vector<int> identity(nl); std::iota(identity.begin(), identity.end(), 0);
+                const auto centre = compile_detail::greedy_layout(nl, low, G, compile_detail::chip_centre(G));
+                const long kc = compile_detail::routed_swaps(low, G, centre), ki = compile_detail::routed_swaps(low, G, identity);
+                swaps_centre += kc; swaps_identity += ki;
+                if (P.n_swaps > kc || P.n_swaps > ki) ++worse;
+                if (P.n_swaps == kc && P.layout_initial != centre) ++moved;   // the centre placement stays unless another one saves a SWAP
+                if (compile_detail::routed_swaps(low, G, P.layout_initial) != P.n_swaps) ++miscounted;   // the search counts what the router does
+            }
             const auto sim = sim_index(P);
             StateVector out(int(P.active.size()));
             std::mt19937_64 r2(1);
@@ -313,8 +331,199 @@ static void test_compiler() {
             }
             worst = std::max(worst, 1 - std::norm(ov));
         }
-        std::printf("  %dx%d chip, %d logical qubits: worst infidelity %.2e over 12 random circuits (%d SWAPs inserted)\n", rows, cols, nl, worst, swaps);
+        std::printf("  %dx%d chip, %d logical qubits: worst infidelity %.2e over 12 random circuits (%d SWAPs inserted; %ld from the chip's centre alone, %ld with the identity layout)\n",
+                    rows, cols, nl, worst, swaps, swaps_centre, swaps_identity);
         CHECK(worst < 1e-10, "compiled circuit infidelity %.3e", worst);
+        CHECK(worse == 0 && moved == 0 && miscounted == 0,
+              "%dx%d chip, of 12 circuits: the default layout needed more SWAPs than the centre placement or the identity in %d, gave up the centre placement without saving a SWAP in "
+              "%d; the search's count differs from the router's in %d",
+              rows, cols, worse, moved, miscounted);
+    }
+    auto lowered = [](const Circuit& C) { std::vector<std::pair<int, int>> meas; bool dynamic = false; return compile_detail::lower(C, meas, dynamic); };
+    auto from_centre = [&](const Circuit& C, const ChipGraph& G) {
+        const auto low = lowered(C);
+        return compile_detail::routed_swaps(low, G, compile_detail::greedy_layout(C.n, low, G, compile_detail::chip_centre(G)));
+    };
+    auto graph_of = [](int n, const std::set<std::pair<int, int>>& pairs) {   // a coupling graph without a chip around it
+        ChipGraph G; G.n = n; G.adj.assign(std::size_t(n), {});
+        for (auto [a, b] : pairs) { G.adj[std::size_t(a)].push_back(b); G.adj[std::size_t(b)].push_back(a); G.t_cz_ns[{a, b}] = 40; }
+        G.finalize();
+        return G;
+    };
+    {   // a chain on a line. From the centre alone the placement lays the chain out towards one end and strands its tail
+        // on the other side: 3 SWAPs for GHZ-5 on five qubits. The identity is tried before the other placements, so the
+        // chain lies in order although the placement from another qubit may need no SWAP either.
+        int most = 0; long centre5 = -1; bool stranded = true, in_order = true;
+        for (int n = 3; n <= 9; ++n) {
+            std::set<std::pair<int, int>> pairs;
+            for (int q = 0; q + 1 < n; ++q) pairs.insert({q, q + 1});
+            const auto G = graph_of(n, pairs);
+            const auto P = compile(ghz(n), G);
+            most = std::max(most, P.n_swaps);
+            for (int q = 0; q < n; ++q) in_order = in_order && P.layout_initial[std::size_t(q)] == q;
+            const long kc = from_centre(ghz(n), G);
+            if (n == 5) centre5 = kc;
+            if (n >= 4) stranded = stranded && kc > 0;
+        }
+        std::printf("  GHZ-n on a line of n qubits, n = 3..9: at most %d SWAPs (from the centre alone: %ld at n = 5, some from n = 4 on: %s)\n", most, centre5,
+                    stranded ? "yes" : "no");
+        CHECK(most == 0 && in_order && centre5 == 3 && stranded,
+              "GHZ-n on a line of n qubits needs up to %d SWAPs, in the order of the line: %d; from the centre alone %ld at n = 5, some from n = 4 on: %d", most, int(in_order), centre5,
+              int(stranded));
+    }
+    {   // the search finds what neither the centre placement nor the identity gives
+        const auto D = small_chip(3, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const Circuit C = ghz(5);
+        const auto low = lowered(C);
+        std::vector<int> identity(C.n); std::iota(identity.begin(), identity.end(), 0);
+        const long kc = from_centre(C, G), ki = compile_detail::routed_swaps(low, G, identity);
+        const long full = compile_detail::routed_swaps(low, G, compile_detail::auto_layout(C.n, low, G));
+        std::printf("  GHZ-5 on a 3x3 chip: %ld SWAPs (centre alone %ld, identity %ld)\n", full, kc, ki);
+        CHECK(compile(C, G).n_swaps == full && full == 0 && kc == 1 && ki == 2, "GHZ-5 on a 3x3 chip: %ld SWAPs, centre alone %ld, identity %ld", full, kc, ki);
+        // a circuit that the centre placement routes without a SWAP keeps that placement, although the identity needs none either
+        const auto low3 = lowered(ghz(3));
+        const std::vector<int> identity3{0, 1, 2}, centre3 = compile_detail::greedy_layout(3, low3, G, compile_detail::chip_centre(G));
+        const long kc3 = compile_detail::routed_swaps(low3, G, centre3), ki3 = compile_detail::routed_swaps(low3, G, identity3);
+        CHECK(kc3 == 0 && ki3 == 0 && centre3 != identity3 && compile(ghz(3), G).layout_initial == centre3,
+              "GHZ-3 on a 3x3 chip does not keep the centre placement (%ld SWAPs, identity %ld)", kc3, ki3);
+    }
+    {   // a search cut down to every k-th seed, which is what a very large chip or a very long circuit gets. QFT-6 on a
+        // 2x3 chip: the placements from its six qubits need 12, 17, 12, 10, 13 and 10 SWAPs (qubit 1 is the centre) and
+        // the identity 13, so every second seed (0, 2, 4) gives 12, every third (0, 3) gives 10, and seed 0 alone 12
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const Circuit C = qft(6);
+        const auto low = lowered(C);
+        std::vector<int> identity(C.n); std::iota(identity.begin(), identity.end(), 0);
+        const long kc = from_centre(C, G), ki = compile_detail::routed_swaps(low, G, identity);
+        // the search's measure of a candidate from every qubit: six times 6^2 x 6 for the placement and 256 for each of the
+        // 39 two-qubit gates (15 controlled phases at two, three SWAPs at three) and of the centre placement's 17 SWAPs
+        const double all = compile_detail::layout_candidate_work(C.n, low, G, kc) * G.n;
+        auto cut = [&](double limit) { return compile_detail::routed_swaps(low, G, compile_detail::auto_layout(C.n, low, G, limit)); };
+        const long full = cut(all), second = cut(all / 1.5), third = cut(all / 2.5), one = cut(0);
+        std::printf("  QFT-6 on a 2x3 chip: %ld SWAPs (centre alone %ld, identity %ld); every second seed %ld, every third %ld, one seed %ld\n", full, kc, ki, second, third, one);
+        CHECK(compile(C, G).n_swaps == full && full == 10 && kc == 17 && ki == 13 && all == 87312 && second == 12 && third == 10 && one == 12,
+              "QFT-6 on a 2x3 chip: %ld SWAPs, centre alone %ld, identity %ld, every second seed %ld, every third %ld, one seed %ld; %.0f steps, 87312 expected", full, kc, ki, second,
+              third, one, all);
+        // the placements from qubits 3 and 5 both need 10: the first of them is taken
+        CHECK(compile(C, G).layout_initial == compile_detail::greedy_layout(C.n, low, G, 3), "QFT-6 on a 2x3 chip: not the first of the placements with the fewest SWAPs");
+        // a layout that is asked for is not searched: the centre placement, the default before the search, as a manual one and the identity as "trivial"
+        CompileOptions manual, trivial; manual.layout = "manual"; trivial.layout = "trivial";
+        manual.manual_layout = compile_detail::greedy_layout(C.n, low, G, compile_detail::chip_centre(G));
+        const auto Pm = compile(C, G, manual), Pt = compile(C, G, trivial);
+        CHECK(Pm.n_swaps == kc && Pm.layout_initial == manual.manual_layout && Pt.n_swaps == ki && Pt.layout_initial == identity,
+              "QFT-6 on a 2x3 chip: %d SWAPs with the centre placement as a manual layout (%ld), %d with the trivial one (%ld)", Pm.n_swaps, kc, Pt.n_swaps, ki);
+    }
+    {   // a chip in two pieces, a line of three and a line of four: a circuit that fits one piece compiles. The centre
+        // placement alone and the identity both put it across the gap, where compile() throws, as it still does for a
+        // circuit that fits neither piece.
+        const auto G = graph_of(7, {{0, 1}, {1, 2}, {3, 4}, {4, 5}, {5, 6}});
+        int k4 = -1; bool on_the_four = false; long kc = -2, ki = -2;
+        try {
+            const auto P = compile(ghz(4), G);
+            k4 = P.n_swaps; on_the_four = std::all_of(P.layout_initial.begin(), P.layout_initial.end(), [](int q) { return q >= 3; });
+            kc = from_centre(ghz(4), G); ki = compile_detail::routed_swaps(lowered(ghz(4)), G, {0, 1, 2, 3});
+        } catch (const std::runtime_error&) {}
+        bool threw = false;
+        try { (void)compile(ghz(5), G); } catch (const std::runtime_error&) { threw = true; }
+        CHECK(k4 == 0 && on_the_four && kc == -1 && ki == -1 && threw,
+              "chip in two pieces: GHZ-4 with %d SWAPs (-1: refused), on the line of four: %d; centre alone %ld, identity %ld (-1: not routable); GHZ-5 refused: %d", k4,
+              int(on_the_four), kc, ki, int(threw));
+        // a placement on a piece too small for the circuit does not displace one that routes: three qubits that all interact,
+        // on a line of four with a pair beside it
+        const auto H = graph_of(6, {{0, 1}, {1, 2}, {2, 3}, {4, 5}});
+        Circuit T; T.n = 3; T.cx(0, 1); T.cx(1, 2); T.cx(0, 2); T.measure_all();
+        int k3 = -1;
+        try { k3 = compile(T, H).n_swaps; } catch (const std::runtime_error&) {}
+        CHECK(k3 == 1, "three qubits on a line of four beside a pair: %d SWAPs, 1 expected (-1: refused)", k3);
+    }
+    {   // The work limit thins out the seeds, and on a chip in pieces the ones that are left can all lie where the circuit does
+        // not fit. Then the others are tried up to the first that routes. A star of four qubits (0 to 3) and a line of six,
+        // GHZ-5: the centre is qubit 0, and neither its placement nor the identity can be routed.
+        const auto G = graph_of(10, {{0, 1}, {0, 2}, {0, 3}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}});
+        const auto low = lowered(ghz(5));
+        const double all = compile_detail::layout_candidate_work(5, low, G, -1) * G.n;
+        auto from = [&](int seed) { return compile_detail::greedy_layout(5, low, G, seed); };
+        auto swaps = [&](const std::vector<int>& l2p) { return compile_detail::routed_swaps(low, G, l2p); };
+        const auto best = compile_detail::auto_layout(5, low, G), first = compile_detail::auto_layout(5, low, G, 1.0),
+                   fifth = compile_detail::auto_layout(5, low, G, all / 4.5);
+        CHECK(compile_detail::chip_centre(G) == 0 && swaps(from(0)) == -1 && swaps(from(3)) == -1 && swaps({0, 1, 2, 3, 4}) == -1 && swaps(from(4)) == 3,
+              "star of four and line of six, GHZ-5: centre %d, SWAPs from it %ld, from qubit 3 %ld, from qubit 4 %ld", compile_detail::chip_centre(G), swaps(from(0)),
+              swaps(from(3)), swaps(from(4)));
+        CHECK(swaps(best) == 0 && best == from(7) && first == from(4) && fifth == from(5),
+              "star of four and line of six, GHZ-5: %ld SWAPs from all seeds, %ld with qubit 0 as the only seed, %ld with qubits 0 and 5 (-1: not routable)", swaps(best),
+              swaps(first), swaps(fifth));
+        // where no placement can be routed, the one from the centre is returned and compile() throws
+        bool threw = false;
+        try { (void)compile(ghz(7), G); } catch (const std::runtime_error&) { threw = true; }
+        const auto low7 = lowered(ghz(7));
+        CHECK(threw && compile_detail::auto_layout(7, low7, G, 1.0) == compile_detail::greedy_layout(7, low7, G, 0), "GHZ-7 on a star of four and a line of six: refused %d", int(threw));
+        // the same with the default limit: the 48 odd ones of 96 qubits are a line, 47 even ones another, qubit 94 is alone.
+        // A chain of 48 qubits, run 2,000 times, reaches the limit; every second qubit is a seed, and none of these routes.
+        std::set<std::pair<int, int>> pairs;
+        for (int q = 0; q + 2 < 96; ++q) if (q != 92) pairs.insert({q, q + 2});
+        const auto L = graph_of(96, pairs);
+        Circuit C; C.n = 48;
+        for (int k = 0; k < 2000; ++k) for (int q = 0; q + 1 < C.n; ++q) C.cx(q, q + 1);
+        const auto long_low = lowered(C);
+        const long k = compile_detail::routed_swaps(long_low, L, compile_detail::auto_layout(C.n, long_low, L));
+        const double work = compile_detail::layout_candidate_work(C.n, long_low, L, -1) * L.n;
+        CHECK(work > 2e9 && work < 4e9 && k >= 0, "a chain of 48 on the odd ones of 96 qubits: %ld SWAPs (-1: not routable), work of all seeds %.3g", k, work);
+    }
+    {   // Gates on one qubit change neither the placement nor the SWAP count. The search reads only what interactions() keeps
+        // of a circuit, and that is the same with a thousand of them on every qubit.
+        const auto D = small_chip(2, 3);
+        const auto G = chip_graph(D, analyze(D));
+        const auto Q = qft(6);
+        Circuit padded; padded.n = 6; padded.nclbits = Q.nclbits;
+        for (int k = 0; k < 1000; ++k) for (int q = 0; q < 6; ++q) padded.u(q, gates::RX(0.1 + q));
+        for (const auto& g : Q.gates) { padded.gates.push_back(g); if (g.op != Op::MEASURE) padded.h(g.q[0]); }
+        const auto low = lowered(Q), padded_low = lowered(padded);
+        const auto I = compile_detail::interactions(6, low), J = compile_detail::interactions(6, padded_low);
+        long two = 0; double weight = 0;
+        for (const auto& g : low) two += g.q.size() == 2;
+        for (const double t : I.tot) weight += t;
+        CHECK(padded_low.size() > low.size() + 6000 && I.n2q == two && long(I.pairs.size()) == two && weight == 2.0 * double(two) && J.pairs == I.pairs && J.w == I.w && J.tot == I.tot,
+              "QFT-6 with %zu gates, padded with %zu: the search keeps %zu and %zu pairs, %ld two-qubit gates", low.size(), padded_low.size(), I.pairs.size(), J.pairs.size(), two);
+        const auto P = compile(Q, G), R = compile(padded, G);
+        CHECK(P.n_swaps == 10 && R.n_swaps == 10 && R.layout_initial == P.layout_initial, "QFT-6 on a 2x3 chip: %d SWAPs, padded %d", P.n_swaps, R.n_swaps);
+    }
+    {   // a dead coupler: a fixed coupling without capacitance connects nothing. A line of five with a sixth qubit beside the
+        // middle one, the last coupler of the line dead: in the order of the line GHZ-5 needs no SWAP but a CZ that never
+        // ends. On a 2x3 chip the rest of the capacitance network leaves the pair a stray coupling, a CZ of 2 ms.
+        auto line = small_chip(1, 6), grid = small_chip(2, 3), cut = small_chip(1, 5);
+        for (auto& c : line.couplings) {
+            if (std::min(c.a, c.b) == 4) { c.a = 2; c.b = 5; }
+            if (std::min(c.a, c.b) == 3) c.C_fF = 0;
+        }
+        for (auto& c : grid.couplings) if (std::min(c.a, c.b) == 1 && std::max(c.a, c.b) == 2) c.C_fF = 0;
+        for (auto& c : cut.couplings) if (std::min(c.a, c.b) == 1) c.C_fF = 0;
+        for (const auto& [D, a, b] : {std::tuple{&line, 3, 4}, std::tuple{&grid, 1, 2}}) {
+            const auto R = analyze(*D);
+            const auto G = chip_graph(*D, R);
+            const auto P = compile(ghz(5), G);
+            int across = 0;
+            for (const auto& m : P.moments) for (const auto& g : m.ops) across += g.op == Op::CZ && std::min(g.q[0], g.q[1]) == a && std::max(g.q[0], g.q[1]) == b;
+            CHECK(!G.adjacent(a, b) && G.t_cz_ns.size() + 1 == D->couplings.size() && across == 0 && P.duration_ns < 1000 && R.mean_err_2q < 0.01,
+                  "dead coupler Q%d-Q%d of %zu: %zu connections, GHZ-5 with %d SWAPs in %.4g ns, %d CZ across it; mean e_2q %.2g", a, b, D->couplings.size(), G.t_cz_ns.size(),
+                  P.n_swaps, P.duration_ns, across, R.mean_err_2q);
+        }
+        const auto Rc = analyze(cut);
+        bool threw = false, warned = false;
+        try { (void)compile(ghz(5), chip_graph(cut, Rc)); } catch (const std::runtime_error&) { threw = true; }
+        for (const auto& w : Rc.warnings) warned = warned || w.find("pair Q1-Q2: coupling without capacitance") == 0;
+        CHECK(threw && warned, "a line of five with a dead coupler in the middle: GHZ-5 refused: %d, named in the warnings: %d", int(threw), int(warned));
+    }
+    {   // the default work limit leaves every qubit of the largest preset's lattice as a seed: a GHZ state across the 97
+        // qubits of a distance-7 patch
+        const auto S = rotated_surface_code(7);
+        std::set<std::pair<int, int>> pairs;
+        for (const auto& st : S.stabs) for (int k : st.support) { const int q = S.data[std::size_t(k)].qubit; pairs.insert({std::min(st.qubit, q), std::max(st.qubit, q)}); }
+        const auto G = graph_of(S.n_qubits(), pairs);
+        const long kc = from_centre(ghz(G.n), G); const int k = compile(ghz(G.n), G).n_swaps;
+        std::printf("  GHZ-%d on a distance-7 patch: %d SWAPs (centre alone %ld)\n", G.n, k, kc);
+        CHECK(G.n == 97 && k == 11 && kc == 19, "GHZ-%d on a distance-7 patch: %d SWAPs, centre alone %ld", G.n, k, kc);
     }
 }
 
@@ -740,6 +949,47 @@ static void test_xeb() {
         }
         std::printf("  %2d cycles (avg of %d circuits): state fidelity %.4f   normalised XEB %.4f\n", cycles, inst, F, X);
     }
+    // (c) the most likely outcome run() names. Of equally likely ones it is the first as a bit string, whatever the hash map
+    // of the ideal distribution lists first; one that is more likely by more than one part in 1e9 is named.
+    {
+        RunOptions o; o.trajectories = 20; o.shots_per_traj = 50;
+        Circuit H3; H3.n = 3; for (int q = 0; q < 3; ++q) H3.h(q);
+        Circuit bells; bells.n = 4; for (int q : {0, 2}) { bells.h(q); bells.cx(q, q + 1); }
+        Circuit above; above.n = 1; above.u(0, gates::RY(PI / 2 + 1e-6));   // P(1) - P(0) = 1e-6
+        Circuit within; within.n = 1; within.u(0, gates::RY(PI / 2 + 1e-10));
+        Circuit one; one.n = 2; one.u(1, gates::X());
+        for (Circuit* C : {&H3, &bells, &above, &within, &one}) C->measure_all();
+        const std::vector<std::pair<Circuit, std::string>> cases = {{ghz(2), "00"}, {ghz(3), "000"}, {ghz(4), "0000"}, {ghz(5), "00000"}, {H3, "000"}, {bells, "0000"},
+                                                                   {above, "1"}, {within, "0"}, {one, "10"}};
+        std::string wrong;
+        for (const auto& [C, expected] : cases) {
+            const auto r = run(compile(C, G), nm, o);
+            const auto it = r.counts.find(expected);
+            const double seen = it == r.counts.end() ? 0.0 : double(it->second) / double(r.shots);
+            if (r.ideal_top != expected || r.p_ideal_top != seen || r.shots != 1000) wrong += " " + r.ideal_top + " for " + expected;
+        }
+        CHECK(wrong.empty(), "named as the most likely outcome:%s", wrong.c_str());
+    }
+#ifdef _OPENMP
+    // (d) the counts do not depend on the number of threads, also with more than 64. run() used to keep them in 64 maps, and
+    // two threads that shared one lost shots, crashed or hung in about one run of six on four cores. Left out where the
+    // caller asks for one thread (OMP_NUM_THREADS=1), as the coverage job does because its counters slow many threads down.
+    if (const int threads = omp_get_max_threads(); threads > 1) {
+        const auto P = compile(ghz(5), G);
+        RunOptions o; o.trajectories = 200; o.shots_per_traj = 8000;
+        omp_set_num_threads(1);
+        const auto one = run(P, nm, o);
+        omp_set_num_threads(160);
+        int differ = 0; long fewest = one.shots;
+        for (int k = 0; k < 20; ++k) {
+            const auto many = run(P, nm, o);
+            differ += many.counts != one.counts || many.shots != one.shots || many.xeb != one.xeb || many.fidelity != one.fidelity;
+            fewest = std::min(fewest, many.shots);
+        }
+        omp_set_num_threads(threads);
+        CHECK(one.shots == 1600000 && differ == 0, "160 threads: %d of 20 runs differ from the run with one thread, %ld to %ld shots", differ, fewest, one.shots);
+    }
+#endif
 }
 
 static void test_dynamic_circuits() {

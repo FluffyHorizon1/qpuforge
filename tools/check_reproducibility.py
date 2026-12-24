@@ -11,9 +11,10 @@ Run from the repository root. B is a built tree (Release, any compiler, any OMP_
 after masking only what is measured rather than computed:
   * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, `decode_ns_per_shot`, and the provenance block except its seeds
            and CZ model version.
-  * text:  the "review complete in N s" line and decode-time figures (in `surgery_study.txt` also the decode_us column of
-           section 4, its decode-time ratio and the runtime line); lines are compared as a sorted multiset because one
-           banner line is written on stderr and its position relative to stdout varies with buffering.
+  * text:  the "review complete in N s" line, the last line of `qpuforge run`, "(N s)", and decode-time figures (in
+           `surgery_study.txt` also the decode_us column of section 4, its decode-time ratio and the runtime line); lines are
+           compared as a sorted multiset because one banner line is written on stderr and its position relative to stdout
+           varies with buffering.
   * GDS:   the BGNLIB / BGNSTR date fields (set from SOURCE_DATE_EPOCH or the clock), nothing else.
 Everything else must match byte for byte. Exit status 1 on any mismatch; a sha256 of the masked content is printed for
 both sides so a log shows exactly what was compared.
@@ -63,6 +64,7 @@ def norm_text(data):
     lines = []
     for ln in data.decode('utf-8', 'replace').splitlines():
         ln = re.sub(r'review complete in \d+ s', 'review complete in N s', ln)
+        ln = re.sub(r'^  \(\d+\.\d\d s\)$', '  (N s)', ln)   # the time of a `qpuforge run`
         # --out DIR rewrites "-> designs/.../file" to "-> /tmp/.../file"; compare basenames only.
         ln = re.sub(r'-> \S+', lambda m: '-> ' + os.path.basename(m.group(0)[3:]), ln)
         if 'decode' in ln:
@@ -231,6 +233,12 @@ def regen(root, build, tier):
                             os.path.join(work, 'results/design_study.csv'), 'exact')
         ok &= compare_files('results/design_study.txt', os.path.join(root, 'results/design_study.txt'),
                             os.path.join(work, 'design_study.txt'), 'exact')
+        #    Two runs of the command-line tool, well under a second each: GHZ-5 on a 3x3 chip, compiled with the default layout.
+        for chip in ('tunable', 'fixed'):
+            name = f'run_ghz5_{chip}.txt'
+            with open(os.path.join(tmp, name), 'wb') as out:
+                ok &= run([os.path.join(build, 'qpuforge'), 'run', f'examples/af9_{chip}.json', 'examples/ghz5.qasm', '--traj', '400', '--shots', '25', '--top', '4'], root, out=out)
+            ok &= compare_files('results/' + name, os.path.join(root, 'results', name), os.path.join(tmp, name))
         # 2. GDSII from the committed design + cell files (documented command in results/PROVENANCE.md). Only AF-17 is cheap enough
         #    for this tier; BF49.gds and GF97.gds are rewritten by the review programs and checked in the full tier.
         for g in pol['gds']:

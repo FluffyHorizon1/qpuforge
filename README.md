@@ -256,11 +256,11 @@ status: 0 done, 1 usage error, 2 error while running (also `gds`: layout not DRC
   scheme's failures by more than 30%, and the flag alone (without DQLR) leaves every shot unchanged.
 * Operation counters: counted and plain decoding agree on 3,000 syndromes, the pre-decoder's corrections clear every
   syndrome, and the profile runner fails on exactly the shots on which `run_memory_frame` fails.
-* Leakage prior (d = 3 test chip, leakage as the only noise): the first-order excitation model is within 2.5% of the
-  sampler's detection events in nine leakage configurations. The prior's total on the edges agrees with a direct count
-  of single excitations within 2%, and within 5% when readouts that stay silent are taken into account. With derived
-  weights, heralds that carry no information change no decoding. At d = 5 with leaking data qubits the prior lowers the
-  failures by more than four paired standard errors. (The counts this group prints are not in
+* Leakage prior (d = 3 test chip): with leakage as the only noise the first-order excitation model is within 2.5% of
+  the sampler's detection events in nine leakage configurations. The prior's total on the edges agrees with a direct
+  count of single excitations within 2%, and within 5% when readouts that stay silent are taken into account. With
+  derived weights, heralds that carry no information change no decoding. At d = 5 with leaking data qubits the prior
+  lowers the failures by more than four paired standard errors. (The counts this group prints are not in
   `results/test_output.txt`, which predates it.)
 * Impact veto: impacts without excess noise leave every shot unchanged; a calibrated threshold holds its false-veto
   rate on fresh data; the veto catches 69% of chip-wide impacts at d = 5 and removes most of their excess error.

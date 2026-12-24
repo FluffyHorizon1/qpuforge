@@ -19,8 +19,8 @@ In short: at ten times Gamma-1's leakage and with exact matching the prior lower
 2.6% and 5.3% at d = 3, 5 and 7, and at d = 5 by 15.2% when the data qubits leak and only the reset removes leakage, so
 that it lasts for rounds. On top of derived herald weights the figures are 2.8%, not resolved, 4.3% and 10.5%. At the
 chip's own leakage no change is resolved at d = 3 and 5; d = 7 was not decoded with the prior there, because its
-failures are too few. Where leakage lasts, the form of the model is the likely limit: independent edges cannot hold that
-the faults of one leakage excitation come together.
+failures are too few. One limit is the form of the model: independent edges cannot hold that the faults of one leakage
+excitation come together. What that costs in failures is not measured.
 
 ## What is added
 
@@ -76,10 +76,10 @@ not π_c q. A herald that says nothing (f = r) then changes nothing, which the t
 **Which one to use.** `qpuforge qec --leak-prior` puts the blind prior into the runs with and without heralds and into
 the impact veto; the burst profile and the state-vector check are decoded without it. On Gamma-1, with all shots of a
 case counted, the herald-aware prior is nowhere better on a resolved difference and in two of the four repeated cases
-worse, and with the blind one the same model serves the runs with and without heralds. With stronger measure-qubit
-leakage the order can be the other way round (see Limits). The herald-aware prior is in the library. Its weights are
-only right for a decoder that uses heralds of that fidelity and false rate; every function that decodes with the setup's
-own model refuses it otherwise.
+worse, and with the blind one the same model serves the runs with and without heralds. On another chip the order can be
+the other way round (see Limits). The herald-aware prior is in the library. Its weights are only right for a decoder
+that uses heralds of that fidelity and false rate; every function that decodes with the setup's own model refuses it
+otherwise.
 
 ## What an edge model cannot hold
 
@@ -137,8 +137,8 @@ are taken not to overlap.
   heralds with a streaming decoder that was built before the prior, or whose edges carry other logical bits;
 - decoding at d = 5 (10 rounds, CZ leakage 2e-3, 20,000 shots, the same syndromes), with exact matching and with
   union-find. With data-qubit leakage the blind prior lowers the failures by more than four paired errors, and on top of
-  derived herald weights by more than three (the herald-aware prior by more than two). With measure-qubit leakage the
-  check only bounds the cost, no prior may cost three paired errors; it does not show that there is none (see Limits);
+  derived herald weights by more than three (the herald-aware prior by more than two). With measure-qubit leakage
+  neither prior costs as much as three paired errors; a smaller cost is not excluded (see Limits);
 - one streaming window over the whole shot gives the batch union-find count on the model with the prior.
 
 The counts the group prints are not in `results/test_output.txt`, which predates it. The thread-count determinism digest
@@ -289,7 +289,7 @@ level. In the first set alone it was ahead at d = 5 (−16 ± 7.1); the repeat w
 that (+24 ± 19.6). At d = 3 three quarters of the difference is again in shots without leakage. For leaking data qubits
 the next section points to a likely reason: the right probability for each edge is not the best one for a decoder that
 takes the edges to be independent. For Gamma-1 as designed it gives none: there the strength of the prior hardly matters
-(d = 5, no heralds). This is a result for these points, not a general ranking (see Limits).
+between ×3 and ×30 (d = 5, no heralds). This is a result for these points, not a general ranking (see Limits).
 
 ### The strength of the prior
 
@@ -332,14 +332,15 @@ single difference of two to three standard errors in the tables of sections 2 an
   is no flip if earlier faults have already turned that stabiliser's value. The longer the memory, the more often that
   is so, and the prior is then too high for these edges. `leakage_defects` has the effect, an edge probability cannot.
   Derived herald weights share this limit.
-- **Which prior is better depends on the chip.** The study compares the two on Gamma-1 only, where the herald-aware one
-  is not better. With stronger measure-qubit leakage and derived herald weights it is the other way round in trial runs
-  that are not part of the committed study (the d = 5 test chip of `leak_prior`, 2e-3 per CZ): the blind prior gives
-  slightly more failures there than no prior, and the herald-aware one fewer than the blind one. `--leak-prior` applies
-  the blind prior in every case.
-- **Derived herald weights only.** The fixed factors, the default of `--herald`, do not take ρ_c out: they multiply
-  weights that the prior has already lowered. `qpuforge qec --herald --leak-prior` decodes this way; the study has no
-  run with it.
+- **Which prior is better depends on the chip and its leakage.** The study compares the two on Gamma-1 only, where the
+  herald-aware one is not better. In trial runs that are not part of the committed study it is the other way round on
+  the d = 5 test chip of `leak_prior` with derived herald weights and a measure-qubit leakage of 2e-3 per CZ: the blind
+  prior gives slightly more failures than no prior, and the herald-aware one fewer than the blind one. At a quarter of
+  that leakage, and on Gamma-1 at ×40, such runs resolve no difference between the two. What decides the order is open.
+  `--leak-prior` applies the blind prior in every case.
+- **The fixed herald factors are not adapted to the prior.** They are the default of `--herald` and multiply weights
+  that the prior has already lowered, so ρ_c stays in. `qpuforge qec --herald --leak-prior` decodes this way; the study
+  has no run with it.
 - **The repeat (section 4) and the strength test (section 5) use exact matching.** With union-find there is one set of
   shots per point, and on Gamma-1 as designed it resolves no gain at d = 5 and 7.
 - **Weights are only lowered by heralds.** After a nearly certain herald an edge is applied and keeps the complement of

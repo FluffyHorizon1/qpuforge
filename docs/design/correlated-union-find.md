@@ -362,9 +362,10 @@ Test group `correlated_uf` (label `qec`), `surgery_joint`, and the thread-count 
   defects and whose masks give the prediction. On every fourth shot with hints the decode is repeated on a decoder
   rebuilt with the hinted probabilities and decoded plainly, with the same prediction and correction; shots with an
   erasure among the hints are left out, since no probability below one half expresses one.
-- **Controls.** With empty tables the decoder is plain union-find. With the other-type defects of the shot before, it
-  is worse than with its own by more than three standard errors. Against one pass on 40,000 shots it is better by more
-  than three.
+- **Controls.** With empty tables the decoder is plain union-find. With unfiltered hints it is, shot by shot, the
+  decoder of `results/surgery_study.txt`: `decode_scaled` on every pair of the rows, in whatever order they come. With
+  the other-type defects of the shot before, it is worse than with its own by more than three standard errors. Against
+  one pass on 40,000 shots it is better by more than three.
 - **Sweeps and counts.** The single-fault and fault-pair sweeps against a recount, the pair sweep and its estimate per
   shot against exact shares from every ordered pair of a seven-mechanism model, with and without two mechanisms that
   exclude each other, and both on a list with mechanisms that they have to leave out. The numbers of the noise channels

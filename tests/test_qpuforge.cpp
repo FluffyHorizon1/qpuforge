@@ -5309,6 +5309,34 @@ static void test_correlated_uf() {
             CHECK(throws([&] { run_correlated_profile(M, 10, 1, models, three); }) && run_correlated_profile(M, 0, 1, models).shots == 0 && run_correlated_profile(M, 0, 1, models).plain_cycles[0].empty(),
                   "run_correlated_profile accepted an odd number of passes, or counted shots it was not given");
         }
+        // unfiltered hints are the decoder of results/surgery_study.txt, shot by shot and with either second pass: every pair
+        // in the rows that the first correction names goes to decode_scaled. The rows are sorted likeliest first; in the order
+        // of the joint edges, as they were, they give the same
+        {
+            auto by_edge = M.correlated;
+            for (auto& row : by_edge) std::sort(row.begin(), row.end());
+            SurgeryShot shot(M);
+            UFScratch first;
+            DecodeScratch plain[2];
+            CorrelatedScratch two_pass[2];
+            long apart = 0, hinted = 0, reordered = 0;
+            for (std::size_t o = 0; o < by_edge.size(); ++o) reordered += by_edge[o] != M.correlated[o];
+            for (long s = 0; s < 6000; ++s) {
+                shot.sample(17, s);
+                std::vector<std::pair<int, double>> scaled;
+                if (!shot.other.empty()) {
+                    M.other_uf->decode(shot.other, first);
+                    for (int o : first.correction) scaled.insert(scaled.end(), by_edge[std::size_t(o)].begin(), by_edge[std::size_t(o)].end());
+                }
+                hinted += !scaled.empty();
+                for (int k = 0; k < 2; ++k) {
+                    const DecodeMethod second = k == 0 ? U : X;
+                    apart += decode_correlated(M, shot.fired, shot.other, two_pass[k], second, unfiltered) != unsigned(M.joint->decode_scaled(shot.fired, scaled, plain[k], second));
+                }
+            }
+            CHECK(apart == 0 && hinted > 1000 && reordered > 10, "memory d=3: unfiltered hints differ from decode_scaled with every pair of the rows in %ld of 12000 decodes (%ld shots with hints, "
+                  "%ld rows in another order)", apart, hinted, reordered);
+        }
         // the gain is in the correlation: with the other-type defects of the shot before, two passes do worse than with
         // their own by more than three standard errors; with their own they beat plain union-find by as much, and the
         // rules beat unfiltered hints

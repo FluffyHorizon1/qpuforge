@@ -87,15 +87,24 @@ static const UsageBlock kUsageCommands[] = {
     {"surgery",
      "  qpuforge surgery [--op zz|xx|cnot] [--d 3,5] [--input 00|01|++|+-|..] [--readout Z|X] [--chip beta1|alpha1_v11]\n"
      "                [--shots N] [--seed S] [--merge-rounds R] [--pre R] [--post R] [--samples N] [--cache file]\n"
-     "                [--gap G] [--decoder separate|joint|uf|joint-uf|correlated|all]\n"
+     "                [--gap G] [--shift S | --bus DEPTH] [--decoder separate|joint|uf|joint-uf|correlated|correlated-uf|all]\n"
+     "                [--hints filtered|unfiltered]\n"
      "                (--readout: cnot only; --pre 0 merges from the first round; --merge-rounds 0 = d rounds;\n"
-     "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches)\n"
+     "                 --gap: length of the routing strip between the patches, odd, 1 = adjacent patches;\n"
+     "                 --shift (zz, xx): patch B moved sideways by S (even) so that the route bends twice, through a\n"
+     "                 band --gap deep (>= 3); --bus (zz, xx): the patches side by side (zz) or stacked (xx), --gap\n"
+     "                 apart, merged through a bus DEPTH deep (>= 3) along them)\n"
      "                lattice surgery: logical ZZ / XX measurement between two patches or the three-patch CNOT;\n"
      "                noiseless tableau check of detectors and observables, then logical error per operation\n"
      "                (Pauli-frame Monte Carlo); --shots 0 runs the check only\n"
      "                --decoder: separate = one exact matching per observable (default); joint = one matching for all\n"
-     "                observables; uf, joint-uf = union-find; correlated = two passes using both detector types;\n"
-     "                all = every decoder on the same shots, with decode times\n"},
+     "                observables; uf, joint-uf = union-find; correlated = two passes using both detector types\n"
+     "                (union-find, then matching); correlated-uf = the same two passes, both union-find;\n"
+     "                all = every decoder on the same shots, with decode times\n"
+     "                --hints (two-pass decoders): which of the edges named by an edge of the first correction are made\n"
+     "                cheaper. filtered (default) = those with a fired detector at an end (all, where none has one), never\n"
+     "                two of them into the boundary or into one detector that did not fire, weighed against each other;\n"
+     "                unfiltered = every named edge, each on its own, as in results/surgery_study.txt\n"},
     {"materials",
      "  qpuforge materials apply <chip.json> <sidecar.json> --out <new-chip.json> [--loss-tangent]\n"
      "                writes a copy of the chip with the sidecar's accepted values and a materials_source block\n"
@@ -467,6 +476,10 @@ static Circuit make_circuit(const CircuitSpec& spec, const ChipDesign& D, const 
     native_layout = false;
     if (spec.kind.empty()) return load_qasm(spec.file);
     const int n = spec.n;
+    // one that cannot fit is refused before it is built (compile() would refuse it after)
+    const long long need = spec.kind == "xeb" ? 0 : (long long)n + (spec.kind == "bv");
+    if (need > (long long)D.qubits.size())
+        throw std::runtime_error("circuit needs " + std::to_string(need) + " qubits, chip has " + std::to_string(D.qubits.size()));
     if (spec.kind == "ghz") return ghz(n);
     if (spec.kind == "qft") return qft(n);
     if (spec.kind == "bv") {   // fixed pseudo-random secret, never all-zero
@@ -652,9 +665,12 @@ static int cmd_run(const Args& a) {
                 r.depth, r.duration_ns, r.n_cz, r.n_pulses, P.n_virtual_rz, r.n_swaps, r.n_sim);
     std::printf("  layout (logical->physical):");
     for (std::size_t l = 0; l < P.layout_initial.size(); ++l) std::printf(" %zu->Q%d", l, D.qubits[P.layout_initial[l]].id);
-    std::printf("\n  state fidelity  %.4f +- %.4f   (%d trajectories)\n", r.fidelity, r.fidelity_sem, o.trajectories);
-    if (r.shots) {
-        if (std::abs(r.xeb_ideal) > 0.05) {
+    if (r.dynamic) std::printf("\n  no state fidelity: the circuit resets a qubit or uses one again after its measurement\n");
+    else std::printf("\n  state fidelity  %.4f +- %.4f   (%d trajectories)\n", r.fidelity, r.fidelity_sem, o.trajectories);
+    if (r.shots && r.nclbits > 0) {
+        if (r.dynamic) {
+            std::printf("  %ld shots, one per trajectory\n", r.shots);
+        } else if (std::abs(r.xeb_ideal) > 0.05) {
             std::printf("  P(ideal most-likely outcome %s) = %.4f over %ld shots\n", r.ideal_top.c_str(), r.p_ideal_top, r.shots);
             std::printf("  linear XEB %.4f (normalised %.4f; ideal-circuit value %.3f)\n", r.xeb, r.xeb_norm, r.xeb_ideal);
         } else {
@@ -680,6 +696,7 @@ static int cmd_budget(const Args& a) {
     const auto C = make_circuit(spec, D, R, native);
     CompileOptions co; if (native) co.layout = "trivial";
     const auto P = compile(C, G, co);
+    if (P.dynamic) throw std::runtime_error("budget: no state fidelity to split up: the circuit resets a qubit or uses one again after its measurement");
     auto o = run_opts(a); o.shots_per_traj = 0;
     const auto base = noise_model(D, R);
     const auto all = run(P, base, o);
@@ -1092,6 +1109,11 @@ static int cmd_surgery(const Args& a) {
     rr.post = int(a.integer("--post", 1));
     const int gap = int(a.integer("--gap", 1));
     if (gap % 2 == 0) throw UsageError("--gap expects an odd strip length from 1 to 15, got " + std::to_string(gap));   // 1..15: the option table
+    const int shift = int(a.integer("--shift", 0)), bus = int(a.integer("--bus", 0));
+    if (shift % 2) throw UsageError("--shift expects an even shift from 0 to 30, got " + std::to_string(shift));        // 0..30: the option table
+    if (bus == 1 || bus == 2) throw UsageError("--bus expects a depth from 3 to 15 (0: none), got " + std::to_string(bus));
+    if (shift && bus) throw UsageError("--shift and --bus exclude each other");
+    if (op == "cnot" && (shift || bus)) throw UsageError("--shift and --bus apply to --op zz and xx only");
     const std::string dsel = a.text("--decoder", "separate");   // checked
     std::vector<SurgeryDecoder> modes;
     if (dsel == "separate" || dsel == "all") modes.push_back(SurgeryDecoder::Separate);
@@ -1099,11 +1121,16 @@ static int cmd_surgery(const Args& a) {
     if (dsel == "uf" || dsel == "all") modes.push_back(SurgeryDecoder::SeparateUF);
     if (dsel == "joint-uf" || dsel == "all") modes.push_back(SurgeryDecoder::JointUF);
     if (dsel == "correlated" || dsel == "all") modes.push_back(SurgeryDecoder::Correlated);
-    const bool correlated = dsel == "correlated" || dsel == "all";
+    if (dsel == "correlated-uf" || dsel == "all") modes.push_back(SurgeryDecoder::CorrelatedUF);
+    const bool correlated = dsel == "correlated" || dsel == "correlated-uf" || dsel == "all";   // the two-pass decoders need their tables
+    const std::string hsel = a.text("--hints");           // filtered or unfiltered (checked)
+    if (!hsel.empty() && !correlated)
+        throw UsageError("--hints applies to the two-pass decoders only (--decoder correlated, correlated-uf or all)");
+    const CorrelatedOptions copt = hsel == "unfiltered" ? CorrelatedOptions::unfiltered() : CorrelatedOptions{};
     // the inputs and the readout basis: a combination the protocol cannot run is a usage error, before any file is read
     // (the library checks them when it builds the experiment; the smallest distance is enough, the rules do not depend on it)
     try {
-        (void)surgery_experiment(op, 3, input, ro.empty() ? char(0) : ro[0], rr, gap);
+        (void)surgery_experiment(op, 3, input, ro.empty() ? char(0) : ro[0], rr, gap, shift, bus);
     } catch (const std::exception& e) {
         std::string msg = e.what();
         if (msg.rfind("surgery: ", 0) == 0) msg = msg.substr(9);
@@ -1111,7 +1138,7 @@ static int cmd_surgery(const Args& a) {
     }
     int bad = 0;
     for (int d : ds) {
-        const auto E = surgery_experiment(op, d, input, ro.empty() ? char(0) : ro[0], rr, gap);
+        const auto E = surgery_experiment(op, d, input, ro.empty() ? char(0) : ro[0], rr, gap, shift, bus);
         const auto c = check_surgery_noiseless(E, samples, seed);
         int nz = 0; for (char t : E.detector_type) nz += t == 'Z';
         std::printf("\n%s: %d qubits, %d rounds (", E.sched.name.c_str(), E.circuit.n, E.total_rounds);
@@ -1129,7 +1156,7 @@ static int cmd_surgery(const Args& a) {
         if (D.coupler.physical) calibrate_chip_cz(D, R, false, a.text("--cache"));
         const auto nm = noise_model(D, R);
         const auto M = prepare_surgery(D, R, nm, E, basis, correlated);
-        const auto rs = run_surgery_decoders(M, shots, seed, modes);
+        const auto rs = run_surgery_decoders(M, shots, seed, modes, -1, copt);
         const auto& r = rs[0];
         std::printf("  %s, Pauli-frame Monte Carlo, %ld shots, %c-type detectors (%d), duration %.2f us\n", D.name.c_str(), shots, basis, r.n_detectors, r.total_ns / 1e3);
         if (M.timing.joining > 0)
@@ -1139,8 +1166,11 @@ static int cmd_surgery(const Args& a) {
                     r.detection_rate, r.mean_defects, r.max_defects, M.n_faults, r.hyperedge_faults, r.hyperedge_p, r.undetectable_logical);
         if (dsel != "separate" && dsel != "uf")
             std::printf("    joint graph: %zu edges, %d with mechanisms of different observable masks (minority p %.1e)\n", M.jdem.edges.size(), M.jdem.mixed_edges, M.jdem.minority_p);
-        if (correlated)
-            std::printf("    correlated decoding: %zu detectors of the other type, %d correlated edge pairs\n", M.other_detectors.size(), M.correlated_pairs);
+        if (correlated) {   // the hints that the run's two-pass decoders report, not the ones asked for
+            const CorrelatedOptions& used = std::find_if(rs.begin(), rs.end(), [](const SurgeryResult& q) { return surgery_decoder_two_pass(q.decoder); })->correlated;
+            std::printf("    correlated decoding: %zu detectors of the other type, %d correlated edge pairs; hints %s\n", M.other_detectors.size(),
+                        correlation_pairs(used.weights == HintWeights::Relative ? M.correlated_relative : M.correlated), used.every_hint() ? "unfiltered" : "filtered");
+        }
         for (const auto& q : rs) {
             std::printf("    decoder: %s (%.2f us per shot)\n", surgery_decoder_name(q.decoder), q.decode_ns / 1e3);
             for (std::size_t k = 0; k < q.names.size(); ++k)
@@ -1209,7 +1239,9 @@ static const std::vector<Command>& commands() {
           choice("--chip", "beta1|alpha1_v11"), integer("--shots", 0, 1000000000L),
           seed("--seed", std::numeric_limits<std::uint64_t>::max()), integer("--merge-rounds", 0, 1000),
           integer("--pre", 0, 1000), integer("--post", 1, 1000), integer("--samples", 1, 1000), text("--cache"),
-          integer("--gap", 1, 15), choice("--decoder", "separate|joint|uf|joint-uf|correlated|all")}},
+          integer("--gap", 1, 15), integer("--shift", 0, 30), integer("--bus", 0, 15),
+          choice("--decoder", "separate|joint|uf|joint-uf|correlated|correlated-uf|all"),
+          choice("--hints", "filtered|unfiltered")}},
     };
     return table;
 }

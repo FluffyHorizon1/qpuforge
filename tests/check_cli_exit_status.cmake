@@ -35,6 +35,14 @@ expect_status(2 run "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/h_two_operands.qas
 expect_status(0 synth-chip "${CHIP}" "${OUT}" --seed 1 --shots 200 --rounds 2,4,6 --z-only --hidden-dephasing-us 8)
 expect_status(3 hwgate "${CHIP}" "${OUT}" --shots 200)
 
+# circuits without a state fidelity
+expect_status(2 run "${CHIP}" qft:30000)            # wider than the chip, refused before it is built
+expect_status(0 run "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/reuse_qubit.qasm" --traj 20)      # measures before its end: outcomes only
+expect_status(2 budget "${CHIP}" "${CMAKE_CURRENT_LIST_DIR}/data/reuse_qubit.qasm" --traj 20)   # ... and no fidelity to split up
+expect_status(0 new "${OUT}.line2.json" --line 2 --arch tunable)
+expect_status(0 run "${OUT}.line2.json" xeb:3 --traj 2)     # the 3 is the number of cycles, not of qubits
+file(REMOVE "${OUT}.line2.json")
+
 # qec: options that need another option
 expect_status(1 qec "${MISSING}" --veto)
 foreach(o --burst-rate --burst-tau-ms --burst-t1-us --burst-tphi-us)
@@ -108,6 +116,9 @@ expect_status(1 surgery --gap 2)                     # the strip length is odd
 expect_status(1 surgery --gap 0)
 expect_status(1 surgery --gap 17)
 expect_status(1 surgery --decoder exact)             # qec's decoder names are not surgery's
+expect_status(1 surgery --hints unfiltered --shots 0)                      # the hints belong to the two-pass decoders
+expect_status(1 surgery --decoder correlated-uf --hints none --shots 0)    # filtered or unfiltered
+expect_status(0 surgery --op zz --d 3 --decoder correlated-uf --hints filtered --shots 0 --samples 1)   # the default, named
 # analyze: the materials options
 expect_status(1 analyze "${MISSING}" --loss-tangent)
 expect_status(1 analyze "${MISSING}" --materials "")

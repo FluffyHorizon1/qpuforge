@@ -309,6 +309,9 @@ struct UFCostModel {
     double clock_mhz{250};
     long empty{1}, cleared{2}, fixed{0};
     long per[UFOpCounts::kFields]{};
+    // the hint transfer between two passes of correlated decoding (docs/design/correlated-union-find.md): cycles per
+    // transfer, per read of a table row, per (edge, factor) pair in the rows read, and per pair that the rules let through
+    long hint_fixed{0}, hint_row{0}, hint_pair{0}, hint_kept{0};
     // The two designs of the note. Both: 250 MHz; a window without defects is one cycle (an OR over the syndrome
     // register); the pre-decoder is combinational over the window and costs two cycles when it clears it.
     //   serial_bram      one operation at a time on block-RAM tables (vertex table, edge table; true dual port, one read
@@ -325,16 +328,31 @@ struct UFCostModel {
     //                    edges found (1). A union is 2 cycles: the absorbed root is broadcast and every vertex cell
     //                    compares and rewrites its root, so roots stay flat and a find is a register read (0). Loading
     //                    and committing act on all cells at once (4 fixed). Peeling stays serial: 1 per step.
+    // The hint transfer of correlated decoding (hint_cycles), on the same two designs. The correlation table is a
+    // read-only memory with a row per edge of the first graph. A row's pairs are stored likeliest first, each with the
+    // two ends of the edge it names, so the order that the exclusive rule needs is fixed when the table is built. A pair
+    // is let through or refused as it is read, from the syndrome bits and marks of its two ends. The one decision that
+    // needs the whole row is the fallback of HintSupport::Group (no edge of the row has a fired end, so all pass): such
+    // a row is read a second time with the support test off, and its row and pairs are charged twice. The table is a
+    // memory in both designs, read through the note's 4-stage pipeline, which each transfer fills once: 4 per transfer.
+    //   serial_bram      per row read 1 (the address of its pairs); per pair 2 (the vertex records of its two ends, one
+    //                    read of the vertex table per cycle; the pair itself streams from its own memory); per pair let
+    //                    through 2 (the marks of its two ends written, one write per cycle, while the edge's length is
+    //                    read, compared and written). Marks are forwarded to the pairs behind in the pipeline.
+    //   parallel_growth  per row read 1; per pair 1 (syndrome bits and marks are registers, and the edge cell compares and
+    //                    loads its length in the same cycle); nothing more per pair let through.
     static UFCostModel serial_bram() {
         UFCostModel m; m.name = "serial, block RAM"; m.fixed = 12;
         const long per[UFOpCounts::kFields] = {1, 8, 1, 2, 1, 2, 2, 1, 1, 0, 0};
         for (int i = 0; i < UFOpCounts::kFields; ++i) m.per[i] = per[i];
+        m.hint_fixed = 4; m.hint_row = 1; m.hint_pair = 2; m.hint_kept = 2;
         return m;
     }
     static UFCostModel parallel_growth() {
         UFCostModel m; m.name = "parallel growth"; m.fixed = 4;
         const long per[UFOpCounts::kFields] = {0, 5, 0, 0, 0, 0, 2, 1, 0, 0, 0};
         for (int i = 0; i < UFOpCounts::kFields; ++i) m.per[i] = per[i];
+        m.hint_fixed = 4; m.hint_row = 1; m.hint_pair = 1; m.hint_kept = 0;
         return m;
     }
     long cycles(const UFOpCounts& c, int cleared_state) const {
@@ -344,6 +362,8 @@ struct UFCostModel {
         for (int i = 0; i < UFOpCounts::kFields; ++i) n += per[i] * c.get(i);
         return n;
     }
+    // transfers, rows read (one read twice counts twice), pairs in them, pairs let through by the rules
+    long hint_cycles(long transfers, long rows, long pairs, long kept) const { return hint_fixed * transfers + hint_row * rows + hint_pair * pairs + hint_kept * kept; }
 };
 
 // Decode windows on several identical decoder units: a non-preemptive list schedule

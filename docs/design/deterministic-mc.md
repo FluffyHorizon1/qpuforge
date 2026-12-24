@@ -99,8 +99,8 @@ Per-shot seeding fixes the sample. The summation must also be order-independent:
 - **Kahan summation** is not needed for determinism, because fixed order is enough. For accuracy, 1e5 to 1e6
   positive terms summed naively in blocks carry a relative error of about 1e-13, many orders below the Monte Carlo
   standard error. Kahan can be added to the final block-order sum at no measurable cost if a future tally needs it.
-- **Emulator XEB:** per-trajectory partial sums, added in trajectory order. Shot counts are integers, and the
-  per-thread count maps (integers) are left as they are.
+- **Emulator XEB:** per-trajectory partial sums, added in trajectory order. Shot counts are integers: each
+  trajectory counts its own shots, and the counts are added under a lock.
 
 Other parallel loops were audited and already deterministic:
 

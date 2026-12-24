@@ -29,8 +29,8 @@ the same device path.
 - Heralds (`FrameRunOptions::herald`): one draw from the shot's stream after each measure-qubit measurement, as on the
   host. The device returns, per shot, one flag per classical bit and the count of heralds whose qubit was leaked; the
   host rebuilds the heralded list in program order (the order `sample_shot` appends it in, which the decoder's weight
-  rules see). A program that measures a classical bit twice would need more than a flag and samples on the CPU (none
-  of the current builders does).
+  rules see). `build_frame_program` gives every measurement a classical bit of its own. A frame program built by hand
+  that measures a bit twice would need more than a flag and samples on the CPU.
 - Impact injection (`FrameRunOptions::impact`): the impact's draws come from a second per-shot generator
   (`impact_shot_seed`) and its channel probabilities need `exp` of shot-dependent arguments. The host draws each shot's
   onset (`frame_detail::impact_onset`, the same code `run_memory_frame` uses), and for every impacted shot evaluates
@@ -48,7 +48,8 @@ the same device path.
   order. A shot whose run list does not fit (32 entries) is sampled again on the CPU with `sample_shot`, which gives
   the same result because its stream depends only on (seed, shot).
 - Users: `run_memory_frame` (every option: heralds with any weight rule, impact injection, veto, streaming decoder,
-  per-shot records) and `run_surgery_decoders` / `run_surgery_frame`. `run_stream_profile` still samples on the CPU.
+  per-shot records) and `run_surgery_decoders` / `run_surgery_frame`. `run_stream_profile` and `run_correlated_profile`
+  still sample on the CPU.
 - Selection: `FrameRunOptions::gpu`, and the `gpu` argument of `run_surgery_frame` / `run_surgery_decoders` (1 on, 0
   off, -1: on if `QPUFORGE_FRAME_GPU=1`). If the device cannot be used the run samples on the CPU and says so on stderr.
 
@@ -64,7 +65,7 @@ The GPU path gives the same result **bit for bit**:
     with decay and dephasing (p_shot 0.5, a burst that ends within the shot), with a calibrated veto; heralds + impacts
     + veto on Alpha-1 v1.1 d = 3, heralds + impacts on Beta-1 d = 5 (5k-20k shots each, up to 9929 impacted shots);
   - three surgery operations with leakage on (d = 3 ZZ measurement, d = 3 CNOT, XX through a routing strip of 3),
-    5000 shots each, every surgery decoder.
+    5000 shots each, every surgery decoder (the two-pass ones on the ZZ measurement).
 
   Shot by shot: flips, leakage-injection counts, leaked-time sums, the heralded bits in order and the herald counts,
   against `sample_shot` with the same hooks. End to end: every `MemoryResult` field except the wall-clock times (herald,
@@ -76,6 +77,9 @@ The GPU path gives the same result **bit for bit**:
   decoder, impact injection with a calibrated veto; surgery ZZ, CNOT and routing strip with every decoder) with
   `QPUFORGE_FRAME_GPU=0` and `=1`: identical. The CPU build's digest is also byte-identical to that of the CPU build
   before this change.
+- Added since: the correlated union-find decoder in the surgery cases of the first two entries (three checks more) and
+  in the digest, with more runs of the two-pass decoders, and the tally `SurgeryResult::worse_than`. None of the three
+  entries has run on a device with these yet.
 - Before heralds, impacts and surgery moved over (#55): the whole suite with `QPUFORGE_FRAME_GPU=1`, and soaks of more
   than 400 million GPU-sampled shots without hooks, 0 differences. No soak was run for the hook paths; their coverage
   is the tests above.
@@ -107,7 +111,8 @@ impacted shot, the same evaluations the CPU sampler makes) dominate, so the gain
 
 ## Limits
 
-- The decoder, detectors and tallies stay on the CPU, and so does `run_stream_profile`'s sampling.
+- The decoder, detectors and tallies stay on the CPU, and so does the sampling of `run_stream_profile` and
+  `run_correlated_profile`.
 - Impact injection: the channel probabilities are evaluated on the host, so runs with a large p_shot gain much less
   than quiet runs (table above).
 - The device code is a transcription: a change to `sample_shot` (including its herald or impact hooks) has to be made

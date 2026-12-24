@@ -112,156 +112,219 @@ qubits that join at a merge (gap and strip data, new seam faces) are prepared ju
    union-find           the weighted union-find decoder on the same graphs, separate and joint
    correlated           two passes: union-find on the detectors of the other Pauli type, then joint matching with the weights of the edges that share
                         mechanisms with that correction lowered to their conditional probability
+   correlated union-find the same two passes with joint union-find in the second (the same lowered weights, as edge lengths): no matching anywhere
    differs / fixed / broken: shots whose prediction differs from separate matching; shots with some observable wrong under separate matching and none
    under this decoder, and the reverse. decode: mean wall time per shot on one thread (informational, not reproducible)
 
    Alpha-1 v1.1 physics, d = 3, ZZ |00>: 56 Z-type detectors + 32 of the other type; joint graph 235 edges, 0 with mixed masks (minority p 0.0e+00); 659 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_ZZ 0.02164, Z_A 0.01540, Z_B 0.01532               0.03867+-0.00061        0       0       0       1.11
-     joint matching              m_ZZ 0.02164, Z_A 0.01540, Z_B 0.01532               0.03867+-0.00061        0       0       0       0.51
-     separate union-find         m_ZZ 0.02253, Z_A 0.01603, Z_B 0.01604               0.04026+-0.00062      450     132     291       2.83
-     joint union-find            m_ZZ 0.02253, Z_A 0.01603, Z_B 0.01604               0.04026+-0.00062      450     132     291       0.70
-     correlated joint matching   m_ZZ 0.01812, Z_A 0.01291, Z_B 0.01238               0.03235+-0.00056     1564    1061     429       4.08
+     separate matching           m_ZZ 0.02164, Z_A 0.01540, Z_B 0.01532               0.03867+-0.00061        0       0       0       1.66
+     joint matching              m_ZZ 0.02164, Z_A 0.01540, Z_B 0.01532               0.03867+-0.00061        0       0       0       0.78
+     separate union-find         m_ZZ 0.02253, Z_A 0.01603, Z_B 0.01604               0.04026+-0.00062      450     132     291       4.04
+     joint union-find            m_ZZ 0.02253, Z_A 0.01603, Z_B 0.01604               0.04026+-0.00062      450     132     291       1.08
+     correlated joint matching   m_ZZ 0.01812, Z_A 0.01291, Z_B 0.01238               0.03235+-0.00056     1564    1061     429       5.68
+     correlated joint union-find  m_ZZ 0.01885, Z_A 0.01341, Z_B 0.01276               0.03356+-0.00057     1804    1112     601       2.22
 
    Alpha-1 v1.1 physics, d = 3, XX |++>: 56 X-type detectors + 32 of the other type; joint graph 234 edges, 0 with mixed masks (minority p 0.0e+00); 638 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_XX 0.02122, X_A 0.01550, X_B 0.01509               0.03816+-0.00061        0       0       0       1.28
-     joint matching              m_XX 0.02122, X_A 0.01550, X_B 0.01509               0.03816+-0.00061        0       0       0       0.60
-     separate union-find         m_XX 0.02208, X_A 0.01587, X_B 0.01580               0.03955+-0.00062      359      99     238       3.68
-     joint union-find            m_XX 0.02208, X_A 0.01587, X_B 0.01580               0.03955+-0.00062      359      99     238       1.00
-     correlated joint matching   m_XX 0.01810, X_A 0.01316, X_B 0.01271               0.03274+-0.00056     1479     977     435       4.69
+     separate matching           m_XX 0.02122, X_A 0.01550, X_B 0.01509               0.03816+-0.00061        0       0       0       1.47
+     joint matching              m_XX 0.02122, X_A 0.01550, X_B 0.01509               0.03816+-0.00061        0       0       0       0.69
+     separate union-find         m_XX 0.02208, X_A 0.01587, X_B 0.01580               0.03955+-0.00062      359      99     238       3.96
+     joint union-find            m_XX 0.02208, X_A 0.01587, X_B 0.01580               0.03955+-0.00062      359      99     238       1.04
+     correlated joint matching   m_XX 0.01810, X_A 0.01316, X_B 0.01271               0.03274+-0.00056     1479     977     435       5.35
+     correlated joint union-find  m_XX 0.01874, X_A 0.01351, X_B 0.01324               0.03382+-0.00057     1676    1018     584       2.09
 
    Alpha-1 v1.1 physics, d = 3, CNOT |00>: 112 Z-type detectors + 96 of the other type; joint graph 479 edges, 0 with mixed masks (minority p 0.0e+00); 1676 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           Z_C 0.02503, Z_T 0.07121                             0.08886+-0.00090        0       0       0       4.39
-     joint matching              Z_C 0.02503, Z_T 0.07121                             0.08886+-0.00090        0       0       0       2.33
-     separate union-find         Z_C 0.02587, Z_T 0.07251                             0.09073+-0.00091      668     224     411       5.85
-     joint union-find            Z_C 0.02587, Z_T 0.07251                             0.09073+-0.00091      668     224     411       2.29
-     correlated joint matching   Z_C 0.02133, Z_T 0.05816                             0.07362+-0.00083     4635    3001    1477      15.99
+     separate matching           Z_C 0.02503, Z_T 0.07121                             0.08886+-0.00090        0       0       0       7.27
+     joint matching              Z_C 0.02503, Z_T 0.07121                             0.08886+-0.00090        0       0       0       3.47
+     separate union-find         Z_C 0.02587, Z_T 0.07251                             0.09073+-0.00091      668     224     411       8.88
+     joint union-find            Z_C 0.02587, Z_T 0.07251                             0.09073+-0.00091      668     224     411       3.33
+     correlated joint matching   Z_C 0.02133, Z_T 0.05816                             0.07362+-0.00083     4635    3001    1477      22.75
+     correlated joint union-find  Z_C 0.02174, Z_T 0.05956                             0.07522+-0.00083     5000    3091    1727       6.66
 
    Alpha-1 v1.1 physics, d = 3, CNOT |++>: 112 X-type detectors + 96 of the other type; joint graph 477 edges, 0 with mixed masks (minority p 0.0e+00); 1658 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           X_C 0.07539, X_T 0.02452                             0.08359+-0.00088        0       0       0       4.86
-     joint matching              X_C 0.07539, X_T 0.02452                             0.08359+-0.00088        0       0       0       2.43
-     separate union-find         X_C 0.07684, X_T 0.02541                             0.08561+-0.00088      530     149     351       6.86
-     joint union-find            X_C 0.07684, X_T 0.02541                             0.08561+-0.00088      530     149     351       2.73
-     correlated joint matching   X_C 0.06196, X_T 0.02117                             0.06905+-0.00080     4386    2842    1388      17.63
+     separate matching           X_C 0.07539, X_T 0.02452                             0.08359+-0.00088        0       0       0       6.89
+     joint matching              X_C 0.07539, X_T 0.02452                             0.08359+-0.00088        0       0       0       3.29
+     separate union-find         X_C 0.07684, X_T 0.02541                             0.08561+-0.00088      530     149     351       8.80
+     joint union-find            X_C 0.07684, X_T 0.02541                             0.08561+-0.00088      530     149     351       3.39
+     correlated joint matching   X_C 0.06196, X_T 0.02117                             0.06905+-0.00080     4386    2842    1388      23.44
+     correlated joint union-find  X_C 0.06319, X_T 0.02176                             0.07071+-0.00081     4671    2893    1605       6.69
 
    Alpha-1 v1.1 physics, d = 5, ZZ |00>: 216 Z-type detectors + 144 of the other type; joint graph 1076 edges, 0 with mixed masks (minority p 0.0e+00); 3543 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_ZZ 0.00681, Z_A 0.00556, Z_B 0.00533               0.01321+-0.00036        0       0       0      22.58
-     joint matching              m_ZZ 0.00681, Z_A 0.00556, Z_B 0.00533               0.01321+-0.00036        0       0       0       6.49
-     separate union-find         m_ZZ 0.00753, Z_A 0.00628, Z_B 0.00604               0.01474+-0.00038      344      90     243      22.71
-     joint union-find            m_ZZ 0.00753, Z_A 0.00628, Z_B 0.00604               0.01474+-0.00038      344      90     243       6.18
-     correlated joint matching   m_ZZ 0.00498, Z_A 0.00375, Z_B 0.00364               0.00930+-0.00030      845     613     222      79.24
+     separate matching           m_ZZ 0.00681, Z_A 0.00556, Z_B 0.00533               0.01321+-0.00036        0       0       0      32.19
+     joint matching              m_ZZ 0.00681, Z_A 0.00556, Z_B 0.00533               0.01321+-0.00036        0       0       0       9.16
+     separate union-find         m_ZZ 0.00753, Z_A 0.00628, Z_B 0.00604               0.01474+-0.00038      344      90     243      30.18
+     joint union-find            m_ZZ 0.00753, Z_A 0.00628, Z_B 0.00604               0.01474+-0.00038      344      90     243       8.17
+     correlated joint matching   m_ZZ 0.00498, Z_A 0.00375, Z_B 0.00364               0.00930+-0.00030      845     613     222     112.45
+     correlated joint union-find  m_ZZ 0.00530, Z_A 0.00401, Z_B 0.00398               0.00998+-0.00031      944     626     303      16.48
 
    Alpha-1 v1.1 physics, d = 5, XX |++>: 216 X-type detectors + 144 of the other type; joint graph 1075 edges, 0 with mixed masks (minority p 0.0e+00); 3533 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_XX 0.00751, X_A 0.00608, X_B 0.00502               0.01364+-0.00037        0       0       0      23.66
-     joint matching              m_XX 0.00751, X_A 0.00608, X_B 0.00502               0.01364+-0.00037        0       0       0       6.43
-     separate union-find         m_XX 0.00821, X_A 0.00667, X_B 0.00572               0.01505+-0.00039      347      98     239      23.54
-     joint union-find            m_XX 0.00821, X_A 0.00667, X_B 0.00572               0.01505+-0.00039      347      98     239       6.43
-     correlated joint matching   m_XX 0.00504, X_A 0.00373, X_B 0.00334               0.00903+-0.00030      922     685     224      77.93
+     separate matching           m_XX 0.00751, X_A 0.00608, X_B 0.00502               0.01364+-0.00037        0       0       0      35.06
+     joint matching              m_XX 0.00751, X_A 0.00608, X_B 0.00502               0.01364+-0.00037        0       0       0       9.94
+     separate union-find         m_XX 0.00821, X_A 0.00667, X_B 0.00572               0.01505+-0.00039      347      98     239      33.83
+     joint union-find            m_XX 0.00821, X_A 0.00667, X_B 0.00572               0.01505+-0.00039      347      98     239       8.99
+     correlated joint matching   m_XX 0.00504, X_A 0.00373, X_B 0.00334               0.00903+-0.00030      922     685     224     117.26
+     correlated joint union-find  m_XX 0.00524, X_A 0.00408, X_B 0.00355               0.00961+-0.00031     1026     706     303      18.18
 
    Alpha-1 v1.1 physics, d = 5, CNOT |00>: 480 Z-type detectors + 432 of the other type; joint graph 2473 edges, 0 with mixed masks (minority p 0.0e+00); 9526 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           Z_C 0.01152, Z_T 0.03507                             0.04430+-0.00065        0       0       0      88.43
-     joint matching              Z_C 0.01152, Z_T 0.03507                             0.04430+-0.00065        0       0       0      36.69
-     separate union-find         Z_C 0.01258, Z_T 0.03770                             0.04773+-0.00067     1062     348     691      51.50
-     joint union-find            Z_C 0.01258, Z_T 0.03770                             0.04773+-0.00067     1062     348     691      21.21
-     correlated joint matching   Z_C 0.00705, Z_T 0.02009                             0.02589+-0.00050     3329    2568     727     508.95
+     separate matching           Z_C 0.01152, Z_T 0.03507                             0.04430+-0.00065        0       0       0     118.96
+     joint matching              Z_C 0.01152, Z_T 0.03507                             0.04430+-0.00065        0       0       0      51.82
+     separate union-find         Z_C 0.01258, Z_T 0.03770                             0.04773+-0.00067     1062     348     691      66.93
+     joint union-find            Z_C 0.01258, Z_T 0.03770                             0.04773+-0.00067     1062     348     691      27.96
+     correlated joint matching   Z_C 0.00705, Z_T 0.02009                             0.02589+-0.00050     3329    2568     727     690.93
+     correlated joint union-find  Z_C 0.00769, Z_T 0.02164                             0.02796+-0.00052     3590    2593     959      60.92
 
    Alpha-1 v1.1 physics, d = 5, CNOT |++>: 480 X-type detectors + 432 of the other type; joint graph 2472 edges, 0 with mixed masks (minority p 0.0e+00); 9504 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           X_C 0.04067, X_T 0.01242                             0.04342+-0.00064        0       0       0      83.63
-     joint matching              X_C 0.04067, X_T 0.01242                             0.04342+-0.00064        0       0       0      34.52
-     separate union-find         X_C 0.04382, X_T 0.01335                             0.04690+-0.00067      991     311     659      48.72
-     joint union-find            X_C 0.04382, X_T 0.01335                             0.04690+-0.00067      991     311     659      21.66
-     correlated joint matching   X_C 0.02382, X_T 0.00767                             0.02564+-0.00050     3270    2505     727     516.72
+     separate matching           X_C 0.04067, X_T 0.01242                             0.04342+-0.00064        0       0       0     113.37
+     joint matching              X_C 0.04067, X_T 0.01242                             0.04342+-0.00064        0       0       0      48.56
+     separate union-find         X_C 0.04382, X_T 0.01335                             0.04690+-0.00067      991     311     659      63.99
+     joint union-find            X_C 0.04382, X_T 0.01335                             0.04690+-0.00067      991     311     659      28.01
+     correlated joint matching   X_C 0.02382, X_T 0.00767                             0.02564+-0.00050     3270    2505     727     709.85
+     correlated joint union-find  X_C 0.02545, X_T 0.00822                             0.02741+-0.00052     3516    2536     935      60.11
 
    Beta-1 physics, d = 3, ZZ |00>: 56 Z-type detectors + 32 of the other type; joint graph 235 edges, 0 with mixed masks (minority p 0.0e+00); 710 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_ZZ 0.00719, Z_A 0.00423, Z_B 0.00421               0.01205+-0.00035        0       0       0       0.58
-     joint matching              m_ZZ 0.00719, Z_A 0.00423, Z_B 0.00421               0.01205+-0.00035        0       0       0       0.25
-     separate union-find         m_ZZ 0.00738, Z_A 0.00445, Z_B 0.00442               0.01258+-0.00035      132      37      90       1.79
-     joint union-find            m_ZZ 0.00738, Z_A 0.00445, Z_B 0.00442               0.01258+-0.00035      132      37      90       0.53
-     correlated joint matching   m_ZZ 0.00592, Z_A 0.00338, Z_B 0.00340               0.00992+-0.00031      481     341     128       1.88
+     separate matching           m_ZZ 0.00719, Z_A 0.00423, Z_B 0.00421               0.01205+-0.00035        0       0       0       1.20
+     joint matching              m_ZZ 0.00719, Z_A 0.00423, Z_B 0.00421               0.01205+-0.00035        0       0       0       0.48
+     separate union-find         m_ZZ 0.00738, Z_A 0.00445, Z_B 0.00442               0.01258+-0.00035      132      37      90       3.96
+     joint union-find            m_ZZ 0.00738, Z_A 0.00445, Z_B 0.00442               0.01258+-0.00035      132      37      90       1.03
+     correlated joint matching   m_ZZ 0.00592, Z_A 0.00338, Z_B 0.00340               0.00992+-0.00031      481     341     128       3.50
+     correlated joint union-find  m_ZZ 0.00604, Z_A 0.00349, Z_B 0.00360               0.01029+-0.00032      540     352     176       1.82
 
    Beta-1 physics, d = 3, XX |++>: 56 X-type detectors + 32 of the other type; joint graph 234 edges, 0 with mixed masks (minority p 0.0e+00); 717 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_XX 0.00743, X_A 0.00464, X_B 0.00429               0.01251+-0.00035        0       0       0       0.61
-     joint matching              m_XX 0.00743, X_A 0.00464, X_B 0.00429               0.01251+-0.00035        0       0       0       0.28
-     separate union-find         m_XX 0.00758, X_A 0.00501, X_B 0.00449               0.01305+-0.00036      173      57     111       2.02
-     joint union-find            m_XX 0.00758, X_A 0.00501, X_B 0.00449               0.01305+-0.00036      173      57     111       0.54
-     correlated joint matching   m_XX 0.00627, X_A 0.00392, X_B 0.00343               0.01054+-0.00032      460     323     126       2.07
+     separate matching           m_XX 0.00743, X_A 0.00464, X_B 0.00429               0.01251+-0.00035        0       0       0       1.05
+     joint matching              m_XX 0.00743, X_A 0.00464, X_B 0.00429               0.01251+-0.00035        0       0       0       0.45
+     separate union-find         m_XX 0.00758, X_A 0.00501, X_B 0.00449               0.01305+-0.00036      173      57     111       3.43
+     joint union-find            m_XX 0.00758, X_A 0.00501, X_B 0.00449               0.01305+-0.00036      173      57     111       0.94
+     correlated joint matching   m_XX 0.00627, X_A 0.00392, X_B 0.00343               0.01054+-0.00032      460     323     126       3.35
+     correlated joint union-find  m_XX 0.00638, X_A 0.00423, X_B 0.00359               0.01096+-0.00033      564     354     199       1.69
 
    Beta-1 physics, d = 3, CNOT |00>: 112 Z-type detectors + 96 of the other type; joint graph 479 edges, 0 with mixed masks (minority p 0.0e+00); 1833 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           Z_C 0.00662, Z_T 0.02046                             0.02541+-0.00050        0       0       0       2.60
-     joint matching              Z_C 0.00662, Z_T 0.02046                             0.02541+-0.00050        0       0       0       1.21
-     separate union-find         Z_C 0.00689, Z_T 0.02099                             0.02613+-0.00050      213      68     140       4.90
-     joint union-find            Z_C 0.00689, Z_T 0.02099                             0.02613+-0.00050      213      68     140       1.86
-     correlated joint matching   Z_C 0.00552, Z_T 0.01684                             0.02100+-0.00045     1377     899     458       8.17
+     separate matching           Z_C 0.00662, Z_T 0.02046                             0.02541+-0.00050        0       0       0       4.18
+     joint matching              Z_C 0.00662, Z_T 0.02046                             0.02541+-0.00050        0       0       0       1.86
+     separate union-find         Z_C 0.00689, Z_T 0.02099                             0.02613+-0.00050      213      68     140       7.20
+     joint union-find            Z_C 0.00689, Z_T 0.02099                             0.02613+-0.00050      213      68     140       2.67
+     correlated joint matching   Z_C 0.00552, Z_T 0.01684                             0.02100+-0.00045     1377     899     458      12.34
+     correlated joint union-find  Z_C 0.00580, Z_T 0.01732                             0.02164+-0.00046     1495     924     547       4.74
 
    Beta-1 physics, d = 3, CNOT |++>: 112 X-type detectors + 96 of the other type; joint graph 477 edges, 0 with mixed masks (minority p 0.0e+00); 1843 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           X_C 0.02264, X_T 0.00680                             0.02498+-0.00049        0       0       0       2.20
-     joint matching              X_C 0.02264, X_T 0.00680                             0.02498+-0.00049        0       0       0       1.11
-     separate union-find         X_C 0.02296, X_T 0.00690                             0.02535+-0.00050      135      47      84       4.23
-     joint union-find            X_C 0.02296, X_T 0.00690                             0.02535+-0.00050      135      47      84       1.64
-     correlated joint matching   X_C 0.01791, X_T 0.00548                             0.01984+-0.00044     1223     861     347       7.81
+     separate matching           X_C 0.02264, X_T 0.00680                             0.02498+-0.00049        0       0       0       3.81
+     joint matching              X_C 0.02264, X_T 0.00680                             0.02498+-0.00049        0       0       0       1.68
+     separate union-find         X_C 0.02296, X_T 0.00690                             0.02535+-0.00050      135      47      84       6.56
+     joint union-find            X_C 0.02296, X_T 0.00690                             0.02535+-0.00050      135      47      84       2.51
+     correlated joint matching   X_C 0.01791, X_T 0.00548                             0.01984+-0.00044     1223     861     347      11.70
+     correlated joint union-find  X_C 0.01817, X_T 0.00556                             0.02014+-0.00044     1305     886     402       4.54
 
    Beta-1 physics, d = 5, ZZ |00>: 216 Z-type detectors + 144 of the other type; joint graph 1078 edges, 0 with mixed masks (minority p 0.0e+00); 3938 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_ZZ 0.00153, Z_A 0.00085, Z_B 0.00097               0.00265+-0.00016        0       0       0      10.70
-     joint matching              m_ZZ 0.00153, Z_A 0.00085, Z_B 0.00097               0.00265+-0.00016        0       0       0       3.64
-     separate union-find         m_ZZ 0.00159, Z_A 0.00097, Z_B 0.00105               0.00287+-0.00017       44      11      33      14.10
-     joint union-find            m_ZZ 0.00159, Z_A 0.00097, Z_B 0.00105               0.00287+-0.00017       44      11      33       3.86
-     correlated joint matching   m_ZZ 0.00114, Z_A 0.00063, Z_B 0.00066               0.00197+-0.00014      133     100      32      29.55
+     separate matching           m_ZZ 0.00153, Z_A 0.00085, Z_B 0.00097               0.00265+-0.00016        0       0       0      16.04
+     joint matching              m_ZZ 0.00153, Z_A 0.00085, Z_B 0.00097               0.00265+-0.00016        0       0       0       5.43
+     separate union-find         m_ZZ 0.00159, Z_A 0.00097, Z_B 0.00105               0.00287+-0.00017       44      11      33      19.37
+     joint union-find            m_ZZ 0.00159, Z_A 0.00097, Z_B 0.00105               0.00287+-0.00017       44      11      33       5.16
+     correlated joint matching   m_ZZ 0.00114, Z_A 0.00063, Z_B 0.00066               0.00197+-0.00014      133     100      32      43.71
+     correlated joint union-find  m_ZZ 0.00121, Z_A 0.00068, Z_B 0.00072               0.00212+-0.00015      156     104      51       9.23
 
    Beta-1 physics, d = 5, XX |++>: 216 X-type detectors + 144 of the other type; joint graph 1075 edges, 0 with mixed masks (minority p 0.0e+00); 3941 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           m_XX 0.00177, X_A 0.00100, X_B 0.00088               0.00281+-0.00017        0       0       0      10.94
-     joint matching              m_XX 0.00177, X_A 0.00100, X_B 0.00088               0.00281+-0.00017        0       0       0       3.68
-     separate union-find         m_XX 0.00178, X_A 0.00109, X_B 0.00095               0.00296+-0.00017       44      14      29      15.05
-     joint union-find            m_XX 0.00178, X_A 0.00109, X_B 0.00095               0.00296+-0.00017       44      14      29       4.03
-     correlated joint matching   m_XX 0.00088, X_A 0.00044, X_B 0.00054               0.00152+-0.00012      182     155      26      30.59
+     separate matching           m_XX 0.00177, X_A 0.00100, X_B 0.00088               0.00281+-0.00017        0       0       0      16.30
+     joint matching              m_XX 0.00177, X_A 0.00100, X_B 0.00088               0.00281+-0.00017        0       0       0       5.44
+     separate union-find         m_XX 0.00178, X_A 0.00109, X_B 0.00095               0.00296+-0.00017       44      14      29      20.57
+     joint union-find            m_XX 0.00178, X_A 0.00109, X_B 0.00095               0.00296+-0.00017       44      14      29       5.40
+     correlated joint matching   m_XX 0.00088, X_A 0.00044, X_B 0.00054               0.00152+-0.00012      182     155      26      44.84
+     correlated joint union-find  m_XX 0.00095, X_A 0.00047, X_B 0.00062               0.00166+-0.00013      196     155      40       9.39
 
    Beta-1 physics, d = 5, CNOT |00>: 480 Z-type detectors + 432 of the other type; joint graph 2475 edges, 0 with mixed masks (minority p 0.0e+00); 10543 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           Z_C 0.00157, Z_T 0.00495                             0.00617+-0.00025        0       0       0      33.95
-     joint matching              Z_C 0.00157, Z_T 0.00495                             0.00617+-0.00025        0       0       0      14.50
-     separate union-find         Z_C 0.00170, Z_T 0.00528                             0.00657+-0.00026      106      33      73      32.04
-     joint union-find            Z_C 0.00170, Z_T 0.00528                             0.00657+-0.00026      106      33      73      13.60
-     correlated joint matching   Z_C 0.00087, Z_T 0.00322                             0.00396+-0.00020      461     341     120     163.72
+     separate matching           Z_C 0.00157, Z_T 0.00495                             0.00617+-0.00025        0       0       0      50.28
+     joint matching              Z_C 0.00157, Z_T 0.00495                             0.00617+-0.00025        0       0       0      21.79
+     separate union-find         Z_C 0.00170, Z_T 0.00528                             0.00657+-0.00026      106      33      73      43.69
+     joint union-find            Z_C 0.00170, Z_T 0.00528                             0.00657+-0.00026      106      33      73      18.25
+     correlated joint matching   Z_C 0.00087, Z_T 0.00322                             0.00396+-0.00020      461     341     120     250.82
+     correlated joint union-find  Z_C 0.00094, Z_T 0.00334                             0.00414+-0.00020      493     348     145      31.79
 
    Beta-1 physics, d = 5, CNOT |++>: 480 X-type detectors + 432 of the other type; joint graph 2473 edges, 0 with mixed masks (minority p 0.0e+00); 10557 correlated edge pairs;
      joint and separate union-find differ in 0 shots
      decoder                     logical error per observable                         any wrong          differs   fixed  broken  decode_us
-     separate matching           X_C 0.00587, X_T 0.00146                             0.00630+-0.00025        0       0       0      32.81
-     joint matching              X_C 0.00587, X_T 0.00146                             0.00630+-0.00025        0       0       0      13.57
-     separate union-find         X_C 0.00646, X_T 0.00164                             0.00689+-0.00026      123      32      91      30.69
-     joint union-find            X_C 0.00646, X_T 0.00164                             0.00689+-0.00026      123      32      91      13.73
-     correlated joint matching   X_C 0.00331, X_T 0.00089                             0.00365+-0.00019      435     350      85     162.17
+     separate matching           X_C 0.00587, X_T 0.00146                             0.00630+-0.00025        0       0       0      47.91
+     joint matching              X_C 0.00587, X_T 0.00146                             0.00630+-0.00025        0       0       0      21.09
+     separate union-find         X_C 0.00646, X_T 0.00164                             0.00689+-0.00026      123      32      91      43.18
+     joint union-find            X_C 0.00646, X_T 0.00164                             0.00689+-0.00026      123      32      91      19.08
+     correlated joint matching   X_C 0.00331, X_T 0.00089                             0.00365+-0.00019      435     350      85     248.82
+     correlated joint union-find  X_C 0.00358, X_T 0.00094                             0.00394+-0.00020      466     351     115      31.68
 
    summary over the 16 points (1600000 shots): joint matching differs from separate matching in 0 shots, joint from separate union-find in 0;
-   separate / joint decode time 1.9-3.7x;
+   separate / joint decode time 2.1-3.5x;
    any wrong, joint union-find / joint matching 1.01-1.12; correlated / joint matching 0.54-0.86
+   any wrong, correlated union-find / joint union-find 0.56-0.86; correlated union-find / correlated matching 1.02-1.09
+   correlated union-find / joint union-find decode time 1.7-2.2x; correlated matching / correlated union-find decode time 1.9-11.8x
+
+4b. The union-find decoders on the hardware cost model of docs/design/streaming-union-find-fpga.md (a model of a design, not a measurement of one)
+   the shots of section 2 again (same syndromes); every shot decoded as one batch after its last round, the whole operation as one window; operation
+   counts of the software decoder (UFOpCounts) in clock cycles at 250 MHz: S = serial, block RAM; P = parallel growth (one cell per vertex and edge).
+   joint UF: one union-find pass on the joint graph; corr UF: union-find on the other Pauli type, one cycle per correlation-table entry applied, then union-find
+   with the lowered lengths. op: the operation's duration in cycles. Cycles per shot: mean / 99.9th percentile / maximum; that is also the reaction time of
+   docs/design/parallel-window-union-find.md (from the arrival of the last round, the final data readout, until the corrections are known; decoder idle at
+   the start of the shot). stream: the decision time of the final round when the shots of a block of 1024 follow each other, one operation per duration,
+   the decoder starting idle at each block. keeps up: mean cycles below the operation's
+   chip          d  operation          rounds  op_cycles  model  joint UF mean / p99.9 / max   corr UF mean / p99.9 / max   corr UF stream mean / max  keeps up  reweights
+   Alpha-1 v1.1  3  ZZ |00>                5       1205  S         175 /   2051 /   4898             298 /   2359 /   4941               307 /     4941       yes        8.2
+                 3                         5       1205  P          24 /    126 /    190              50 /    191 /    262                50 /      262       yes        8.2
+   Alpha-1 v1.1  3  XX |++>                5       1200  S         180 /   1904 /   4088             301 /   2365 /   4538               309 /     4538       yes        7.9
+                 3                         5       1200  P          24 /    126 /    187              50 /    189 /    274                50 /      274       yes        7.9
+   Alpha-1 v1.1  3  CNOT |00>              8       1907  S         436 /   2739 /   5147             896 /   4511 /   6799               959 /     7537       yes       16.6
+                 3                         8       1907  P          46 /    156 /    221             106 /    291 /    388               106 /      388       yes       16.6
+   Alpha-1 v1.1  3  CNOT |++>              8       1907  S         427 /   2745 /   5548             892 /   4515 /   8400               956 /     8714       yes       16.5
+                 3                         8       1907  P          46 /    160 /    224             107 /    294 /    406               107 /      406       yes       16.5
+   Alpha-1 v1.1  5  ZZ |00>                7       1701  S        1358 /  13919 /  35048            2632 /  16294 /  40252            476680 /  1153427       no        34.4
+                 5                         7       1701  P          79 /    336 /    541             184 /    507 /    789               184 /      789       yes       34.4
+   Alpha-1 v1.1  5  XX |++>                7       1697  S        1421 /  15889 /  44431            2663 /  17024 /  59692            498090 /  1172059       no        34.1
+                 5                         7       1697  P          80 /    344 /    519             184 /    512 /    872               184 /      872       yes       34.1
+   Alpha-1 v1.1  5  CNOT |00>             12       2885  S        4698 /  23525 /  43344           10877 /  38107 /  84796           4089830 /  8562941       no        78.8
+                 5                        12       2885  P         172 /    481 /    635             430 /    894 /   1211               430 /     1211       yes       78.8
+   Alpha-1 v1.1  5  CNOT |++>             12       2885  S        4305 /  23196 /  60852           10417 /  36383 /  67770           3852593 /  8021997       no        79.9
+                 5                        12       2885  P         168 /    476 /    734             429 /    890 /   1135               429 /     1135       yes       79.9
+   Beta-1        3  ZZ |00>                5        955  S         107 /   1623 /   4287             173 /   1725 /   4671               177 /     4671       yes        4.9
+                 3                         5        955  P          17 /    110 /    200              33 /    166 /    266                33 /      266       yes        4.9
+   Beta-1        3  XX |++>                5        950  S         110 /   1607 /   3582             176 /   1711 /   3387               180 /     3387       yes        5.0
+                 3                         5        950  P          17 /    110 /    185              34 /    163 /    237                34 /      237       yes        5.0
+   Beta-1        3  CNOT |00>              8       1507  S         255 /   2191 /   4076             474 /   3078 /   5761               489 /     5761       yes        9.9
+                 3                         8       1507  P          33 /    133 /    212              70 /    244 /    345                70 /      345       yes        9.9
+   Beta-1        3  CNOT |++>              8       1507  S         258 /   2128 /   3916             479 /   3081 /   6398               495 /     6398       yes       10.2
+                 3                         8       1507  P          33 /    137 /    204              71 /    242 /    376                71 /      376       yes       10.2
+   Beta-1        5  ZZ |00>                7       1351  S         646 /   8635 /  33749            1165 /   9485 /  41344              3749 /    51857       yes       21.0
+                 5                         7       1351  P          51 /    258 /    493             114 /    385 /    621               114 /      621       yes       21.0
+   Beta-1        5  XX |++>                7       1347  S         654 /   8748 /  36995            1170 /   9672 /  27578              3844 /    37309       yes       21.1
+                 5                         7       1347  P          52 /    259 /    511             115 /    384 /    620               115 /      620       yes       21.1
+   Beta-1        5  CNOT |00>             12       2285  S        1895 /  14023 /  43408            4028 /  21160 /  72705            893990 /  1965999       no        48.0
+                 5                        12       2285  P         108 /    366 /    691             256 /    647 /   1164               256 /     1164       yes       48.0
+   Beta-1        5  CNOT |++>             12       2285  S        1828 /  14209 /  44694            3998 /  20039 /  62467            874769 /  1930815       no        48.5
+                 5                        12       2285  P         107 /    359 /    610             256 /    633 /   1017               256 /     1017       yes       48.5
+   correlated union-find, parallel growth: every shot of every point within 1211 cycles (4.84 us); mean at most 0.15 of the operation
+   correlated union-find, serial: mean 0.18-3.77 of the operation
 
 5. Routing: operations between patches joined through a routing strip (d wide, `strip` data rows or columns long; strip 1 = adjacent patches)
    the strip is merged with both patches for the d rounds of the measurement and read out at the split; the CNOT has one strip between control and ancilla
@@ -382,43 +445,133 @@ qubits that join at a merge (gap and strip data, new seam faces) are prepared ju
    ZZ |++>       5       7    6.95  X_A X_B 0.00555+-0.00023                                           0.00555+-0.00023
    ZZ |++>       5       9    8.41  X_A X_B 0.00697+-0.00026                                           0.00697+-0.00026
 
+5d. Routes with bends (Beta-1 physics, 100000 shots per point)
+   S: B below A and moved d + 1 columns to the right (ZZ; for XX to the right of A and moved d + 1 rows down), joined by a band `depth` deep that runs
+   across both patches; the route bends twice. U: A and B side by side one column apart (ZZ; stacked one row apart for XX), merged through a bus `depth`
+   deep along their bottom (right) sides. strip: the straight strip of section 5 with the same depth. The route's boundaries are all of the merge's type;
+   corners that would leave a data qubit in no face of one type are notched (the data qubit left out). CZ order: hook-aware in the route: the faces of
+   the merge's type whose anti-diagonal chain reaches no patch take the other order (their hook errors then run along the band) if that raises the
+   merged region's distance in a model with hooks, else every face keeps the patches' order (surgery_detail::orient_route_hooks); "patch orders":
+   every face in the patches' order (surgery_patch_orders), for comparison
+   fault distance: the fewest single-fault mechanisms of the noise model that flip the observable and no detector (shortest odd cycle in the decoder's graph)
+
+5d(a). Geometry and noiseless check (stabiliser tableau, 4 random measurement branches; inputs 00, 01, ++, +-). hook model: the merged region's
+   distance for errors of the merge's type, each a data error or one face's hook (surgery_detail::hook_distance), with the patches' orders and with
+   the orders used
+   route        op   d  qubits  data  faces (weight 3)  notched  reoriented  hook model (patch / used)  experiments  failed
+   S, band 3    zz   3      77    39            38 (0)        0           8                  2 / 3                4       0
+   S, band 3    xx   3      73    37            36 (4)        2          10                  2 / 3                4       0
+   S, band 5    zz   3     105    53            52 (0)        0           0                  3 / 3                4       0
+   S, band 5    xx   3     101    51            50 (4)        2           0                  3 / 3                4       0
+   U, bus 3     zz   3      75    38            37 (2)        1           0                  2 / 2                4       0
+   U, bus 3     xx   3      75    38            37 (2)        1           0                  2 / 2                4       0
+   U, bus 5     zz   3     103    52            51 (2)        1           0                  3 / 3                4       0
+   U, bus 5     xx   3     103    52            51 (2)        1           0                  3 / 3                4       0
+   S, band 5    zz   5     209   105           104 (0)        0          18                  3 / 5                4       0
+   S, band 5    xx   5     205   103           102 (4)        2          22                  3 / 5                4       0
+   S, band 9    zz   5     297   149           148 (0)        0           0                  5 / 5                4       0
+   S, band 9    xx   5     293   147           146 (4)        2           0                  5 / 5                4       0
+   U, bus 5     zz   5     207   104           103 (2)        1           0                  3 / 3                4       0
+   U, bus 5     xx   5     207   104           103 (2)        1           0                  3 / 3                4       0
+   U, bus 9     zz   5     295   148           147 (2)        1           0                  5 / 5                4       0
+   U, bus 9     xx   5     295   148           147 (2)        1           0                  5 / 5                4       0
+   64 experiments, 0 failed
+   hook model over every subset of the free chains (96 routes, ZZ and XX: U every depth from 3 to 2d + 1, S every odd depth in that range and every
+   shift from 2 to 2d; 3677 subsets): the orders used are the best of them in 96; they raise the distance over the patches' orders in 29 (in a U: 1);
+   turning every free chain would lower it in 14
+
+5d(b). Fault distance and logical error per operation: joint matching, and the correlated union-find decoder on the same shots
+   ZZ on |00> decodes the merge outcome and the patch logicals; ZZ on |++> and XX on |00> the conserved product that crosses the route (X_A X_B, Z_A Z_B),
+   with the hook model's distance for it in brackets (as in 5d(a)). U, bus d + 1 with the patches' orders: only where the orders used differ from them
+   d  operation     route                    qubits  rounds  dur_us  fault distance           logical error per observable (joint matching)                      any wrong (joint)  any wrong (corr UF)
+   3  ZZ |00>       strip 3                      53       5    3.85  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.01110+-0.00033, Z_A 0.00488+-0.00022, Z_B 0.00418+-0.00020  0.01645+-0.00040  0.01455+-0.00038
+   3  ZZ |00>       S, band 3                    77       5    3.89  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.02049+-0.00045, Z_A 0.00481+-0.00022, Z_B 0.00466+-0.00022  0.02569+-0.00050  0.02270+-0.00047
+   3  ZZ |00>       S, band 3, patch orders      77       5    3.86  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.01944+-0.00044, Z_A 0.00474+-0.00022, Z_B 0.00446+-0.00021  0.02510+-0.00049  0.02213+-0.00047
+   3  ZZ |00>       U, bus 3                     75       5    3.86  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.01836+-0.00042, Z_A 0.00467+-0.00022, Z_B 0.00473+-0.00022  0.02423+-0.00049  0.02123+-0.00046
+   3  ZZ |00>       U, bus 4                     89       5    3.87  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.02439+-0.00049, Z_A 0.00473+-0.00022, Z_B 0.00461+-0.00021  0.03001+-0.00054  0.02556+-0.00050
+   3  ZZ |00>       U, bus 5                    103       5    3.89  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.02825+-0.00052, Z_A 0.00474+-0.00022, Z_B 0.00468+-0.00022  0.03393+-0.00057  0.02936+-0.00053
+   3  ZZ |00>       strip 5                      65       5    3.87  m_ZZ 3, Z_A 3, Z_B 3     m_ZZ 0.01564+-0.00039, Z_A 0.00475+-0.00022, Z_B 0.00497+-0.00022  0.02107+-0.00045  0.01828+-0.00042
+   3  ZZ |++>       strip 3                      53       5    3.85  X_A X_B 3 (3)            X_A X_B 0.01675+-0.00041                                           0.01675+-0.00041  0.01366+-0.00037
+   3  ZZ |++>       S, band 3                    77       5    3.89  X_A X_B 3 (3)            X_A X_B 0.02170+-0.00046                                           0.02170+-0.00046  0.01792+-0.00042
+   3  ZZ |++>       S, band 3, patch orders      77       5    3.86  X_A X_B 2 (2)            X_A X_B 0.02657+-0.00051                                           0.02657+-0.00051  0.02313+-0.00048
+   3  ZZ |++>       U, bus 3                     75       5    3.86  X_A X_B 2 (2)            X_A X_B 0.02495+-0.00049                                           0.02495+-0.00049  0.02109+-0.00045
+   3  ZZ |++>       U, bus 4                     89       5    3.87  X_A X_B 2 (2)            X_A X_B 0.01953+-0.00044                                           0.01953+-0.00044  0.01593+-0.00040
+   3  ZZ |++>       U, bus 5                    103       5    3.89  X_A X_B 3 (3)            X_A X_B 0.01777+-0.00042                                           0.01777+-0.00042  0.01458+-0.00038
+   3  ZZ |++>       strip 5                      65       5    3.87  X_A X_B 3 (3)            X_A X_B 0.01920+-0.00043                                           0.01920+-0.00043  0.01609+-0.00040
+   3  XX |00>       strip 3                      53       5    3.84  Z_A Z_B 3 (3)            Z_A Z_B 0.01663+-0.00040                                           0.01663+-0.00040  0.01364+-0.00037
+   3  XX |00>       S, band 3                    73       5    3.86  Z_A Z_B 3 (3)            Z_A Z_B 0.01892+-0.00043                                           0.01892+-0.00043  0.01519+-0.00039
+   3  XX |00>       S, band 3, patch orders      73       5    3.86  Z_A Z_B 2 (2)            Z_A Z_B 0.02123+-0.00046                                           0.02123+-0.00046  0.01805+-0.00042
+   3  XX |00>       U, bus 3                     75       5    3.86  Z_A Z_B 2 (2)            Z_A Z_B 0.02350+-0.00048                                           0.02350+-0.00048  0.02086+-0.00045
+   3  XX |00>       U, bus 4                     89       5    3.86  Z_A Z_B 2 (2)            Z_A Z_B 0.01859+-0.00043                                           0.01859+-0.00043  0.01543+-0.00039
+   3  XX |00>       U, bus 5                    103       5    3.86  Z_A Z_B 3 (3)            Z_A Z_B 0.01696+-0.00041                                           0.01696+-0.00041  0.01413+-0.00037
+   3  XX |00>       strip 5                      65       5    3.85  Z_A Z_B 3 (3)            Z_A Z_B 0.01952+-0.00044                                           0.01952+-0.00044  0.01593+-0.00040
+   5  ZZ |00>       strip 5                     149       7    5.44  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00319+-0.00018, Z_A 0.00103+-0.00010, Z_B 0.00089+-0.00009  0.00449+-0.00021  0.00299+-0.00017
+   5  ZZ |00>       S, band 5                   209       7    5.47  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00603+-0.00024, Z_A 0.00082+-0.00009, Z_B 0.00070+-0.00008  0.00693+-0.00026  0.00494+-0.00022
+   5  ZZ |00>       S, band 5, patch orders     209       7    5.45  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00600+-0.00024, Z_A 0.00104+-0.00010, Z_B 0.00091+-0.00010  0.00715+-0.00027  0.00521+-0.00023
+   5  ZZ |00>       U, bus 5                    207       7    5.45  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00553+-0.00023, Z_A 0.00096+-0.00010, Z_B 0.00090+-0.00009  0.00666+-0.00026  0.00512+-0.00023
+   5  ZZ |00>       U, bus 6                    229       7    5.45  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00644+-0.00025, Z_A 0.00095+-0.00010, Z_B 0.00088+-0.00009  0.00777+-0.00028  0.00548+-0.00023
+   5  ZZ |00>       U, bus 9                    295       7    5.45  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00991+-0.00031, Z_A 0.00094+-0.00010, Z_B 0.00088+-0.00009  0.01111+-0.00033  0.00786+-0.00028
+   5  ZZ |00>       strip 9                     189       7    5.45  m_ZZ 5, Z_A 5, Z_B 5     m_ZZ 0.00571+-0.00024, Z_A 0.00083+-0.00009, Z_B 0.00100+-0.00010  0.00671+-0.00026  0.00470+-0.00022
+   5  ZZ |++>       strip 5                     149       7    5.44  X_A X_B 5 (5)            X_A X_B 0.00434+-0.00021                                           0.00434+-0.00021  0.00281+-0.00017
+   5  ZZ |++>       S, band 5                   209       7    5.47  X_A X_B 5 (5)            X_A X_B 0.00500+-0.00022                                           0.00500+-0.00022  0.00320+-0.00018
+   5  ZZ |++>       S, band 5, patch orders     209       7    5.45  X_A X_B 3 (3)            X_A X_B 0.00660+-0.00026                                           0.00660+-0.00026  0.00412+-0.00020
+   5  ZZ |++>       U, bus 5                    207       7    5.45  X_A X_B 3 (3)            X_A X_B 0.00624+-0.00025                                           0.00624+-0.00025  0.00364+-0.00019
+   5  ZZ |++>       U, bus 6                    229       7    5.45  X_A X_B 3 (3)            X_A X_B 0.00478+-0.00022                                           0.00478+-0.00022  0.00289+-0.00017
+   5  ZZ |++>       U, bus 9                    295       7    5.45  X_A X_B 5 (5)            X_A X_B 0.00391+-0.00020                                           0.00391+-0.00020  0.00256+-0.00016
+   5  ZZ |++>       strip 9                     189       7    5.45  X_A X_B 5 (5)            X_A X_B 0.00542+-0.00023                                           0.00542+-0.00023  0.00329+-0.00018
+   5  XX |00>       strip 5                     149       7    5.42  Z_A Z_B 5 (5)            Z_A Z_B 0.00439+-0.00021                                           0.00439+-0.00021  0.00257+-0.00016
+   5  XX |00>       S, band 5                   205       7    5.45  Z_A Z_B 5 (5)            Z_A Z_B 0.00467+-0.00022                                           0.00467+-0.00022  0.00264+-0.00016
+   5  XX |00>       S, band 5, patch orders     205       7    5.45  Z_A Z_B 3 (3)            Z_A Z_B 0.00534+-0.00023                                           0.00534+-0.00023  0.00319+-0.00018
+   5  XX |00>       U, bus 5                    207       7    5.45  Z_A Z_B 3 (3)            Z_A Z_B 0.00594+-0.00024                                           0.00594+-0.00024  0.00358+-0.00019
+   5  XX |00>       U, bus 6                    229       7    5.45  Z_A Z_B 4 (4)            Z_A Z_B 0.00476+-0.00022                                           0.00476+-0.00022  0.00268+-0.00016
+   5  XX |00>       U, bus 6, patch orders      229       7    5.45  Z_A Z_B 3 (3)            Z_A Z_B 0.00467+-0.00022                                           0.00467+-0.00022  0.00288+-0.00017
+   5  XX |00>       U, bus 9                    295       7    5.45  Z_A Z_B 5 (5)            Z_A Z_B 0.00387+-0.00020                                           0.00387+-0.00020  0.00233+-0.00015
+   5  XX |00>       strip 9                     189       7    5.42  Z_A Z_B 5 (5)            Z_A Z_B 0.00517+-0.00023                                           0.00517+-0.00023  0.00318+-0.00018
+
 6. Chip account for patches and their routing region at d = 3 and 5 (surgery_chip with Beta-1 physics; no layout, no mask)
    lines: one XY and one flux line per qubit, one flux line per coupler, two per feedline (as the design reviews count them); feedlines: at most 9 resonators each
    frequencies: distinct design frequencies of the qubits (the 8-frequency plan: 4 data + 4 measure colours); collisions: pairs flagged by the collision rules;
    CZ combinations: distinct (measure, data) frequency pairs among the couplers
+   max |ZZ|: largest idle ZZ over the pairs after the CZ calibration of the cached pair classes (before it, the couplers' typed residual: 5.0)
 
    d = 3
    lattice                               qubits  (data  measure)  couplers  feedlines  lines  frequencies  collisions  CZ combinations  max |ZZ| kHz
-   1 patch (Beta-1, for reference)           17      9        8         24          2     62            8           0               16           5.0
-   2 patches, ZZ (adjacent)                  41     21       20         64          5    156            8           0               16           5.0
-   2 patches, ZZ, strip 3                    53     27       26         84          6    202            8           0               16           5.0
-   2 patches, ZZ, strip 5                    65     33       32        104          8    250            8           0               16           5.0
-   2 patches, ZZ, strip 7                    77     39       38        124          9    296            8           0               16           5.0
-   2 patches, XX (adjacent)                  41     21       20         64          5    156            8           0               16           5.0
-   2 patches, XX, strip 3                    53     27       26         84          6    202            8           0               16           5.0
-   2 patches, XX, strip 5                    65     33       32        104          8    250            8           0               16           5.0
-   2 patches, XX, strip 7                    77     39       38        124          9    296            8           0               16           5.0
-   3 patches, CNOT (adjacent)                65     33       32        104          8    250            8           0               16           5.0
-   3 patches, CNOT, strips 3                 89     45       44        144         10    342            8           0               16           5.0
-   3 patches, CNOT, strips 5                113     57       56        184         13    436            8           0               16           5.0
-   3 patches, CNOT, strips 7                137     69       68        224         16    530            8           0               16           5.0
+   1 patch (Beta-1, for reference)           17      9        8         24          2     62            8           0               16           4.5
+   2 patches, ZZ (adjacent)                  41     21       20         64          5    156            8           0               16           4.5
+   2 patches, ZZ, strip 3                    53     27       26         84          6    202            8           0               16           4.5
+   2 patches, ZZ, strip 5                    65     33       32        104          8    250            8           0               16           4.5
+   2 patches, ZZ, strip 7                    77     39       38        124          9    296            8           0               16           4.5
+   2 patches, XX (adjacent)                  41     21       20         64          5    156            8           0               16           4.5
+   2 patches, XX, strip 3                    53     27       26         84          6    202            8           0               16           4.5
+   2 patches, XX, strip 5                    65     33       32        104          8    250            8           0               16           4.5
+   2 patches, XX, strip 7                    77     39       38        124          9    296            8           0               16           4.5
+   3 patches, CNOT (adjacent)                65     33       32        104          8    250            8           0               16           4.5
+   3 patches, CNOT, strips 3                 89     45       44        144         10    342            8           0               16           4.5
+   3 patches, CNOT, strips 5                113     57       56        184         13    436            8           0               16           4.5
+   3 patches, CNOT, strips 7                137     69       68        224         16    530            8           0               16           4.5
+   2 patches, ZZ, bus d (U)                  75     38       37        122          9    290            8           0               16           4.5
+   2 patches, XX strip + ZZ bus d            82     41       41        138         10    322            8           0               16           4.5
+   2 patches, ZZ, S band d                   77     39       38        124          9    296            8           0               16           4.5
 
    d = 5
    lattice                               qubits  (data  measure)  couplers  feedlines  lines  frequencies  collisions  CZ combinations  max |ZZ| kHz
-   1 patch (Beta-1, for reference)           49     25       24         80          6    190            8           0               16           5.0
-   Gamma-1 (d = 7 memory, reference)         97     49       48        168         11    384            8           0               16           5.0
-   2 patches, ZZ (adjacent)                 109     55       54        188         13    432            8           0               16           5.0
-   2 patches, ZZ, strip 3                   129     65       64        224         15    512            8           0               16           5.0
-   2 patches, ZZ, strip 5                   149     75       74        260         17    592            8           0               16           5.0
-   2 patches, ZZ, strip 7                   169     85       84        296         19    672            8           0               16           5.0
-   2 patches, XX (adjacent)                 109     55       54        188         13    432            8           0               16           5.0
-   2 patches, XX, strip 3                   129     65       64        224         15    512            8           0               16           5.0
-   2 patches, XX, strip 5                   149     75       74        260         17    592            8           0               16           5.0
-   2 patches, XX, strip 7                   169     85       84        296         19    672            8           0               16           5.0
-   3 patches, CNOT (adjacent)               169     85       84        296         19    672            8           0               16           5.0
-   3 patches, CNOT, strips 3                209    105      104        368         24    834            8           0               16           5.0
-   3 patches, CNOT, strips 5                249    125      124        440         28    994            8           0               16           5.0
-   3 patches, CNOT, strips 7                289    145      144        512         33   1156            8           0               16           5.0
+   1 patch (Beta-1, for reference)           49     25       24         80          6    190            8           0               16           4.5
+   Gamma-1 (d = 7 memory, reference)         97     49       48        168         11    384            8           0               16           4.5
+   2 patches, ZZ (adjacent)                 109     55       54        188         13    432            8           0               16           4.5
+   2 patches, ZZ, strip 3                   129     65       64        224         15    512            8           0               16           4.5
+   2 patches, ZZ, strip 5                   149     75       74        260         17    592            8           0               16           4.5
+   2 patches, ZZ, strip 7                   169     85       84        296         19    672            8           0               16           4.5
+   2 patches, XX (adjacent)                 109     55       54        188         13    432            8           0               16           4.5
+   2 patches, XX, strip 3                   129     65       64        224         15    512            8           0               16           4.5
+   2 patches, XX, strip 5                   149     75       74        260         17    592            8           0               16           4.5
+   2 patches, XX, strip 7                   169     85       84        296         19    672            8           0               16           4.5
+   3 patches, CNOT (adjacent)               169     85       84        296         19    672            8           0               16           4.5
+   3 patches, CNOT, strips 3                209    105      104        368         24    834            8           0               16           4.5
+   3 patches, CNOT, strips 5                249    125      124        440         28    994            8           0               16           4.5
+   3 patches, CNOT, strips 7                289    145      144        512         33   1156            8           0               16           4.5
+   2 patches, ZZ, bus d (U)                 207    104      103        366         23    826            8           0               16           4.5
+   2 patches, XX strip + ZZ bus d           218    109      109        394         25    880            8           0               16           4.5
+   2 patches, ZZ, S band d                  209    105      104        368         24    834            8           0               16           4.5
 
    fabrication Monte Carlo on every d = 5 lattice (junction spread 0.5 % after trimming and 2 % as fabricated; 100 samples each, seed 7; static collision rules):
    2 patches, ZZ (adjacent)              spread 0.5 %: collision-free  99/100, frequency scatter 14 MHz rms
@@ -445,6 +598,12 @@ qubits that join at a merge (gap and strip data, new seam faces) are prepared ju
    3 patches, CNOT, strips 5             spread 2.0 %: collision-free  72/100, frequency scatter 57 MHz rms
    3 patches, CNOT, strips 7             spread 0.5 %: collision-free  96/100, frequency scatter 14 MHz rms
    3 patches, CNOT, strips 7             spread 2.0 %: collision-free  66/100, frequency scatter 58 MHz rms
-   collision-free, over the 12 lattices: 96-100 of 100 at 0.5 %, 66-91 of 100 at 2 %
+   2 patches, ZZ, bus d (U)              spread 0.5 %: collision-free  96/100, frequency scatter 14 MHz rms
+   2 patches, ZZ, bus d (U)              spread 2.0 %: collision-free  75/100, frequency scatter 58 MHz rms
+   2 patches, XX strip + ZZ bus d        spread 0.5 %: collision-free  99/100, frequency scatter 14 MHz rms
+   2 patches, XX strip + ZZ bus d        spread 2.0 %: collision-free  58/100, frequency scatter 58 MHz rms
+   2 patches, ZZ, S band d               spread 0.5 %: collision-free  99/100, frequency scatter 14 MHz rms
+   2 patches, ZZ, S band d               spread 2.0 %: collision-free  75/100, frequency scatter 58 MHz rms
+   collision-free, over the 15 lattices: 96-100 of 100 at 0.5 %, 58-91 of 100 at 2 %
 
-runtime 4673 s
+runtime 10918 s

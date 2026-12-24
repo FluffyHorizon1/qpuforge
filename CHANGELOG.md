@@ -33,6 +33,17 @@ two and three d = 5 patches with their routing region. `surgery_study` sections 
 at a merge are now prepared just in time instead of at the start of the program, which moves every figure of an
 operation with a merge (`results/surgery_study.{txt,json}` regenerated).
 
+Lattice surgery, routes with bends and a decoder for real time: correlated union-find, the correlated decoder with
+union-find in both passes, which needs no matching; an operation-count model of its cycles on two stated hardware
+designs; the circuit-level fault distance of every decoded observable; and parity measurements through routes that
+bend (an S between offset patches, a U bus below side-by-side patches), with CZ orders in the route chosen by a model
+of hook errors. At d = 5 with Beta-1 physics correlated union-find gets some output of a CNOT wrong in 0.41 % of runs,
+against 0.66 % for joint union-find and 0.40 % for correlated matching, and on the parallel-growth model each of the
+1,600,000 shots of the study's decoder comparison is decoded within 4.84 µs of its last round. An S band only d deep
+keeps the full distance; a U bus must be 2d − 1 deep for it (d = 3 and 5). New and changed in `surgery_study`:
+sections 4, 4b, 5d and 6 (`results/surgery_study.{txt,json}` regenerated; every number of the other sections is
+unchanged).
+
 The next decoding items of Phase Gamma: herald weights derived from the leakage model, as an option beside the fixed
 factors (which stay the default); heralding of data-qubit leakage through DQLR (measured: with heralds it is never
 better than DQLR that dumps the leakage on a resolved difference); and an operation-count model of the streaming
@@ -60,6 +71,18 @@ leakage and with exact matching it lowers the failures without heralds by 4.5%, 
 derived herald weights the figures are 2.7%, not resolved, 4.2% and 10.4%. At the chip's own leakage no change is
 resolved at d = 3 and 5; d = 7 was not decoded there. Study: `examples/leak_prior_study.cpp` ->
 `results/leak_prior_study.{txt,json}`.
+
+Correlated decoding with union-find in both passes (`qpuforge surgery --decoder correlated-uf`), and three rules for
+what the first pass of a two-pass decoder tells the second. The rules also repair the earlier two-pass decoder
+(matching second): at d = 3 it decoded some single faults wrongly that joint matching decodes rightly (90 mechanisms
+over 4 of the study's 22 points; none with the rules), and at an eighth of Beta-1's noise it failed 1.8 times as often
+as joint matching (d = 3 memory, Z basis). At the chips' own noise the rules lower the failures by 3 % at d = 3 and by
+up to 3 % at d = 5. On the same shots, with Beta-1 physics, two union-find passes fail 0.79 and 0.60 times as often as
+one at d = 3 and 5 (memory, ZZ, XX and CNOT together) and 0.38 times at d = 7 (memory only), at 1.4 to 2.5 times the
+decode time. As software they are no faster than exact joint matching. Cycle figures are the two models of
+`docs/design/streaming-union-find-fpga.md`; nothing was synthesised, and the decoder works on whole experiments, not
+in streaming windows. Study: `examples/correlated_uf_study.cpp` -> `results/correlated_uf_study.{txt,json}`,
+`docs/design/correlated-union-find.md`.
 
 A strict command line: each command accepts only its own options, and an unknown, misspelt or repeated option, a
 missing value or a malformed number is a usage error (exit 1), reported before any file is read.
@@ -338,6 +361,25 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   for each the error per observable, the shots with any observable wrong, the shots that differ from, are fixed or are
   broken relative to the first decoder, and the decode time per shot. `SurgeryResult` gains `decoder`, `decode_ns`,
   `differ`, `any_fixed` and `any_broken`.
+- `surgery.hpp`, rules for the hints of two-pass decoding: `decode_correlated` is now the one decoder behind
+  `SurgeryDecoder::Correlated` and `CorrelatedUF` (the second pass is a parameter). `CorrelatedOptions` holds the
+  rules for the edges that one first-pass edge names: `HintSupport` (an edge needs a fired detector at one of its
+  ends; a group in which no edge has one passes whole), `exclusive` (no two of them into one detector that did not
+  fire, or into the boundary) and `HintWeights` (weighed against the likeliest of them). Its other switches are
+  variants that the study measures and that are not the default: more than two passes, hints from every fully grown
+  edge of the first pass, softened hints. `CorrelatedOptions::unfiltered()` is the decoder before the rules.
+- `surgery.hpp`: `sweep_single_faults` and `sweep_fault_pairs` decode chosen faults with and without the hints, which
+  shows a loss of distance that a Monte Carlo run at the chip's own noise hides. `run_surgery_decoders` takes options
+  per decoder (`SurgeryDecoderSpec`), so one run compares several rules shot by shot, and `SurgeryResult::worse_than`
+  counts the shots that one decoder gets wrong and another right. `run_correlated_profile` counts the operations of
+  both passes and of the hint transfer between them, and prices them with `UFCostModel` (new members `hint_fixed`,
+  `hint_row`, `hint_pair`, `hint_kept`).
+- CLI: `qpuforge surgery --hints filtered|unfiltered` for the two-pass decoders.
+- `examples/correlated_uf_study.cpp`, `results/correlated_uf_study.{txt,json}` and
+  `docs/design/correlated-union-find.md`.
+- Tests: group `correlated_uf` (63 checks, label `qec`) and 13 more checks in `surgery_joint` (84 now). The
+  thread-count determinism digest and the GPU sampler's test cover the new decoder (the GPU test has not run on a
+  device since). CLI guards for the two options, and a smoke run of the study (`smoke_correlated_uf_study`).
 - `surgery.hpp`, routing: `surgery_parity`, `surgery_cnot`, `surgery_experiment` and `surgery_cnot_reference` take a
   `gap` (odd, default 1). With `gap` > 1 the patches are joined through a routing strip, d wide and `gap` long, which
   is merged with both patches for the measurement and read out at the split. Strips are straight.
@@ -381,6 +423,59 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - `tools/results_policy.json` lists `results/surgery_study.{json,txt}`; the full tier of `check_reproducibility.py`
   runs `surgery_study --smoke` and compares the shot-independent fields of every entry it shares with the committed
   file (`compare_surgery_points`), and `compare` masks the study's decode times and runtime.
+- `surgery.hpp`, correlated union-find: `SurgeryDecoder::CorrelatedUF` runs the two passes of the correlated decoder
+  with union-find in the second as well (the lowered weights as the edge lengths of that call; `decode_scaled` with
+  `DecodeMethod::UnionFind`). `surgery_decoder_two_pass` tells the two correlated decoders apart from the others.
+- `surgery.hpp`, cost model: `run_surgery_uf_profile` (`SurgeryUFProfile`) decodes the shots of `run_surgery_decoders`
+  with the operation counters of `unionfind.hpp` on, for joint union-find and correlated union-find (each shot one
+  window), and turns the counts into cycles with `UFCostModel`. It returns histograms of the counts and of the cycles
+  per shot (the reaction time with an idle decoder) and the decision time of the final round when the shots of a block
+  follow each other. The counts and cycles are integers and each block's stream runs in order on one thread, so the
+  result does not depend on the thread count.
+- `surgery.hpp`, fault distance: `surgery_fault_distance` (`SurgeryFaultDistance`), the smallest number of single-fault
+  mechanisms that flip a decoded observable and no decoded detector (the shortest odd cycle of the decoders' graph),
+  with the mechanisms of one shortest cycle.
+- `surgery.hpp`, routes with bends:
+  - Regions: `SurgeryRect` and `SurgeryRegion::more` (a region is the union of rectangles, each with the boundary
+    type of its outer edges); `SurgeryRegion::in_main`, `edge_of` and `cells`. `region_faces` decides every face next to
+    the region by how many of its data are inside and refuses pinches, type changes along an edge, mixed concave corners
+    and convex corners that would leave a data qubit unprotected. `make_surgery_lattice`, and `build_surgery` for the
+    regions of the phases, also check the whole region (`surgery_detail::check_region`, `check_merged_region`): one
+    piece, no hole, patches met only at their top or bottom (ZZ) or left or right (XX); with route rectangles also
+    whole patches, two patches at least on every piece of route, and boundaries of the right type. A region with route
+    rectangles that passes measures the parity of the patches that each piece of route joins, and nothing else.
+  - Builders: `surgery_parity(..., gap, shift)` (an S: patch B moved sideways, the route bending twice through a band
+    `gap` deep) and `surgery_parity_bus` (a U: two side-by-side or stacked patches merged through a bus along them).
+    Bands and buses are 3 to 99 deep, shifts up to 98 and patches on a bus up to 99 apart (`surgery_detail::kMaxBend`).
+    `surgery_detail::notch_corners` and `remove_cell` leave out the corner data qubits the face rules refuse;
+    `surgery_detail::route_path` finds the route qubits of the conserved product.
+  - CZ order: `surgery_detail::orient_route_hooks` (`SurgerySchedule::hook_aware_routes`, on by default) gives the
+    other order to the route faces of the merge's type on anti-diagonal chains with no patch face
+    (`surgery_detail::route_free_chains`, `turn_face`), so that their hook errors run along the band, if that raises
+    the merged region's distance in a model with hooks (`surgery_detail::hook_distance`: errors on single data and the
+    hooks of weight-4 faces, against logicals from a GF(2) kernel, `gf2_logicals`); otherwise every face keeps the
+    patches' order. The study's S bands d deep take the turned orders (those 2d − 1 deep already reach d with the
+    patches' orders), its U buses d and 2d − 1 deep keep the patches' orders, and an XX bus 6 deep at d = 5 is turned.
+    `surgery_patch_orders` rebuilds an experiment with the patches' orders everywhere.
+- CLI: `qpuforge surgery --decoder correlated-uf` (also in `all`), `--shift S` (zz, xx: an S route through a band
+  `--gap` deep) and `--bus DEPTH` (zz, xx: a U route, the patches `--gap` apart). In the option table, the usage and the
+  `cli_*` guards (`cli_ok_surgery_shift`, `cli_ok_surgery_bus`, `cli_surgery_odd_shift`, `cli_surgery_shallow_bus`,
+  `cli_surgery_shift_and_bus`, `cli_surgery_cnot_bus`, `cli_surgery_shallow_band`, and the decoder guards).
+- `examples/surgery_study.cpp`: correlated union-find in section 4; section 4b, the union-find decoders on the hardware
+  cost model (cycles per shot, reaction time and stream decision time against the operation's duration); section 5d,
+  routes with bends: (a) geometry, noiseless check and the hook model's distance with each order, and the choice
+  against every subset of the free chains for 96 S and U routes at d = 3 and 5 (U every depth from 3 to 2d + 1 with
+  the patches one apart, S every odd depth in that range and every even shift from 2 to 2d); (b) the fault distance of
+  every decoded observable (with the hook model's for the conserved product) and the logical error, for S routes with
+  hook-aware and patch orders and U routes d, d + 1 and 2d - 1 deep, against straight strips of the same depth; in
+  section 6 three lattices more (a bus below two side-by-side patches, the same patches with the straight strip as well,
+  an S). New JSON sections `uf_cost`, `bends_noiseless_check`, `bends_hook_model` and `bends`, compared by
+  `check_reproducibility.py` on their shot-independent fields.
+- Tests: group `surgery_bends` (42 checks, labels `qec` and `slow`), with straight strips 3 and 5 frozen by a digest
+  of 112 circuits computed on `main` before routes with bends; in `surgery_joint` (92 checks, 21 more) the new decoder
+  in the shot-by-shot recount, its gain over joint union-find, the cost profile against the decoders on the same shots
+  and against a shot-by-shot recount of its cycle and stream accounting and of its predictions, and the fault distance
+  of every d = 3 observable. The determinism guard covers the new decoder, the cost profile and a ZZ measurement through a bus.
 - Tests: `cli_*` guards (label `unit`) for unknown options, missing values, malformed numbers and choices, repeated and
   extra arguments, one accepted invocation per command with every option given (two for `new`, a topology and
   `--preset`; three for `qec`: the burst options, then the decoding options and the streaming decoder at non-default
@@ -490,6 +585,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   group, 511 in all) and the `cli_materials_alpha1_handwritten` guard.
 
 ### Fixed
+- A model formed from measured data kept parts of the design's report. `model_from_measurement` put the measured values
+  in place but left the summary (mean T1, T2 and gate errors, largest idle ZZ) at the design's, and with it T2 where
+  only T1 was measured and a gate error where only its parts were. In the truth report of `synthesize_characterisation`
+  (the true parameters of the virtual chip) the gate errors and the summary were the design's too, and T2 left out the
+  hidden dephasing. Both functions now form these entries again, with the formulas of `analyze` and
+  `calibrate_chip_cz`, and one function, `summarize_report`, forms the summary for all four. Where the one-qubit gate
+  error was measured for some qubits only, that of the others uses the mean control error of the measured ones, as the
+  noise model already did. A readout error that was not measured stays the design's. No program prints these reports, and
+  the noise model and the hardware gates never read the fields, so no output and no committed result moves. Twelve new
+  checks in `characterisation` (22 in the group) and two in `flux_line` (25).
+- `calibrate_chip_cz` rewrites every calibrated pair's `zz_idle_kHz` but left `ChipReport::max_abs_zz_kHz` at the value
+  `analyze` had formed before the calibration. On Alpha-1 v1.1 the summary read 5.000 kHz, the coupler's typed
+  residual, where the calibrated pairs reach 4.465 kHz. It is now recomputed after the write-back over every pair of
+  the report, as `analyze` forms it. The one program that prints the summary of a calibrated report is the surgery
+  study's chip account (section 6): its max |ZZ| column reads 4.5 kHz in every row (was 5.0), and its two reference
+  rows (one Beta-1 patch, Gamma-1) are calibrated like the lattice rows. No error rate, gate or review figure moves:
+  `print_report`, `fab_monte_carlo` and `alpha1_review` read the summary of `analyze` alone, no gate reads the summary,
+  and the Alpha-1 v1.1 review's "max 4.5" is taken from the calibrations themselves. Two `flux_line` checks (23 in the
+  group; one with a pair that has no coupler, which is not calibrated and still counts), and `surgery_routing`'s chip
+  account for two adjacent d = 5 patches now calibrates as the study does (one check).
 - Derived herald weights (`HeraldSpec::derived`): two probabilities of the leakage chain did not match the frame
   sampler. `frame_detail::leak_chain` counted the Z that a leaked qubit puts on its CZ partner also when the leakage
   moves to that partner. The partner is then leaked, and its Pauli frame is not read again before it is reset or
@@ -525,6 +640,49 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
   correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
   defect could be left. Graphs with measurement errors only are still refused.
+- Compiler: the default layout no longer strands the tail of a chain. `compile()` placed the logical qubits greedily
+  from the chip's centre and nowhere else, which lays a chain out towards one edge and leaves its last qubits on the far
+  side: GHZ-5 on a five-qubit line took 3 SWAPs where the identity layout takes none, GHZ-n on a line of n qubits n - 2
+  from n = 4 on. The default now keeps the centre placement when the router needs no SWAP for it; otherwise it also
+  routes the identity layout and the greedy placement from every other physical qubit and takes the first of them all
+  with the fewest SWAPs, so it never takes more SWAPs than the centre placement or the identity. A circuit that fits one
+  piece of a chip in two pieces now compiles (both of those layouts put it across the gap). The search counts SWAPs and
+  nothing else, not the noise, the length of the schedule or the number of qubits to simulate: with fewer SWAPs the
+  schedule is usually shorter but can be longer, much longer where one coupler of the chip is much weaker than the
+  others and the circuit now runs across it. The circuit can also touch more physical qubits than before, or fewer
+  (QFT-8 on a 3×3 chip: 34 SWAPs on nine qubits, before 37 on eight), which sets what a simulation costs and whether it
+  fits a backend's limit. It costs about 20 ms for GHZ-97 on Gamma-1 and nothing where the centre placement needs no
+  SWAP; where a candidate from every qubit would cost too much (very long circuits on the largest chips), a work limit
+  keeps it to every k-th qubit as a seed. If none of those can be routed, which happens on a chip in pieces, the others
+  are tried up to the first that can. The gates are read once for the whole search, so the gates on one qubit, of which
+  a circuit can have millions, are not gone through again for every candidate. Nineteen checks in `compiler`.
+
+  What moves: GHZ-n on a line of n qubits takes no SWAP; a GHZ state across the whole chip takes 3 SWAPs instead of 5 on
+  the 17-qubit presets, 9 instead of 13 on Beta-1 and 11 instead of 19 on Gamma-1; QFT-6 takes 12 instead of 13 on the
+  3×3 chip of the design study and 10 instead of 13 on the presets; the 48 random circuits of the `compiler` test take 7
+  to 14 % fewer. `qpuforge run` and `qpuforge budget` therefore print other figures for circuits that are not native to
+  the chip. No review, decoder or surgery number moves: those circuits are compiled with the trivial layout. Regenerated:
+  - `results/design_study.{csv,txt}`, which moves in its QFT-6 column only. On the tunable-coupler chip the
+    300-trajectory estimate goes 0.757 → 0.745 with a standard error of 0.023 on each, while the exact density-matrix
+    fidelity of the two compiled circuits goes 0.752 → 0.764. On the fixed-coupling chips both circuits use the same six
+    qubits; which logical qubit sits where, and when, then decides more than the one SWAP, because the ZZ interaction is
+    always on (exact: 0.014 → 0.009 at g = 6 MHz, 0.018 → 0.048 at 8 MHz, against 0.016 for a fully mixed state). The CSV
+    now quotes the variant name that contains a comma: that row had 13 fields under a header of 12.
+  - `results/run_ghz5_{tunable,fixed}.txt` (`qpuforge run` of GHZ-5 on a 3×3 chip): no SWAP instead of one, state fidelity
+    0.961 → 0.977 with tunable couplers and 0.848 → 0.942 with fixed ones. They now have a row in
+    `results/PROVENANCE.md`, and the fast tier of `tools/check_reproducibility.py` regenerates them.
+- Device model: a fixed coupling without capacitance (`"C_fF": 0`, one way to write a dead coupler in a chip file) is
+  no coupler any more. It counted as one whose CZ never ends or, where the rest of the capacitance network leaves the
+  pair a stray coupling, takes milliseconds or longer. Circuits were laid out across it, the mean CZ error of the
+  report was infinite or above 1, and a distance-3 memory experiment gave a logical error rate as if the gate worked.
+  `analyze` now names the pair in the warnings and does not count it as designed: circuits go around it, `compile()`
+  throws where nothing leads around it, and a memory experiment that needs it is refused. On chips with tunable
+  couplers nothing changes; there the coupler element carries the gate. No committed design has such a coupling. Three
+  checks in `compiler` (26 in the group).
+- Emulator: with more than 64 OpenMP threads `run()` could lose shots, crash or hang. It kept the counts in 64 maps, and
+  two threads whose numbers are 64 apart wrote into the same one: with 160 threads on four cores 3 of 12 runs of 600,000
+  shots reported fewer. Each trajectory now counts its own shots and adds them under a lock, so no storage is sized by a
+  number of threads. Up to 64 threads the results are the same as before. One check in `xeb`.
 - CLI: `qpuforge qec --herald --herald-weights derived --bursts --veto` stopped with exit status 2, because the setup of
   the veto runs had no herald model. The memory runs and the veto now make their setups in one place.
 - `test_determinism`: the per-shot record of the run with derived herald weights was hashed in the same expression as the
@@ -553,6 +711,20 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 - CLI: `hwgate --out`, `cz --out`, the `synth-chip` data file and the `gds --cells` write-back fail with "cannot write"
   (exit 2) when the file cannot be opened or written, as `gds::write` does. `save_design` (`qpuforge new`) and
   `write_layout_svg` (`qpuforge layout`) throw likewise. All of them used to report "wrote" for a missing directory.
+- Measurement records: a classical bit keeps the last measurement written to it, in the order of the circuit. `run()`
+  gave the OR of the final measurements of a bit, and in a circuit that resets or reuses a qubit the last one in time
+  won, which can be another one. `run_records()` returns the final measurements too; in a circuit that neither resets
+  nor reuses a qubit its records were all 0. `run()` counts any number of classical bits (those from 64 on were lost or
+  mixed up with the first ones). A measurement into a classical bit that the circuit does not have is refused. An error
+  inside a trajectory of `run_records()` or `run_ghz_fidelity()` reaches the caller; it ended the program. Group
+  `dynamic_circuits` (85 checks, 3 before).
+- `qpuforge run` of a circuit that resets a qubit, or uses one again after its measurement, printed "state fidelity
+  nan" and called the ideal output distribution uniform. It now says that there is no state fidelity and that each
+  trajectory gives one shot. `qpuforge budget` printed a table of "nan" for such a circuit and now refuses it (exit 2),
+  as does `run_density_fidelity()`, which compared with the state after one random set of outcomes.
+  `run_ghz_fidelity()` ignored `RunOptions::noisy`.
+- `qpuforge run` and `budget`: `ghz:N`, `qft:N` and `bv:N` wider than the chip are refused before the circuit is built
+  (`qft:30000` has 450 million gates). Guards `cli_run_reused_qubit`, `cli_budget_reused_qubit`, `cli_circuit_too_wide`.
 - Review and study programs (`alpha1_v11_review`, `beta1_review`, `gamma1_review`, `decoder_study`, `decoder_sweeps`,
   `decoder_study2`, `surgery_study`, `flux_distortion_study`): `provenance.source_commit` and `provenance.source_tree_dirty` now describe the tree the program was
   built from. They were compile definitions (`QPUFORGE_GIT_SHA`, `QPUFORGE_GIT_DIRTY`; no longer read) computed when
@@ -585,12 +757,10 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   round. A `//` comment in a file whose lines end with CR alone ends with its line; it took the rest of the file with
   it. A byte-order mark before the header is skipped. `u2` and `u3` with very large angles give a unitary matrix: the
   sum φ + λ in one of its entries was rounded (from about 1e12 on by more than 1e-5) or overflowed.
-- `run()`, and with it `qpuforge run` and `budget`, counts the outcomes of at most 64 classical bits and now refuses a
-  circuit with more, whose bits from 64 on were lost or mixed up with the first ones. `simulate_logical()` and
-  `run_ghz_fidelity()` have the limit of 28 qubits that `run()` has, and `random_xeb()` refuses an edge that does not
-  join two qubits of the circuit. `simulate_logical()` skipped the native operations of compiled programs and resets,
-  and ignored that a qubit had been measured. It now refuses native operations, a reset after a gate on the qubit, and a
-  qubit that is used again after its measurement.
+- `simulate_logical()` and `run_ghz_fidelity()` have the limit of 28 qubits that `run()` has, and `random_xeb()` refuses
+  an edge that does not join two qubits of the circuit. `simulate_logical()` skipped the native operations of compiled
+  programs and resets, and ignored that a qubit had been measured. It now refuses native operations, a reset after a
+  gate on the qubit, and a qubit that is used again after its measurement.
 - `qft(n)` for n > 31 and `bernstein_vazirani(n, secret)` for n > 64 no longer build wrong gates.
 - `qpuforge qec --decoder uf-stream --herald` decoded with the batch union-find decoder in two places. The
   "decoded without heralds" comparison copied the options before the streaming decoder was attached. And
@@ -610,6 +780,18 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   that logical (5c, Limitations). The decoder bullets now give the ranges the study prints (the correlated decoder's
   d = 3 band and its decode-time ratio were misquoted), and the claim that the correlated decoder keeps its gain
   through strips is backed by the strip table.
+- Two-pass correlated decoding (`SurgeryDecoder::Correlated`, `qpuforge surgery --decoder correlated`): the edges that
+  one edge of the first correction names are alternatives, and all of them were made cheaper as if they were
+  independent. At d = 3 some single faults were then decoded wrongly that joint matching decodes rightly. With the
+  rules above no fault of the detector error model is, at any point of `results/correlated_uf_study.txt`. (Leakage is
+  not in that model. A single leakage event can still be decoded wrongly with hints and rightly without.)
+  `results/surgery_study.txt` was made with the earlier decoder and stands: `surgery_study` is pinned to it.
+- `run_surgery_decoders` timed every decoder on a shot straight after the decoders before it in the list had decoded
+  the same shot, so its time depended on its place in the list. Each decoder is now timed over blocks of shots on its
+  own. The decode times in `results/surgery_study.txt` are from before. What a joint matching
+  decoder saves over one per observable was 2.1–3.5× there and is 1.4–2.3× with the new timing
+  (`results/correlated_uf_study.txt`, section 1; for the XX measurement at d = 5 with Alpha-1 v1.1 physics 3.5× then,
+  2.1× now). README, ROADMAP and the Gamma-1 spec have the new figure.
 - ROADMAP: the fabrication yield of the "2 × d5 + routing" lattices was quoted as 98–99 % for every lattice; it had
   been run on three lattices at 0.5 % junction spread. Section 6 now runs it on every d = 5 lattice at 0.5 % and 2 %.
 - `qpuforge surgery`: inputs it cannot run (`--input 0`, mixed bases such as `0+`, a CNOT whose inputs leave no
@@ -617,10 +799,20 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   used to fail while running (exit 2).
 - `surgery_detail::check_gap` had no upper bound: a strip length near `INT_MAX` overflowed the lattice coordinates.
   Strips longer than 999 are refused.
+- `build_surgery` gave a face measured for the first time a detector whenever its data had once been prepared in its
+  basis. If a route keeps cells of the route in the phase before (two buses in a row), the earlier faces have randomised
+  those data, and the detector fired at random without noise. The data must now have been prepared just before that
+  round. No builder makes such a schedule: their circuits, detectors and references do not change.
+- `build_surgery` read out a patch that ends before the last phase in the basis of its preparation and ignored its
+  `final_basis`, which it now uses. No builder ends a patch early.
 - Tests: the "strip of length 1 gives the adjacent-patch circuit" check compared two identical calls; it now compares a
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
   that a wrong value would fail.
+- `tools/check_reproducibility.py compare` reported two correct runs of the surgery study as different when a decode
+  time had another number of digits (73.37 µs in one run, 112.45 µs in the other): the mask of section 4's decode_us
+  column kept the padding in front of the number. The padding is now masked with it, and `ci_tools_masking` checks this
+  and that a changed error count still counts as a difference.
 - **The idle ZZ of two coupled qubits with the same frequency was wrong.** `analyze`, `coupler_exchange_null`,
   `CZSystem::dressed` and `spectator_dressed` took as the energy of |00⟩, |01⟩, |10⟩ and |11⟩ that of the eigenstate on
   which the state has the largest weight. With equal frequencies |01⟩ and |10⟩ mix half and half, both could take the
@@ -719,8 +911,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   `docs/design/lattice-surgery.md`, README, ROADMAP and the Gamma-1 spec. With Beta-1 physics at d = 5 the CNOT on
   |00⟩ gets some output wrong in 0.62 % of runs instead of 0.71 % (0.40 % instead of 0.42 % with correlated matching),
   and in 1.09 % instead of 1.82 % through strips of 7, where 142 qubits used to wait up to 4.6 µs; the ZZ outcome stays
-  within the Monte Carlo error (0.15 % against 0.14 %). The study's graphs have no hyperedge and no edge with mixed
-  observable masks any more, and the operations take up to 0.9 % longer (4.4 % through a strip of 7 at d = 3).
+  within the Monte Carlo error (0.15 % against 0.14 %). The study's graphs have no hyperedge any more, and those of
+  sections 4 and 5b no edge with mixed observable masks; the operations take up to 0.9 % longer (4.4 % through a strip
+  of 7 at d = 3).
 
 ### Breaking CLI changes
 
@@ -739,6 +932,20 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   which asserts exit status 0, an empty stderr and the usage text on stdout; a pass regex alone cannot see the exit status.
 
 ### API changes
+- `compiler.hpp`. **Behaviour change:** `compile()` with the default layout (`CompileOptions::layout == "auto"`) returns
+  a different `layout_initial`, and with it different SWAPs, schedule, number of simulated qubits and fidelity, wherever
+  the identity or the greedy placement from another physical qubit needs fewer SWAPs than the placement from the chip's
+  centre. A circuit that the centre placement routes without a SWAP compiles exactly as before, and `"trivial"` and
+  `"manual"` are unchanged. New in `compile_detail`: `chip_centre`; `greedy_layout(nl, gates, G, seed)`, the former
+  `auto_layout` with the seed as a parameter (from `chip_centre(G)`, with the gates that `lower()` returns, it is the old
+  default and can be passed as a manual layout); `bring_together`, the router's rule; `routed_swaps`; `auto_layout` is now
+  the search and has an optional `work_limit`; `layout_candidate_work`; `interactions`, what the search keeps of the
+  gates. `ChipGraph::connected(a, b)`.
+- `emulator.hpp`. **Behaviour change:** where several outcomes of a circuit that is measured at its end are equally likely
+  (to one part in 10⁹), `RunResult::ideal_top` is the first of them as a bit string, and `p_ideal_top` is how often that
+  one was sampled. It was the one that a hash map listed first, so what `qpuforge run` prints for a GHZ state depended on
+  the standard library: 11111 for GHZ-5 with libstdc++, now 00000. `results/run_ghz5_{tunable,fixed}.txt` change in that
+  line and in the run time. One check in `xeb`.
 - `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
   `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
   `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
@@ -747,6 +954,14 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
   out unchanged). GPU builds: the C interface `frame_gpu_abi.h` is at version 2 (herald fields, `qf_gpu_impact`, an
   extra `qf_gpu_sample` argument); `frame_gpu::sample` takes optional `frame_gpu::Hooks`.
+- `pulse.hpp`. **Behaviour change:** after `calibrate_chip_cz(D, R, ...)`, `R.max_abs_zz_kHz` is the largest `|zz_idle_kHz|` over the
+  pairs of `R` as the calibration leaves them: calibrated pairs with their calibrated idle ZZ, pairs without a coupler
+  unchanged (for a report as `analyze` forms it, with each pair listed once). It used to keep the value `analyze` had
+  formed. `analyze` alone gives what it gave before. Code that took
+  the maximum over `R.pairs` itself to avoid the stale summary gets the same value from the summary now.
+- `device.hpp`: `summarize_report(ChipReport&)` forms the summary of a report from its entries; code that changes
+  entries calls it afterwards. In `MeasuredModel::R` and the `truth` report of `synthesize_characterisation` T2, the gate
+  errors and the summary follow the measured (scattered) values; they used to keep some of the design's.
 - `layout.hpp`: the cell-level control-line budget of the reviews is `CellLineBudget` (was `LineBudget`; same members,
   same `line_budget(D, R, S, mo)`, `line_budget_summary`, `line_budget_json` overloads); `LineBudget` is #28's chip-level
   budget. `extract_capacitance` takes an optional `PanelSolution*` (was `excite` and `std::vector<PanelCharge>*`), as in #28.
@@ -757,12 +972,49 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `std::unique_ptr` more and stays move-only. New names in `qpuforge`: `SurgeryFault`, `JointEdge`, `JointDEM`,
   `SurgeryDecoder`, `build_joint_dem`, `surgery_faults`, `surgery_fault_signatures_of`, `surgery_decoder_name`,
   `run_surgery_decoders`; `surgery_fault_signatures` has an overload taking a fault list.
+- `surgery.hpp`, two-pass decoding. **`SurgeryDecoder::Correlated` and `CorrelatedUF` apply the hint rules of
+  `CorrelatedOptions` by default**, so their failures differ from before on the same seed; `CorrelatedOptions::unfiltered()` gives the earlier
+  decoder shot for shot. `run_surgery_decoders` and `run_surgery_frame` have a new last parameter `correlated` (a
+  `CorrelatedOptions`, after `gpu`), and `run_surgery_decoders` has an overload that takes a list of
+  `SurgeryDecoderSpec`. Calls with a list of decoders compile as before, except an empty list `{}` and a list in which
+  each decoder has braces of its own: those fit both overloads.
+  The rows of `SurgerySetup::correlated` are sorted likeliest first (they were in the order of the joint edges);
+  `SurgerySetup` has the new members `correlated_relative`, `correlated_back`, `correlated_back_relative`,
+  `correlated_back_pairs`, `other_hyperedge_faults` and `other_hyperedge_p`, and `SurgeryResult` has `worse_than` and
+  `correlated`. New names in `qpuforge`: `CorrelationTable`, `correlation_pairs`, `HintSupport`, `hint_support_name`,
+  `HintWeights`, `CorrelatedOptions`, `CorrelatedCounts`, `CorrelatedScratch`, `decode_correlated`, `FaultSweep`,
+  `sweep_single_faults`, `sweep_fault_pairs`, `surgery_decoder_two_pass`, `SurgeryDecoderSpec`, `CorrelatedProfile`,
+  `run_correlated_profile`.
+- `unionfind.hpp`: `UFCostModel` has the new members `hint_fixed`, `hint_row`, `hint_pair` and `hint_kept` (0 unless
+  set; `serial_bram()` and `parallel_growth()` set them) and `hint_cycles`.
+- `qec.hpp`: `FaultSignature` (and `SurgeryFault` in `surgery.hpp`) has the new member `channel`, the number of the noise
+  channel that the mechanism is an outcome of. The fault enumerations set it; two mechanisms with one number exclude
+  each other. -1, the default, stands for a mechanism of its own.
 - `compiler.hpp`: `CompileOptions` has a third member, `retime` (empty by default: `compile()` is unchanged for every
   caller that does not set it), and `ScheduledOp` is a new name in `qpuforge`.
 - `surgery.hpp`: `SurgerySchedule::just_in_time` (default `true`) changes the compiled schedule of every surgery
   experiment that has qubits joining at a merge; set it to `false` for the as-soon-as-possible schedule of before.
   `SurgeryExperiment::joining`, `SurgerySetup::timing` and `SurgeryResult::differ_with` are new members, `SurgeryJoin`
   and `SurgeryTiming` new names. `surgery_detail::check_gap` refuses strips longer than `surgery_detail::kMaxGap` (999).
+- `surgery.hpp`, routes with bends: `SurgeryRegion` has a new last member, `more` (aggregate initialisation with the
+  five values of before still compiles, with a missing-initialiser warning under `-Wextra`). `SurgeryDecoder` has a new
+  enumerator, `CorrelatedUF`. `surgery_parity` has a new last parameter `shift` and `surgery_experiment` two, `shift`
+  and `bus` (all default 0: calls written for the earlier signatures compile and give the same circuits).
+  `region_faces` and `make_surgery_lattice` refuse regions that break the face rules, are in separate pieces or have a
+  hole (no rectangle does). `make_surgery_lattice` also refuses a main rectangle with a negative width or height, which
+  used to pass as a region without data, a straight strip of the wrong type for its patches (an XX merge of two
+  stacked ones), an origin or a size above 2048 data qubits (`surgery_detail::kMaxCoord`), a distance above 2047 (the
+  builders too, before they compute with it), two patches that share data qubits, and a region that is no merge but
+  has a rectangle with a route's edges. `build_surgery` checks the regions of the phases like `make_surgery_lattice`,
+  and refuses a face with no measure qubit on the lattice, two regions of a phase that share a data qubit, a schedule
+  without one `init_flip` (0 or 1) per patch, and an init or final basis that is neither Z nor X. It also refuses two
+  kinds of schedule that could run with a wrong result: route data that go straight from one merge into another (X_A
+  X_B or Z_A Z_B could be lost; the same merge may go on with a deeper or shallower route), and a flipped input of a
+  patch merged from the start, if the flip ends on a side that the route joins, at a face without route data (a
+  detector fired without noise). No builder makes any of these. `SurgerySchedule::hook_aware_routes` (default `true`)
+  changes the CZ order of route faces in bent routes only, and only where the hook model's distance rises.
+  `SurgeryFault` and `surgery_fault_distance` are declared earlier in the header (before `build_surgery`, which uses
+  the search), with the same definitions.
 - `qec.hpp`: `MatchingDecoder` has a second constructor, `MatchingDecoder(n_det, edges)`, from any list of edges with
   members `a`, `b`, `obs` and `p`. `obs` may be a mask of up to 8 observables; `decode()` and `decode_scaled()` then
   return the XOR of the masks along the matching instead of 0 or 1. The constructor from a `DetectorErrorModel` is
@@ -775,10 +1027,18 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   matrix that is not finite, or with a matrix that is not unitary to 1e-3, and for a measurement into a classical bit
   outside the circuit. `compile_detail::lower` (so `compile()`), `simulate_logical` and `tableau_records` call it.
   `parse_qasm` refuses what it cannot read in full (see Fixed) and has a second parameter, the largest number of gates
-  (default ten million). `run()` refuses a circuit with more than 64 classical bits, `simulate_logical()` and
-  `run_ghz_fidelity()` more than 28 qubits. The former also refuses a circuit that resets a qubit after a gate on it or
-  uses one again after its measurement, the latter a logical qubit that the program does not have, and `edge_layers`
-  (so `random_xeb`) an edge that does not join two qubits of the circuit.
+  (default ten million). `simulate_logical()` and `run_ghz_fidelity()` refuse more than 28 qubits. The former also
+  refuses a circuit that resets a qubit after a gate on it or uses one again after its measurement, the latter a logical
+  qubit that the program does not have, and `edge_layers` (so `random_xeb`) an edge that does not join two qubits of the
+  circuit.
+- `compiler.hpp`: `Compiled::measures` and the list `meas` that `compile_detail::lower` fills hold one measurement per
+  classical bit, the last one written to it. An earlier one has classical bit -1 in the gates that `lower` returns. In a
+  dynamic program it keeps its `MEASURE` op with that bit, and `build_frame_program` gives it a bit of its own after
+  those of the circuit (`FrameProgram::nclbits` is then larger than `Compiled::nclbits`). `emulator.hpp`:
+  `RunResult::dynamic` is new, and `ideal_top` is empty for a dynamic program. `run_density_fidelity` throws
+  `std::runtime_error` for a circuit that resets a qubit or uses one again after its measurement; `compile`, `run`,
+  `run_records` and `build_frame_program` throw it for a classical bit out of range. `emu_detail::record_to_bits`
+  replaces `key_to_bits`.
 - `FrameRunOptions::stream` together with heralds used in the decoder: the shots with a herald are decoded by the
   streaming decoder (they were decoded by the batch one). The streaming decoder must then be built from the setup's
   own detector error model; `run_memory_frame` throws otherwise.

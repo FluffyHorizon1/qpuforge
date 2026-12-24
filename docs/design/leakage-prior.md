@@ -305,8 +305,9 @@ failures split as above:
 | ×100 | −0.6% ± 1.9% | +48 ± 11.1 | −55 ± 19.9 | −26.1% ± 1.6% | +147 ± 16.3 | −1014 ± 51.6 |
 | ×300 | +19.5% ± 2.5% | +165 ± 16.1 | +67 ± 25.6 | +20.3% ± 2.2% | +759 ± 30.1 | −84 ± 65.1 |
 
-- **As designed the strength hardly matters** between ×3 and ×30 (2.2 to 2.9% fewer failures). The leakage rate need not
-  be known well.
+- **As designed the strength hardly matters at d = 5** between ×3 and ×30 (2.2 to 2.9% fewer failures). This does not
+  carry over to d = 3, where part of the gain is not about leakage: in trial runs that are not part of the committed
+  study a prior of ×3 gives clearly less there than one of ×10.
 - **With leaking data qubits a prior that is three to ten times too strong does better than the right one**:
   −24.4% ± 1.3% and −26.1% ± 1.6% against −16.3% ± 1.0%. A likely reason, not tested in the study: the faults of a
   long-lived excitation come in groups, independent edges with the right probabilities make such a group too unlikely,
@@ -334,8 +335,8 @@ single difference of two to three standard errors in the tables of sections 2 an
 - **Which prior is better depends on the chip.** The study compares the two on Gamma-1 only, where the herald-aware one
   is not better. With stronger measure-qubit leakage and derived herald weights it is the other way round in trial runs
   that are not part of the committed study (the d = 5 test chip of `leak_prior`, 2e-3 per CZ): the blind prior gives
-  more failures there than no prior, and the herald-aware one fewer than the blind one. `--leak-prior` applies the blind
-  prior in every case.
+  slightly more failures there than no prior, and the herald-aware one fewer than the blind one. `--leak-prior` applies
+  the blind prior in every case.
 - **Derived herald weights only.** The fixed factors, the default of `--herald`, do not take ρ_c out: they multiply
   weights that the prior has already lowered. `qpuforge qec --herald --leak-prior` decodes this way; the study has no
   run with it.

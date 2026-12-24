@@ -4,7 +4,7 @@
 > common-mode mutual M_cm behind them was weighted with a polar angle that put part of the line's flux on the wrong side of the
 > SQUID (`mask-connectivity.md`, "Flux model"). The own couplings are 0.2 to 0.3 pH larger than this note says. At the
 > slots of the 1150 µm row the worst T1 is 5.6× instead of 10.25×, and 15 of the 17 qubits miss 10×. The case for a
-> 1150 µm pitch rested on these figures and has to be made again.
+> 1150 µm pitch rested on these figures. The owner decided for 1050 µm on 24 December (`af17-1050-decisions.md`).
 >
 > Still valid: the amplitude rule for T1 (point 1 of "What the verification found") and the mechanisms under "Pitfalls".
 > The tuning mutual M and the flux reach hold for one film only. The top chip, which this note leaves out, lowers M: on a

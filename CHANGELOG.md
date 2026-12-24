@@ -533,6 +533,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   including a detector that no modelled fault flips (as when noise sources are switched off), which the seam decodes
   correctly. It now refuses only a seam detector cut off at the seam's closed time boundary, the case in which a
   defect could be left. Graphs with measurement errors only are still refused.
+- A noise model that does not fit the chip is refused. `execute`, `run`, `run_records`, `run_ghz_fidelity`,
+  `run_density_fidelity` and `build_frame_program` (so `prepare_memory` and `prepare_surgery`) take the per-qubit
+  vectors and the pair maps of a `NoiseModel` by physical qubit. They now throw `std::invalid_argument` when a vector
+  that the run asks for does not have one entry per physical qubit, when a pair map names a qubit that the chip does
+  not have, or when `leak_cz` names a qubit outside its pair, for example "build_frame_program: the noise model does
+  not match the chip (T1_ns has 3 entries for 17 qubits)". A run without noise needs no vectors, and a channel that is
+  switched off may leave its vectors empty (the frame builder needs `T1_ns` also while the leakage model is on). The
+  command-line tool always forms the model from the chip it runs, so no result changes. Test group `noise_model_chip`
+  (16 checks).
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -595,6 +604,18 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
   that a wrong value would fail.
+- **The idle ZZ of two coupled qubits with the same frequency was wrong.** `analyze`, `coupler_exchange_null`,
+  `CZSystem::dressed` and `spectator_dressed` took as the energy of |00⟩, |01⟩, |10⟩ and |11⟩ that of the eigenstate on
+  which the state has the largest weight. With equal frequencies |01⟩ and |10⟩ mix half and half, both could take the
+  same eigenstate, and the ZZ was then off by the distance between the two: for two transmons at 5 GHz with g = 5 MHz
+  −9,566 kHz instead of 434 kHz, with the same dressed frequency for both and a fidelity of 0.14 instead of 0.85 for a
+  simulated GHZ-2 circuit (`run_density_fidelity`). Now no eigenstate stands for two states (`dressed_columns`,
+  `core.hpp`). Affected were designs with two identical coupled qubits, and frequency plans that give second neighbours
+  the same frequency: `new --plan 2`, `--plan 4` on grids with three or more rows or columns, and any plan with
+  `--stagger-MHz 0`. Qubits 1 and 7 of `--grid 3x3 --plan 4 --g-MHz 5` had 18.4 kHz instead of 0.0015 kHz; other pairs
+  were wrong only after the design had been written to a file and read back. The default plan of a grid is not affected.
+  With a tunable coupler it also happened to qubits that are not equal, up to 0.4 MHz apart in `coupler_exchange_null`
+  for g = 12 MHz and g_qc = 120 MHz, and further apart the closer the coupler is to them.
 
 ### Changed
 - **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on
@@ -713,6 +734,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `run_correlated_profile`.
 - `unionfind.hpp`: `UFCostModel` has the new members `hint_fixed`, `hint_row`, `hint_pair` and `hint_kept` (0 unless
   set; `serial_bram()` and `parallel_growth()` set them) and `hint_cycles`.
+- `emulator.hpp`: `execute`, `run`, `run_records`, `run_ghz_fidelity` and `run_density_fidelity`, and `qec.hpp`:
+  `build_frame_program`, throw `std::invalid_argument` for a noise model that does not fit the chip (see Fixed). New in
+  `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a new parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored

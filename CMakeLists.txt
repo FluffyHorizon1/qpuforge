@@ -371,7 +371,7 @@ add_test(NAME determinism_env COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:test_
 set_tests_properties(determinism determinism_env PROPERTIES LABELS unit)
 set(QPUFORGE_TESTS
   "decomposition:unit" "transmon:physics" "coupler_and_flux:physics" "zz_and_inverse_design:physics" "qasm:unit" "compiler:unit" "decoherence:physics"
-  "exchange:physics" "trajectories_vs_exact:physics" "ghz_metric:physics" "xeb:physics" "dynamic_circuits:unit"
+  "exchange:physics" "trajectories_vs_exact:physics" "noise_model_chip:unit" "ghz_metric:physics" "xeb:physics" "dynamic_circuits:unit"
   "surface_geometry:qec" "qec_circuits:qec" "frame_vs_statevector:qec" "eigensolver:unit" "pulse_cz:pulse" "flux_predistortion:pulse"
   "leakage_frame:qec" "calibrated_noise_plumbing:qec" "layout:layout" "layout_geometry:layout" "layout_checks:layout" "layout_presets:layout" "json_rfc:unit" "json_depth:unit" "gds_write:layout"
   "matching:qec" "fault_enumeration:qec" "memory_bases:qec" "bursts:qec" "characterisation:qec" "designs_v04:physics"
@@ -540,10 +540,17 @@ set_tests_properties(gate_lines_measure PROPERTIES LABELS "gate;layout;measure;l
 # output. tools/expected_fail_summary.py copies that into the CI job log and the step summary:
 # ctest --output-on-failure hides passing output, and a green "Passed" must not be read as the
 # 10 % / 10x thresholds being met.
+# The pass expression asks for the whole completed run, not GATE_VIOLATION alone: the GATE_VIOLATION lines, then the
+# expected_fail: line, then the closing "<mode>: N checks passed, M failed" line that main prints last. A crash or a
+# sanitizer abort after the first GATE_VIOLATION line therefore fails. (`.` matches across lines in CTest's regex.)
 set_tests_properties(gate_drive_crosstalk PROPERTIES LABELS "gate;expected_fail;hard;layout;crosstalk"
-                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+                     FIXTURES_REQUIRED gate_lines
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION drive_crosstalk .*expected_fail:.*crosstalk: [0-9]+ checks passed, [0-9]+ failed"
+                     FAIL_REGULAR_EXPRESSION "ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtime error:" TIMEOUT 60)
 set_tests_properties(gate_coupler_t1 PROPERTIES LABELS "gate;expected_fail;hard;layout;coupler_t1"
-                     FIXTURES_REQUIRED gate_lines PASS_REGULAR_EXPRESSION "GATE_VIOLATION" TIMEOUT 60)
+                     FIXTURES_REQUIRED gate_lines
+                     PASS_REGULAR_EXPRESSION "GATE_VIOLATION coupler_t1 .*expected_fail:.*coupler_t1: [0-9]+ checks passed, [0-9]+ failed"
+                     FAIL_REGULAR_EXPRESSION "ERROR: AddressSanitizer|ERROR: LeakSanitizer|runtime error:" TIMEOUT 60)
 if(_qpuforge_gate_lines_sanitizer)
   # The full three-chip measure stays disabled under -fsanitize (too slow for the asan jobs).
   # The reduced fixture below is the sanitizer coverage: same mesh, same 10 % / 10x literals,
@@ -559,8 +566,11 @@ if(_qpuforge_gate_lines_sanitizer)
   add_test(NAME gate_lines_measure_reduced COMMAND test_layout_gates measure-reduced ${QPUFORGE_GATE_LINES_REDUCED})
   add_test(NAME gate_drive_crosstalk_reduced COMMAND test_layout_gates crosstalk-reduced ${QPUFORGE_GATE_LINES_REDUCED})
   add_test(NAME gate_coupler_t1_reduced COMMAND test_layout_gates coupler_t1-reduced ${QPUFORGE_GATE_LINES_REDUCED})
-  # Release, 2 threads, BF-49 + GF-97: 173 s on 14 Dec 2026 (the full three-chip
-  # measure is the ~552 s gcc-ASan figure). 1800 s leaves room for asan.
+  # Cost of the reduced measure (BF-49 + GF-97): 173 s in a local Release build, 2 threads,
+  # on 14 Dec 2026, which says little about sanitizers. Under ASan + UBSan in CI it took
+  # 508.85 s (gcc) and 322.01 s (clang) in dispatch run 49971741871, and 575.16 s (gcc) in the
+  # scheduled nightly 51303771084 (23 Dec 2026): about the ~552 s of the full three-chip
+  # measure under gcc ASan, so the reduction barely saves time there. TIMEOUT 1800 s.
   set_tests_properties(gate_lines_measure_reduced PROPERTIES LABELS "gate;layout;measure;lines;slow"
                        FIXTURES_SETUP gate_lines_reduced FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
   set_tests_properties(gate_drive_crosstalk_reduced PROPERTIES

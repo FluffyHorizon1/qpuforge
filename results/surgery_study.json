@@ -8,8 +8,8 @@
     "date_utc": "2026-12-18T02:53:35Z",
     "seeds": "frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z, 3 CNOT X; tableau check seed 77; routing strips: 3000 + 100 d + 10 k + strip length, k = 4 ZZ |++>, 5 XX |00>; merged rounds: 5000 + 100 d + 10 k + merged rounds (d merged rounds: the routing seed); routes with bends: 7000 + 1000 r + 100 d + 10 k + depth, r = 1 S, 2 U, 3 S with the patches' CZ orders, 4 U with the patches' CZ orders, k = 0 ZZ |00>, 1 ZZ |++>, 2 XX |00> (straight strips: the routing seed); fabrication Monte Carlo seed 7",
     "cz_model_version": 4,
-    "cz_cache": "/tmp/claude-0/-home-user-qpuforge/769d19c7-c542-5434-a03a-b6510d518205/scratchpad/study6_out/cz_cache.json",
-    "arguments": "100000 --out /tmp/claude-0/-home-user-qpuforge/769d19c7-c542-5434-a03a-b6510d518205/scratchpad/study6_out",
+    "cz_cache": "study6_out/cz_cache.json",
+    "arguments": "100000 --out study6_out",
     "smoke": false
   },
   "shots": 100000,

@@ -4531,6 +4531,8 @@ static void test_surgery_bends() {
             {"region near INT_MAX", far, {std::numeric_limits<int>::max() - 1, 0, 3, 3, 'Z', {}}, "above 2048"},
             {"patch near INT_MAX", {{"A", 0, 0}, {"B", 0, std::numeric_limits<int>::max() - 1}}, {0, 0, 3, 9, 'Z', {}}, "above 2048"},
             {"height 2049", far, {0, 0, 3, 2049, 'Z', {}}, "above 2048"},
+            {"patches on the same data", {{"A", 0, 0}, {"B", 2, 2}}, {0, 0, 3, 3, 0, {}}, "patches A and B share data qubits"},
+            {"part of A alone, Z edge", far, {0, 0, 3, 1, 0, {{0, 1, 3, 1, 'Z'}, {1, 2, 2, 1, 'Z'}}}, "edges by orientation"},
         };
         std::string accepted;
         for (const auto& t : table) {
@@ -4728,21 +4730,112 @@ static void test_surgery_bends() {
                     }
                 }
         }
-        // rectangles alone reach it too: a block of route cells beside the patches, then a straight strip over one of its columns
-        {
-            const std::vector<SurgeryPatch> ps = {{"C", 2, 0}, {"D", 2, 10}};
-            const SurgeryRegion c0{2, 0, 3, 3, 0, {}}, d0{2, 10, 3, 3, 0, {}}, block{0, 4, 3, 3, 'Z', {}}, strip{2, 0, 3, 13, 'Z', {}};
-            for (char basis : {'Z', 'X'}) {
-                const auto c = check_surgery_noiseless(build(ps, {block, strip}, {{c0, d0, block}, {strip}}, basis, 2), 8, 8900);
-                fired += c.fired + c.wrong_reference + c.random_reference;
-            }
-        }
         CHECK(fired == 0 && first == 0 && first_apart == 12 && second == 24,
               "routes in consecutive phases: %d firings or wrong references without noise; detectors of the new faces in the first round %d (0), after a separate phase %d (12), in the second round %d (24)",
               fired, first, first_apart, second);
         // regions that make_surgery_lattice never saw or would refuse, and two merges on one data qubit
         const std::vector<SurgeryPatch> four = {{"A", 0, 0}, {"B", 4, 0}, {"C", 8, 0}, {"D", 12, 0}}, far = {{"A", 0, 0}, {"B", 0, 6}}, cross = {{"A", 0, 0}, {"B", 8, 4}, {"C", 2, 4}, {"D", 6, 0}};
         auto patch = [](int i0, int j0) { return SurgeryRegion{i0, j0, 3, 3, 0, {}}; };
+        // route data may go straight from one merge into the next only if it is the same merge with a deeper or shallower
+        // route, as above. Else logical information can be lost, and build_surgery refuses: a block of route cells beside the
+        // patches, then a strip over one of its columns; ZZ, then XX across it; ZZ of A and B, then of C and B over the same
+        // cells; ZZ twice between the same patches, through a strip and through a loop round both that crosses it 2 deep; and
+        // A alone, grown into its gap, then a bus over the same cells (one region inside the other, but not the same patches).
+        // With the patches apart for a phase in between, each is built and fires nothing
+        {
+            struct Pair { const char* what; std::vector<SurgeryPatch> ps; std::vector<SurgeryRegion> first, then; };
+            const SurgeryRegion loop{4, 2, 3, 3, 'Z', {{4, 10, 3, 3, 0}, {4, 0, 6, 2, 'Z'}, {8, 0, 2, 8, 'Z'}, {2, 6, 8, 2, 'Z'}, {2, 6, 1, 10, 'Z'}, {2, 13, 5, 2, 'Z'}, {2, 15, 4, 1, 'Z'}}};
+            const std::vector<Pair> pairs = {
+                {"block, then strip", {{"C", 2, 0}, {"D", 2, 10}}, {{0, 4, 3, 3, 'Z', {}}, patch(2, 0), patch(2, 10)}, {{2, 0, 3, 13, 'Z', {}}}},
+                {"ZZ, then XX", {{"A", 4, 0}, {"B", 4, 8}, {"C", 0, 4}, {"D", 8, 4}}, {{4, 0, 3, 11, 'Z', {}}, patch(0, 4), patch(8, 4)}, {{0, 4, 11, 3, 'X', {}}, patch(4, 0), patch(4, 8)}},
+                {"A and B, then C and B", {{"A", 8, 2}, {"B", 4, 8}, {"C", 4, 0}}, {{4, 8, 3, 3, 'Z', {{8, 2, 3, 3, 0}, {5, 5, 6, 1, 'Z'}, {4, 6, 8, 2, 'Z'}}}, patch(4, 0)}, {{4, 0, 3, 11, 'Z', {}}, patch(8, 2)}},
+                {"strip, then loop", {{"A", 4, 2}, {"B", 4, 10}}, {{4, 2, 3, 11, 'Z', {}}}, {loop}},
+                {"A grown, then a bus", {{"A", 2, 2}, {"B", 6, 2}}, {{2, 2, 3, 5, 'Z', {}}, patch(6, 2)}, {{2, 2, 3, 3, 'Z', {{6, 2, 3, 3, 0}, {1, 5, 8, 2, 'Z'}}}}},
+            };
+            std::string wrong; int apart_fired = 0;
+            for (const auto& c : pairs) {
+                const std::vector<SurgeryRegion> listed{c.first[0], c.then[0]};
+                for (bool back : {false, true}) {
+                    std::string got = "accepted";
+                    try { build(c.ps, listed, {back ? c.then : c.first, back ? c.first : c.then}, 'Z', 1); } catch (const std::exception& e) { got = e.what(); }
+                    if (got.find("straight from one merge into another") == std::string::npos) wrong += std::string(wrong.empty() ? "" : "; ") + c.what + (back ? ", backwards: " : ": ") + got;
+                }
+                for (char basis : {'Z', 'X'}) { const auto n = check_surgery_noiseless(build(c.ps, listed, {c.first, {}, c.then}, basis, 1), 4, 8900); apart_fired += n.fired + n.wrong_reference + n.random_reference; }
+            }
+            // the other logicals' product survives the change of region if the faces of the merge's type of both phases together
+            // do not measure one patch's logical alone (Z_A for ZZ). So it does between the buses 3 and 5 deep, both ways, and
+            // not between the strip and the loop, nor between A grown and the bus
+            using surgery_detail::Gf2Row; using surgery_detail::Gf2Span;
+            auto kept = [](const std::vector<SurgeryPatch>& ps, const SurgeryRegion& R, const SurgeryRegion& Q) {
+                const auto L = make_surgery_lattice(3, ps, {R, Q});
+                auto row = [&](const std::vector<int>& qs) { Gf2Row r(std::size_t(L.n_qubits() + 63) / 64, 0); for (int q : qs) r[std::size_t(q) / 64] ^= 1ULL << (unsigned(q) % 64); return r; };
+                Gf2Span faces;
+                for (const auto* X : {&R, &Q}) for (const auto& f : region_faces(*X, L.at)) if (f.type == R.merge) faces.insert(row(f.support));
+                const auto alone = faces.reduce(row(R.merge == 'Z' ? surgery_detail::patch_row_qubits(L, 0, 0) : surgery_detail::patch_col_qubits(L, 0, 0)));
+                return std::any_of(alone.begin(), alone.end(), [](std::uint64_t w) { return w != 0; });
+            };
+            int nested = 0;
+            for (char ty : {'Z', 'X'}) {
+                const auto b3 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 3), b5 = surgery_parity_bus(3, ty, '0', '0', {}, 1, 5);
+                nested += kept(b3.sched.lat.patches, b3.sched.phases[1].regions[0], b5.sched.phases[1].regions[0]);
+                try { const auto n = check_surgery_noiseless(build(b3.sched.lat.patches, {b3.sched.phases[1].regions[0], b5.sched.phases[1].regions[0]}, {{b5.sched.phases[1].regions[0]}, {b3.sched.phases[1].regions[0]}}, ty == 'Z' ? 'X' : 'Z', 2), 4, 8950); nested += n.fired == 0; } catch (const std::exception&) {}
+            }
+            const int lose = !kept(pairs[3].ps, pairs[3].first[0], loop) + !kept(pairs[4].ps, pairs[4].first[0], pairs[4].then[0]);
+            CHECK(wrong.empty() && apart_fired == 0 && nested == 4 && lose == 2,
+                  "merges that take over route data: %s; with the patches apart in between %d firings or wrong references; the same merge with another depth kept %d of 4; the product lost in %d of 2",
+                  wrong.empty() ? "all refused" : wrong.c_str(), apart_fired, nested, lose);
+        }
+        // a flipped input (|1> or |->) is a string from one side of the patch to the other, applied before the first round. If
+        // the patch is merged from the start through a route that joins one of these sides, and the string ends there at a
+        // face without route data, it is no logical of the region: that face, which the preparation fixes, fired in every run.
+        // It is refused; with a phase before it in which the patches are apart it is built, and so is the flip in the other basis
+        {
+            struct Part { std::vector<SurgeryPatch> ps; SurgeryRegion R; std::vector<char> flip; char basis; };
+            const std::vector<Part> parts = {
+                {{{"A", 2, 0}, {"B", 0, 6}}, {2, 0, 3, 1, 'Z', {{2, 1, 3, 2, 'Z'}, {2, 3, 1, 3, 'Z'}, {0, 6, 3, 1, 'Z'}, {0, 7, 3, 2, 0}}}, {0, 1}, 'Z'},
+                {{{"A", 0, 0}, {"B", 6, 2}}, {0, 0, 1, 3, 'X', {{1, 0, 2, 3, 'X'}, {3, 2, 3, 1, 'X'}, {6, 2, 1, 3, 'X'}, {7, 2, 2, 3, 0}}}, {1, 0}, 'X'}};
+            int refused = 0, built = 0, fires = 0;
+            for (const auto& c : parts)
+                for (int kind = 0; kind < 4; ++kind) {   // 0: flipped and merged from the start; 1: not flipped; 2: flipped, apart first; 3: as 0, the other basis
+                    SurgerySchedule S;
+                    S.lat = make_surgery_lattice(3, c.ps, {c.R});
+                    const std::vector<SurgeryRegion> sep{S.lat.patch_region(0), S.lat.patch_region(1)};
+                    const char basis = kind == 3 ? (c.basis == 'Z' ? 'X' : 'Z') : c.basis;
+                    S.init_basis = S.final_basis = {basis, basis}; S.init_flip = kind == 1 ? std::vector<char>{0, 0} : c.flip;
+                    if (kind == 2) S.phases.push_back({"separate", sep, 1});
+                    S.phases.push_back({"merged", {c.R}, 2}); S.phases.push_back({"split", sep, 1});
+                    try { const auto n = check_surgery_noiseless(build_surgery(S), 4, 8960); ++built; fires += n.fired + n.wrong_reference + n.random_reference; }
+                    catch (const std::exception& e) { refused += kind == 0 && std::string(e.what()).find("cannot start flipped") != std::string::npos; }
+                }
+            // one init basis (Z or X), init flip (0 or 1) and final basis per patch
+            const auto good = surgery_parity(3, 'Z', '0', '0').sched;
+            auto bad = [&](auto change) { auto S = good; change(S); try { build_surgery(S); } catch (const std::exception&) { return 1; } return 0; };
+            const int settings = bad([](SurgerySchedule& S) { S.init_flip.clear(); }) + bad([](SurgerySchedule& S) { S.init_basis.pop_back(); }) + bad([](SurgerySchedule& S) { S.final_basis.push_back('Z'); })
+                                 + bad([](SurgerySchedule& S) { S.init_basis[0] = '0'; }) + bad([](SurgerySchedule& S) { S.final_basis[1] = 0; }) + bad([](SurgerySchedule& S) { S.init_flip[0] = '1'; });
+            CHECK(refused == 2 && built == 6 && fires == 0 && settings == 6, "flipped inputs of a region merged from the start: %d of 2 refused, %d of 6 others built, %d firings or wrong references; %d of 6 wrong settings refused",
+                  refused, built, fires, settings);
+        }
+        // a patch that is in no region of the next phase is read out there in its final basis, whatever it was prepared in:
+        // its four faces of that type close with the outcomes, and none of the other type
+        {
+            int right = 0, fires = 0;
+            for (char init : {'Z', 'X'}) for (char fin : {'Z', 'X'}) {
+                SurgerySchedule S;
+                S.lat = make_surgery_lattice(3, {{"A", 0, 0}, {"B", 0, 4}}, {});
+                S.init_basis = {'Z', init}; S.final_basis = {'Z', fin}; S.init_flip = {0, 1};
+                S.phases.push_back({"both", {S.lat.patch_region(0), S.lat.patch_region(1)}, 2}); S.phases.push_back({"A alone", {S.lat.patch_region(0)}, 1});
+                const auto E = build_surgery(S);
+                const auto n = check_surgery_noiseless(E, 4, 8970);
+                fires += n.fired + n.wrong_reference + n.random_reference;
+                int own = 0, other = 0;
+                for (const auto& l : E.detector_label) if (l.find("split") != std::string::npos) (l[0] == fin ? own : other) += 1;
+                // and its logical has the prepared value if it is read in the basis of its preparation
+                std::vector<int> bits; for (int q : fin == 'Z' ? surgery_detail::patch_row_qubits(E.sched.lat, 1, 0) : surgery_detail::patch_col_qubits(E.sched.lat, 1, 0)) bits.push_back(E.data_bit.at({q, 1}));
+                int ones = 0; for (int k = 0; k < 12; ++k) { const auto r = tableau_records(E.circuit, std::uint64_t(8980 + k), nullptr); int v = 0; for (int b : bits) v ^= r[std::size_t(b)]; ones += v; }
+                right += own == 4 && other == 0 && (init == fin ? ones == 12 : ones > 0 && ones < 12);
+            }
+            CHECK(right == 4 && fires == 0, "a patch read out before the last phase: right in %d of 4 combinations of bases, %d firings or wrong references", right, fires);
+        }
         // two buses side by side are listed, the phase takes the long one that is their union: the X face between them has no site
         const SurgeryRegion ab{0, 0, 3, 3, 'Z', {{4, 0, 3, 3, 0}, {0, 3, 7, 3, 'Z'}, {1, 6, 6, 1, 'Z'}}}, cd{8, 0, 3, 3, 'Z', {{12, 0, 3, 3, 0}, {7, 3, 8, 4, 'Z'}}};
         const SurgeryRegion ad{0, 0, 3, 3, 'Z', {{12, 0, 3, 3, 0}, {0, 3, 15, 3, 'Z'}, {1, 6, 14, 1, 'Z'}}};
@@ -4776,6 +4869,17 @@ static void test_surgery_bends() {
         no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 1, 100); });
         no([] { surgery_parity_bus(3, 'Z', '0', '0', {}, 101, 3); });
         CHECK(refused == 11, "bent-route arguments: %d of 11 refused", refused);
+        // the distance is checked before anything is added to it
+        refused = 0;
+        auto far = [&](auto f) { try { f(); } catch (const std::exception& e) { refused += std::string(e.what()).find("distance must be odd") != std::string::npos; } };
+        const int top = std::numeric_limits<int>::max();
+        far([&] { surgery_parity(top, 'Z', '0', '0'); });
+        far([&] { surgery_parity(top, 'X', '0', '0', {}, 3, 4); });
+        far([&] { surgery_parity_bus(top, 'Z', '0', '0', {}, 1, 3); });
+        far([&] { surgery_cnot(top, '0', '0'); });
+        far([] { make_surgery_lattice(2049, {{"A", 0, 0}}, {}); });
+        far([] { surgery_parity(4, 'Z', '0', '0'); });
+        CHECK(refused == 6, "a distance that is even or above 2047: %d of 6 refused", refused);
         // shift 0 is the straight strip, bit for bit: a frozen digest of 112 circuits with strips 3 and 5 (ZZ and XX on
         // the eight inputs, here with shift 0; the CNOT on the eight inputs; the reference-qubit CNOT; d = 3 and 5),
         // computed on main before routes with bends (9a7d034). And by name, a bent route is surgery_parity's

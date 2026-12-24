@@ -70,8 +70,9 @@ and `build_surgery` for the regions of the phases:
 - A route meets a patch only at its top or bottom for ZZ and only at its left or right for XX, where the new seam faces
   are of the merge's type. At the other sides they would be of the other type.
 - In a region with route rectangles every patch is whole, and every piece of route joins two patches. A piece that ends
-  nowhere, or runs on past a patch, would measure that patch's logical alone. A route over a third patch is two pieces
-  and measures the parity of each pair.
+  nowhere, or runs on past a patch, would measure that patch's logical alone if its edges are of the merge's type, and
+  only make the patch longer if they are by orientation. A route over a third patch is two pieces and measures the
+  parity of each pair.
 - In such a region the outer edges of a route are of the merge's type and those of a patch its own, except that the
   rest of a side that the route joins is of the merge's type too.
 
@@ -80,7 +81,8 @@ nothing else. The test compares this with the GF(2) algebra of the faces for 47,
 route rectangle (d = 3, B at seven places, every rectangle around them, every edge type): the 132 accepted all measure
 the parity. A region of one rectangle has its edges by orientation and is checked for the first two rules only: a
 straight strip measures the parity, and a patch grown into its gap passes and measures nothing. No origin and no size
-may be above 2048 data qubits.
+may be above 2048 data qubits, no distance above 2047, and no two patches may share data qubits. A region that is no
+merge has all its edges by orientation.
 
 Two builders make bent routes:
 
@@ -169,8 +171,24 @@ merged) and runs a number of syndrome rounds; the round circuit is the one of `m
 qubits, four CZ steps with H on the data of X faces around each step, H, measurement, reset). Between phases, data
 qubits that leave a region (gap qubits at a split) are read out in their basis and data qubits that join (gap qubits at
 a merge) are reset and prepared. The first phase prepares each patch transversally in |0⟩ or |+⟩ (with an optional
-logical X or Z for |1⟩ and |−⟩); after the last phase every data qubit is read out in its patch's basis. Ordering
-details follow `memory_experiment` exactly, so a one-patch schedule produces the same circuit gate for gate.
+logical X or Z for |1⟩ and |−⟩); after the last phase every data qubit is read out in its patch's final basis, and so
+are the data of a patch that is in no region of the next phase. Ordering details follow `memory_experiment` exactly, so
+a one-patch schedule produces the same circuit gate for gate.
+
+`build_surgery` refuses two kinds of schedule whose circuit would run but can go wrong. No builder makes them.
+
+- Route data that go straight from one merge into another. They are neither read out nor prepared again, and the
+  product that the merge should keep (X_A X_B for ZZ) can be lost. Only the same merge may go on, with a deeper or
+  shallower route: the same type, the same patches, and one region inside the other. The string that closes the
+  product through the smaller region then lies in the larger one too. The same patches alone are not enough: a
+  straight strip between A and B and a route that crosses it in a band of even depth lose X_A X_B. Any other merge
+  over the same route data needs a phase before it in which they are read out, for example one with the patches apart.
+  (Merges that share no route data may follow each other directly, as in the CNOT.) The rule is on the safe side: it
+  also refuses schedules that would be right, such as a block of route cells and then a strip over one of its columns.
+- A flipped input (|1⟩ or |−⟩) of a patch that is merged from the first phase on, if the string of the flip ends on a
+  side that a route joins, at a face there that holds no data of the route. The edge there is of the merge's type, so
+  the string is no logical operator of the merged region, and a detector would fire without noise. A phase before it
+  in which the patch is on its own avoids this.
 
 The protocols:
 
@@ -431,7 +449,7 @@ placement of control lines, no cell layout and no mask for these chips.
   bit outside 0 to 7, a number of detectors that is negative or overflows. On the Beta-1 chip every observable of the
   d = 3 ZZ measurement and CNOT, in both bases, has distance 3, and each path returned in the route cases is that many
   mechanisms that flip no decoded detector and the observable.
-- Routes with bends (`surgery_bends`, 38 checks).
+- Routes with bends (`surgery_bends`, 42 checks).
   - The faces of 432 rectangles (origins 0 to 3 and 0 to 2, sizes 1 to 6) equal those of the rule of PR #21, written
     out in the test. The straight XX region written as a union of A, strip and B has the faces of the rectangle.
   - Refused, each with its reason: a pinch; a convex corner between two Z boundaries with a Z face (notched, it is
@@ -439,17 +457,27 @@ placement of control lines, no cell layout and no mask for these chips.
     along a straight edge. For the whole region: two patches with nothing between them (or with a piece of route that
     touches neither); a ring with a hole; a ZZ route on the sides of two stacked patches; an XX route below a patch; a
     route past a patch, one that ends nowhere and one that ends inside a patch; boundaries of the wrong type; a size
-    below 1 or above 2048 and origins near the largest int (of a region, a route rectangle and a patch). A straight
-    strip over a third patch is accepted. A cell of a patch cannot be notched.
+    below 1 or above 2048 and origins near the largest int (of a region, a route rectangle and a patch); two patches on
+    the same data; a part of a patch on its own with a Z edge at its bottom. A straight strip over a third patch is
+    accepted. A cell of a patch cannot be notched.
   - In every accepted region of the sweep above (47,250 regions, 132 accepted) the faces commute, the region encodes
     one logical qubit, and the product of its new faces of the merge's type is Z_A Z_B (X_A X_B) up to the patches' own
     faces.
   - Schedules of one's own: two buses in consecutive phases, the second over the first's cells (ZZ and XX, both input
     bases), fire no detector without noise, and their three new faces of the other type get their first detector in
-    the second round; with the patches apart in between they get it in the first. A straight strip over a column of a
-    block of route cells from the phase before fires none either. `build_surgery` refuses a phase
+    the second round; with the patches apart in between they get it in the first. `build_surgery` refuses a phase
     whose region was not given to the lattice and has a face with no measure qubit, one that breaks the rules above,
     and two merges that share a data qubit.
+  - Route data that go straight into another merge are refused, in both orders: a block of route cells and then a
+    strip over one of its columns; ZZ and then XX across it; ZZ of A and B and then of C and B over the same cells; ZZ
+    of A and B through a strip and then through a loop that crosses it 2 deep; A alone, grown into its gap, and then a
+    bus over the same cells. With the patches apart in between each is built and fires nothing. By the GF(2) algebra of
+    the faces the last two lose X_A X_B, and buses 3 and 5 deep in a row keep the product.
+  - Flipped inputs of patches that are merged from the start through a route narrower than their side are refused where
+    the flip ends at a face without route data (ZZ on |01⟩ and XX on |−+⟩), and so are a missing flip, one that is
+    neither 0 nor 1 and a basis that is neither Z nor X. A patch that ends before the last phase is
+    read out in its final basis (all four combinations with the basis of its preparation): its four faces of that type
+    close with the outcomes and none of the other type, and its logical has the prepared value where the two agree.
   - For the S (ZZ and XX) and the U (ZZ and XX) at d = 3 and 5, including a bus 9 deep: X and Z faces commute, the
     merged region encodes one logical qubit (GF(2) rank), every data qubit is in a face of each type, the product of
     the new faces of the merge's type equals the two seam logicals as an operator, and the number of notches is the
@@ -470,9 +498,10 @@ placement of control lines, no cell layout and no mask for these chips.
     2 and bus 5 deep 3, for ZZ and XX. For each conserved product the hook model gives the same number.
   - Shift and bus arguments that cannot be built are refused (odd or negative shift, a bent route through a band 1 deep,
     a bus 2 deep, an even distance between the patches, a shift or bus on the CNOT, both at once, sizes above the
-    limits). Straight strips 3 and 5 deep (shift 0) give the circuits of `main` before routes with bends, bit for bit: a
-    frozen digest of 112 circuits (ZZ and XX on every input, the CNOT on every input and the reference CNOT; d = 3 and
-    5). The by-name call builds the same bent route as `surgery_parity`.
+    limits), and so is a code distance that is even or above 2047. Straight strips 3 and 5 deep (shift 0) give the
+    circuits of `main` before routes with bends, bit for bit: a frozen digest of 112 circuits (ZZ and XX on every
+    input, the CNOT on every input and the reference CNOT; d = 3 and 5). The by-name call builds the same bent route as
+    `surgery_parity`.
 - The thread-count determinism digest covers every decoder on the same shots and their pairwise differences, the
   union-find cost profile (every histogram, value by value), a routed XX measurement, a ZZ measurement through a bus,
   and the setups (fault count, ops delayed just in time, the as-soon-as-possible margin, the compiled length and the

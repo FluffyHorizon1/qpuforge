@@ -578,6 +578,18 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   digest of 94 adjacent-patch experiments with the value computed before routing was added. The decoder tallies
   (`differ`, `any_fixed`, `any_broken`), the correlated decoder's weight factors and the union-find paths had no test
   that a wrong value would fail.
+- **The idle ZZ of two coupled qubits with the same frequency was wrong.** `analyze`, `coupler_exchange_null`,
+  `CZSystem::dressed` and `spectator_dressed` took as the energy of |00⟩, |01⟩, |10⟩ and |11⟩ that of the eigenstate on
+  which the state has the largest weight. With equal frequencies |01⟩ and |10⟩ mix half and half, both could take the
+  same eigenstate, and the ZZ was then off by the distance between the two: for two transmons at 5 GHz with g = 5 MHz
+  −9,566 kHz instead of 434 kHz, with the same dressed frequency for both and a fidelity of 0.14 instead of 0.85 for a
+  simulated GHZ-2 circuit (`run_density_fidelity`). Now no eigenstate stands for two states (`dressed_columns`,
+  `core.hpp`). Affected were designs with two identical coupled qubits, and frequency plans that give second neighbours
+  the same frequency: `new --plan 2`, `--plan 4` on grids with three or more rows or columns, and any plan with
+  `--stagger-MHz 0`. Qubits 1 and 7 of `--grid 3x3 --plan 4 --g-MHz 5` had 18.4 kHz instead of 0.0015 kHz; other pairs
+  were wrong only after the design had been written to a file and read back. The default plan of a grid is not affected.
+  With a tunable coupler it also happened to qubits that are not equal, up to 0.4 MHz apart in `coupler_exchange_null`
+  for g = 12 MHz and g_qc = 120 MHz, and further apart the closer the coupler is to them.
 
 ### Changed
 - **CI: `gpu.yml` fails on a toolkit without `nvcc`** (#90 follow-up). If `nvidia-cuda-toolkit` installs but `nvcc` is not on

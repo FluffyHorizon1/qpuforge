@@ -46,8 +46,9 @@ the commands below to reproduce them.
   not between runs: a run rewrites tracked files (the committed outputs), and a build made after that records
   `source_tree_dirty: true`. A binary that is not rebuilt after a commit keeps the stamp of the tree it was built
   from. The stamp is `"unknown"` / `false` outside a git checkout, without git, and for a program compiled by hand.
-  The outputs in the table, except `results/decoder_study2.*`, predate this: their stamp was taken when CMake configured
-  the build directory, and a directory configured at an earlier commit would have recorded that commit.
+  The three reviews, `results/decoder_sweeps.*` and `results/flux_distortion_study.*` predate this: their stamp was
+  taken when CMake configured the build directory, and a directory configured at an earlier commit would have recorded
+  that commit.
 - **Seeds** are fixed in the programs. Each JSON carries the list under `provenance.seeds`:
   - alpha: frame Monte Carlo seeds 101 + rounds (v1.0 vs v1.1), 111 + rounds (memory-X), 202/303/404 + rounds (leakage schemes), 505 + rounds (budget), 606 + rounds (sensitivity), 707 + rounds (distance 5).
   - beta: frame Monte Carlo seeds 11 + rounds (distance scaling, reference; memory-X adds 7919), 12 + rounds (d=5 at 9 rounds), 21 + rounds (50-round runs), 77 (decoder comparison), 23 + rounds (100-round runs), 31 + rounds (budget), 41 + rounds (sensitivity); fab Monte Carlo seed 7.
@@ -58,7 +59,7 @@ the commands below to reproduce them.
   - decoder sweeps: 77 (herald rules), 3 / 9 / 5 (veto windows: calibration, injection, severity runs), 3 / 505 (hold: calibration, ladder).
     Section 1 (fault enumeration) and the decode times are wall-clock measurements on four threads.
   - surgery: frame Monte Carlo seed 1000 + 100 d + 10 k (+5 for Beta-1), k = 0 ZZ, 1 XX, 2 CNOT Z basis, 3 CNOT X basis; routing (5b): 3000 + 100 d + 10 k + strip length, for strips longer than 1 and, for k = 4 (ZZ on |++⟩, decoding X_A X_B) and k = 5 (XX on |00⟩, decoding Z_A Z_B), also strip 1; merged rounds (5c): 5000 + 100 d + 10 k + merged rounds, d merged rounds being the 5b point; routes with bends (5d): 7000 + 1000 r + 100 d + 10 k + depth, r = 1 S, 2 U, 3 S with the patches' CZ orders, 4 U with the patches' CZ orders, k = 0 ZZ on |00⟩, 1 ZZ on |++⟩, 2 XX on |00⟩ (a straight strip takes the 5b seed); tableau check seed 77; fab Monte Carlo seed 7. The study reuses `results/cz_cache.json` (no new calibrations).
-    The decode times of section 4 are wall-clock measurements on four threads; only text editing ran on the machine during this run, but they and the runtime remain indicative only.
+    The decode times of section 4 are wall-clock measurements on four threads; no build, test suite or other study ran on the machine during this run, but they and the runtime remain indicative only.
   - cz spectator study: none (`provenance.seeds` is `none (deterministic)`). OpenMP only farms independent pulses, so the thread count does not change a simulated number; `runtime_s`, the per-gate `seconds` and the cost-table times are wall-clock.
   - cz spectator level convergence: none (the same deterministic pulses, four truncation rows of the reference class). The Ls = 3 and Ls = 4 term leaks match `results/cz_spectator_study.json`.
 - **Thread count does not change the results.** Since 0.4 the Pauli-frame Monte Carlo seeds every shot from
@@ -70,10 +71,10 @@ the commands below to reproduce them.
   outputs, and the earlier 0.4 outputs made at 2 threads, came from one RNG stream per thread (`seed`, thread id).
   Per-shot seeding draws a different, statistically equivalent sample, so the values differ from those within Monte
   Carlo error even where nothing else changed.
-- **Machine-dependent fields.** `runtime_s` and the decode times (`decode_us_per_round*`) are wall-clock measurements
-  and change from run to run, as do the group times, the decode times and the fault-enumeration times (reference,
-  sparse and linear-time) printed in `results/test_output.txt`, and the run time on the last line of the study texts
-  (`study complete in N s`). With the same toolchain, a rerun at any thread count reproduces every
+- **Machine-dependent fields.** `runtime_s` and the decode times (`decode_us_per_round*`, `decode_ns_per_shot`) are
+  wall-clock measurements and change from run to run, as do the group times, the decode times and the fault-enumeration
+  times (reference, sparse and linear-time) printed in `results/test_output.txt`, and the run time on the last line of
+  the study texts (`study complete in N s`). With the same toolchain, a rerun at any thread count reproduces every
   other number.
 - **Cell files.** Both were synthesised with the DRC-aware generator (bus no narrower than its strip, shorted staircase
   ends, ground-sliver clean-up of the extraction cells, G_md aimed 1.5 % high) in one run each, warm-started from the 0.4

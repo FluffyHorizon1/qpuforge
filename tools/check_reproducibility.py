@@ -9,8 +9,8 @@
 
 Run from the repository root. B is a built tree (Release, any compiler, any OMP_NUM_THREADS). Comparison is bit-for-bit
 after masking only what is measured rather than computed:
-  * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, `decode_ns_per_shot`, and the provenance block except its seeds
-           and CZ model version.
+  * JSON:  `runtime_s`, `date_utc`, `decode_us_per_round*`, `decode_us_per_shot*`, `decode_ns_per_shot`, and the
+           provenance block except its seeds and CZ model version.
   * text:  the "review complete in N s" line, the last line of `qpuforge run`, "(N s)", and decode-time figures (in
            `surgery_study.txt` also the decode_us column of section 4, its decode-time ratio and the runtime line); lines are
            compared as a sorted multiset because one banner line is written on stderr and its position relative to stdout
@@ -36,7 +36,7 @@ POLICY = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'results_polic
 
 # ---------------------------------------------------------------- masking
 
-VOLATILE_JSON = re.compile(r'^(runtime_s|date_utc|decode_us_per_round.*|decode_ns_per_shot)$')
+VOLATILE_JSON = re.compile(r'^(runtime_s|date_utc|decode_us_per_(round|shot).*|decode_ns_per_shot)$')
 KEEP_PROVENANCE = ('seeds', 'cz_model_version')
 
 

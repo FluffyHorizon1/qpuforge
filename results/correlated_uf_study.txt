@@ -1,0 +1,376 @@
+Correlated union-find study, Gamma-1 (GF-97): two-pass correlated decoding with union-find in both passes, CZ model version 4
+Two passes: union-find on the detectors of the other Pauli type; each edge of that correction names the joint-graph edges that share a
+mechanism with it, and those are made cheaper for the second pass on the joint graph (docs/design/correlated-union-find.md).
+"unfiltered": every named edge is made cheaper, each as if it fired on its own, as in results/surgery_study.txt. "rules": the
+default, where an edge is made cheaper only if a detector at one of its ends fired (unless no edge named by that correction edge has
+one), and not as the second edge of its group into a vertex that did not fire, and where the edges of a group are weighed against the
+likeliest of them. Points: one patch in memory for 14 rounds (seeds 25 for Z and 7944 for X, those of the Gamma-1
+review's distance scaling; twice the shots at d = 7, as there) and the operations of results/surgery_study.txt with its seeds.
+Paired comparisons "d +/- s (z; a / b)": on the same shots, a = shots only the first decoder gets wrong, b = only the second,
+d = a - b, s = sqrt(a + b), z = d / s; negative means the first decoder fails less.
+
+1. Shots with any decoded observable wrong, every decoder on the same shots. M = exact matching, UF = union-find; 2p = two passes, named
+   by the decoder of the second. detectors+other: of the decoded and of the other Pauli type. pairs: an edge of the other type and an
+   edge of the joint graph that the rules can make cheaper for it. us: mean decode time of one shot on one thread (2p: with the rules),
+   each decoder timed over blocks of shots on its own (wall time on this machine; not reproducible)
+   point                            shots  detectors+other  pairs |  joint M   joint UF | unfiltered: 2p-M   2p-UF |  rules: 2p-M   2p-UF | us: joint M / joint UF / 2p-M / 2p-UF
+   memory-Z d=3, Beta-1            100000      60 + 52        983 |     1167       1222 |             1036    1069 |          869     892 |      0.20 /   0.97 /   2.30 /   1.34
+   memory-X d=3, Beta-1            100000      60 + 52        988 |     1152       1155 |              930     956 |          871     897 |      0.28 /   0.55 /   1.84 /   1.19
+   memory-Z d=5, Beta-1            100000     180 + 156      3721 |      191        215 |              114     117 |          113     115 |      2.12 /   2.80 /  17.24 /   6.29
+   memory-X d=5, Beta-1            100000     180 + 156      3731 |      202        217 |              122     130 |          125     129 |      2.39 /   2.94 /  19.93 /   7.02
+   memory-Z d=7, Beta-1            200000     360 + 312      8238 |       89         94 |               34      38 |           33      38 |     10.38 /   6.97 /  91.68 /  17.61
+   memory-X d=7, Beta-1            200000     360 + 312      8249 |       74         83 |               27      28 |           29      30 |      8.32 /   5.43 /  68.44 /  12.88
+   ZZ |00> d=3, Beta-1             100000      56 + 32        716 |     1205       1258 |              992    1029 |          988    1031 |      0.15 /   0.48 /   1.06 /   0.80
+   XX |++> d=3, Beta-1             100000      56 + 32        724 |     1251       1305 |             1054    1096 |         1050    1090 |      0.15 /   0.51 /   1.11 /   0.84
+   CNOT |00> d=3, Beta-1           100000     112 + 96       1854 |     2541       2613 |             2100    2164 |         1973    2041 |      0.59 /   1.11 /   4.30 /   2.37
+   CNOT |++> d=3, Beta-1           100000     112 + 96       1872 |     2498       2535 |             1984    2014 |         1930    1970 |      0.67 /   1.28 /   5.21 /   2.78
+   ZZ |00> d=5, Beta-1             100000     216 + 144      3957 |      265        287 |              197     212 |          197     211 |      2.79 /   2.86 /  20.52 /   6.16
+   XX |++> d=5, Beta-1             100000     216 + 144      3966 |      281        296 |              152     166 |          157     169 |      2.70 /   2.81 /  18.92 /   5.92
+   CNOT |00> d=5, Beta-1           100000     480 + 432     10577 |      617        657 |              396     414 |          386     400 |     14.43 /   8.09 / 114.91 /  19.32
+   CNOT |++> d=5, Beta-1           100000     480 + 432     10589 |      630        689 |              365     394 |          377     396 |     13.52 /   7.77 / 109.36 /  18.73
+   ZZ |00> d=3, Alpha-1 v1.1       100000      56 + 32        669 |     3867       4026 |             3235    3356 |         3221    3346 |      0.30 /   0.82 /   2.36 /   1.53
+   XX |++> d=3, Alpha-1 v1.1       100000      56 + 32        656 |     3816       3955 |             3274    3382 |         3257    3333 |      0.31 /   0.84 /   2.39 /   1.57
+   CNOT |00> d=3, Alpha-1 v1.1     100000     112 + 96       1709 |     8886       9073 |             7362    7522 |         7175    7322 |      1.61 /   1.91 /  10.02 /   4.62
+   CNOT |++> d=3, Alpha-1 v1.1     100000     112 + 96       1692 |     8359       8561 |             6905    7071 |         6746    6898 |      1.56 /   1.88 /  10.26 /   4.74
+   ZZ |00> d=5, Alpha-1 v1.1       100000     216 + 144      3760 |     1321       1474 |              930     998 |          935    1001 |      7.31 /   5.73 /  48.99 /  12.16
+   XX |++> d=5, Alpha-1 v1.1       100000     216 + 144      3750 |     1364       1505 |              903     961 |          899     958 |      7.87 /   6.33 /  53.05 /  13.18
+   CNOT |00> d=5, Alpha-1 v1.1     100000     480 + 432     10015 |     4430       4773 |             2589    2796 |         2629    2841 |     46.77 /  20.79 / 409.99 /  49.89
+   CNOT |++> d=5, Alpha-1 v1.1     100000     480 + 432      9995 |     4342       4690 |             2564    2741 |         2551    2721 |     41.23 /  18.51 / 393.71 /  47.74
+   edges of these joint graphs whose mechanisms flip different observables: 0 (largest probability of the mechanisms in the minority 0.0e+00)
+
+   paired on the same shots (first decoder against second; both with the default rules unless named)
+   point                          | 2p-UF against joint UF               | 2p-UF against joint M                | 2p-UF against 2p-M                   | rules against unfiltered, 2p-UF      | rules against unfiltered, 2p-M
+   memory-Z d=3, Beta-1           |  -330 +/-  24.9 (z -13.2;  146 /  476) |  -275 +/-  25.0 (z -11.0;  175 /  450) |   +23 +/-   8.9 (z  +2.6;   51 /   28) |  -177 +/-  16.1 (z -11.0;   41 /  218) |  -167 +/-  16.2 (z -10.3;   48 /  215)
+   memory-X d=3, Beta-1           |  -258 +/-  24.0 (z -10.8;  158 /  416) |  -255 +/-  24.2 (z -10.5;  166 /  421) |   +26 +/-   8.0 (z  +3.2;   45 /   19) |   -59 +/-  11.4 (z  -5.2;   36 /   95) |   -59 +/-  11.4 (z  -5.2;   36 /   95)
+   memory-Z d=5, Beta-1           |  -100 +/-  13.3 (z  -7.5;   39 /  139) |   -76 +/-  13.0 (z  -5.9;   46 /  122) |    +2 +/-   5.7 (z  +0.4;   17 /   15) |    -2 +/-   4.5 (z  -0.4;    9 /   11) |    -1 +/-   4.6 (z  -0.2;   10 /   11)
+   memory-X d=5, Beta-1           |   -88 +/-  12.2 (z  -7.2;   30 /  118) |   -73 +/-  12.3 (z  -5.9;   39 /  112) |    +4 +/-   4.5 (z  +0.9;   12 /    8) |    -1 +/-   4.8 (z  -0.2;   11 /   12) |    +3 +/-   4.1 (z  +0.7;   10 /    7)
+   memory-Z d=7, Beta-1           |   -56 +/-   9.1 (z  -6.2;   13 /   69) |   -51 +/-   9.1 (z  -5.6;   16 /   67) |    +5 +/-   4.1 (z  +1.2;   11 /    6) |    +0 +/-   2.4 (z  +0.0;    3 /    3) |    -1 +/-   3.0 (z  -0.3;    4 /    5)
+   memory-X d=7, Beta-1           |   -53 +/-   8.2 (z  -6.5;    7 /   60) |   -44 +/-   8.1 (z  -5.4;   11 /   55) |    +1 +/-   2.6 (z  +0.4;    4 /    3) |    +2 +/-   2.4 (z  +0.8;    4 /    2) |    +2 +/-   2.0 (z  +1.0;    3 /    1)
+   ZZ |00> d=3, Beta-1            |  -227 +/-  21.5 (z -10.6;  117 /  344) |  -174 +/-  22.5 (z  -7.7;  167 /  341) |   +43 +/-  10.6 (z  +4.0;   78 /   35) |    +2 +/-   6.0 (z  +0.3;   19 /   17) |    -4 +/-   6.6 (z  -0.6;   20 /   24)
+   XX |++> d=3, Beta-1            |  -215 +/-  21.2 (z -10.1;  117 /  332) |  -161 +/-  23.2 (z  -6.9;  188 /  349) |   +40 +/-  11.9 (z  +3.4;   91 /   51) |    -6 +/-   6.0 (z  -1.0;   15 /   21) |    -4 +/-   6.8 (z  -0.6;   21 /   25)
+   CNOT |00> d=3, Beta-1          |  -572 +/-  34.8 (z -16.4;  320 /  892) |  -500 +/-  35.9 (z -13.9;  394 /  894) |   +68 +/-  14.2 (z  +4.8;  135 /   67) |  -123 +/-  16.0 (z  -7.7;   66 /  189) |  -127 +/-  16.5 (z  -7.7;   73 /  200)
+   CNOT |++> d=3, Beta-1          |  -565 +/-  33.9 (z -16.7;  292 /  857) |  -528 +/-  34.7 (z -15.2;  338 /  866) |   +40 +/-  13.3 (z  +3.0;  109 /   69) |   -44 +/-  12.6 (z  -3.5;   58 /  102) |   -54 +/-  13.1 (z  -4.1;   59 /  113)
+   ZZ |00> d=5, Beta-1            |   -76 +/-  12.4 (z  -6.1;   39 /  115) |   -54 +/-  12.2 (z  -4.4;   48 /  102) |   +14 +/-   5.5 (z  +2.6;   22 /    8) |    -1 +/-   3.3 (z  -0.3;    5 /    6) |    +0 +/-   3.2 (z  +0.0;    5 /    5)
+   XX |++> d=5, Beta-1            |  -127 +/-  13.2 (z  -9.6;   24 /  151) |  -112 +/-  13.3 (z  -8.4;   33 /  145) |   +12 +/-   5.8 (z  +2.1;   23 /   11) |    +3 +/-   4.1 (z  +0.7;   10 /    7) |    +5 +/-   4.4 (z  +1.1;   12 /    7)
+   CNOT |00> d=5, Beta-1          |  -257 +/-  21.3 (z -12.1;   98 /  355) |  -217 +/-  21.2 (z -10.2;  117 /  334) |   +14 +/-   8.2 (z  +1.7;   41 /   27) |   -14 +/-   8.2 (z  -1.7;   27 /   41) |   -10 +/-   8.4 (z  -1.2;   30 /   40)
+   CNOT |++> d=5, Beta-1          |  -293 +/-  21.0 (z -14.0;   73 /  366) |  -234 +/-  20.9 (z -11.2;  101 /  335) |   +19 +/-   8.2 (z  +2.3;   43 /   24) |    +2 +/-   6.6 (z  +0.3;   23 /   21) |   +12 +/-   6.6 (z  +1.8;   28 /   16)
+   ZZ |00> d=3, Alpha-1 v1.1      |  -680 +/-  39.4 (z -17.3;  436 / 1116) |  -521 +/-  40.9 (z -12.8;  574 / 1095) |  +125 +/-  19.5 (z  +6.4;  253 /  128) |   -10 +/-  12.7 (z  -0.8;   76 /   86) |   -14 +/-  13.2 (z  -1.1;   80 /   94)
+   XX |++> d=3, Alpha-1 v1.1      |  -622 +/-  38.4 (z -16.2;  427 / 1049) |  -483 +/-  39.5 (z -12.2;  538 / 1021) |   +76 +/-  18.5 (z  +4.1;  209 /  133) |   -49 +/-  11.6 (z  -4.2;   43 /   92) |   -17 +/-  12.0 (z  -1.4;   64 /   81)
+   CNOT |00> d=3, Alpha-1 v1.1    | -1751 +/-  65.8 (z -26.6; 1288 / 3039) | -1564 +/-  66.8 (z -23.4; 1450 / 3014) |  +147 +/-  26.7 (z  +5.5;  430 /  283) |  -200 +/-  25.2 (z  -7.9;  218 /  418) |  -187 +/-  25.9 (z  -7.2;  243 /  430)
+   CNOT |++> d=3, Alpha-1 v1.1    | -1663 +/-  64.1 (z -25.9; 1223 / 2886) | -1461 +/-  65.0 (z -22.5; 1379 / 2840) |  +152 +/-  25.4 (z  +6.0;  398 /  246) |  -173 +/-  23.0 (z  -7.5;  178 /  351) |  -159 +/-  23.9 (z  -6.7;  206 /  365)
+   ZZ |00> d=5, Alpha-1 v1.1      |  -473 +/-  30.0 (z -15.8;  213 /  686) |  -320 +/-  29.8 (z -10.7;  285 /  605) |   +66 +/-  15.0 (z  +4.4;  146 /   80) |    +3 +/-  10.4 (z  +0.3;   56 /   53) |    +5 +/-  10.7 (z  +0.5;   60 /   55)
+   XX |++> d=5, Alpha-1 v1.1      |  -547 +/-  31.4 (z -17.4;  219 /  766) |  -406 +/-  31.5 (z -12.9;  292 /  698) |   +59 +/-  15.6 (z  +3.8;  151 /   92) |    -3 +/-   9.3 (z  -0.3;   42 /   45) |    -4 +/-   9.5 (z  -0.4;   43 /   47)
+   CNOT |00> d=5, Alpha-1 v1.1    | -1932 +/-  58.7 (z -32.9;  758 / 2690) | -1589 +/-  58.2 (z -27.3;  902 / 2491) |  +212 +/-  24.1 (z  +8.8;  397 /  185) |   +45 +/-  20.1 (z  +2.2;  224 /  179) |   +40 +/-  20.2 (z  +2.0;  224 /  184)
+   CNOT |++> d=5, Alpha-1 v1.1    | -1969 +/-  58.4 (z -33.7;  718 / 2687) | -1621 +/-  57.9 (z -28.0;  863 / 2484) |  +170 +/-  23.8 (z  +7.1;  369 /  199) |   -20 +/-  18.0 (z  -1.1;  152 /  172) |   -13 +/-  17.9 (z  -0.7;  153 /  166)
+
+   summed over the points of a chip and a distance (the paired counts add)
+   Beta-1       d=3 (6 points): joint M  9814, joint UF 10088, unfiltered 2p-M  8096, 2p-UF  8328, rules 2p-M  7681, 2p-UF  7921;  2p-UF / joint UF 0.785, 2p-UF / joint M 0.807, 2p-UF / 2p-M 1.031
+                2p-UF against joint UF -2167 +/-  66.8 (z -32.4; 1150 / 3317);  against 2p-M  +240 +/-  27.9 (z  +8.6;  509 /  269)
+                rules against unfiltered: 2p-UF  -407 +/-  29.6 (z -13.7;  235 /  642);  2p-M  -415 +/-  30.5 (z -13.6;  257 /  672)
+                decode time over that of joint UF: 2p-UF 1.37 to 2.17, 2p-M 2.18 to 4.06;  over that of joint M: 2p-UF 4.00 to 6.69
+   Beta-1       d=5 (6 points): joint M  2186, joint UF  2361, unfiltered 2p-M  1346, 2p-UF  1433, rules 2p-M  1355, 2p-UF  1420;  2p-UF / joint UF 0.601, 2p-UF / joint M 0.650, 2p-UF / 2p-M 1.048
+                2p-UF against joint UF  -941 +/-  39.3 (z -23.9;  303 / 1244);  against 2p-M   +65 +/-  15.8 (z  +4.1;  158 /   93)
+                rules against unfiltered: 2p-UF   -13 +/-  13.5 (z  -1.0;   85 /   98);  2p-M    +9 +/-  13.5 (z  +0.7;   95 /   86)
+                decode time over that of joint UF: 2p-UF 2.11 to 2.41, 2p-M 6.15 to 14.21;  over that of joint M: 2p-UF 1.34 to 2.97
+   Beta-1       d=7 (2 points): joint M   163, joint UF   177, unfiltered 2p-M    61, 2p-UF    66, rules 2p-M    62, 2p-UF    68;  2p-UF / joint UF 0.384, 2p-UF / joint M 0.417, 2p-UF / 2p-M 1.097
+                2p-UF against joint UF  -109 +/-  12.2 (z  -8.9;   20 /  129);  against 2p-M    +6 +/-   4.9 (z  +1.2;   15 /    9)
+                rules against unfiltered: 2p-UF    +2 +/-   3.5 (z  +0.6;    7 /    5);  2p-M    +1 +/-   3.6 (z  +0.3;    7 /    6)
+                decode time over that of joint UF: 2p-UF 2.37 to 2.53, 2p-M 12.61 to 13.16;  over that of joint M: 2p-UF 1.55 to 1.70
+   Alpha-1 v1.1 d=3 (4 points): joint M 24928, joint UF 25615, unfiltered 2p-M 20776, 2p-UF 21331, rules 2p-M 20399, 2p-UF 20899;  2p-UF / joint UF 0.816, 2p-UF / joint M 0.838, 2p-UF / 2p-M 1.025
+                2p-UF against joint UF -4716 +/- 107.1 (z -44.0; 3374 / 8090);  against 2p-M  +500 +/-  45.6 (z +11.0; 1290 /  790)
+                rules against unfiltered: 2p-UF  -432 +/-  38.2 (z -11.3;  515 /  947);  2p-M  -377 +/-  39.5 (z  -9.5;  593 /  970)
+                decode time over that of joint UF: 2p-UF 1.85 to 2.52, 2p-M 2.84 to 5.46;  over that of joint M: 2p-UF 2.87 to 5.13
+   Alpha-1 v1.1 d=5 (4 points): joint M 11457, joint UF 12442, unfiltered 2p-M  6986, 2p-UF  7496, rules 2p-M  7014, 2p-UF  7521;  2p-UF / joint UF 0.604, 2p-UF / joint M 0.656, 2p-UF / 2p-M 1.072
+                2p-UF against joint UF -4921 +/-  93.5 (z -52.6; 1908 / 6829);  against 2p-M  +507 +/-  40.2 (z +12.6; 1063 /  556)
+                rules against unfiltered: 2p-UF   +25 +/-  30.4 (z  +0.8;  474 /  449);  2p-M   +28 +/-  30.5 (z  +0.9;  480 /  452)
+                decode time over that of joint UF: 2p-UF 2.08 to 2.58, 2p-M 8.38 to 21.27;  over that of joint M: 2p-UF 1.07 to 1.68
+   the operations decoded with one decoder per observable (1600000 shots): its prediction differs from the joint decoder's in 0 shots with matching
+                and 0 with union-find; its decode time is 1.40 to 2.27 times the joint one's with matching, 1.70 to 2.58 times with union-find
+
+2. What the hints cost in distance.
+
+2a. Every fault mechanism inside the two graphs that flips a detector of the decoded type, on its own (its detectors of both types are the
+   defects). Wrong with one pass = decoded wrongly without hints. Broken = decoded wrongly with the hints and rightly without; repaired =
+   the reverse. In brackets the summed probability of those mechanisms. A decoder that reaches the code distance breaks none. Those that
+   the rules still break with a union-find second pass are listed (edges with their lengths). Last column: of the mechanisms in the first
+   pass's graph, the share by probability that flips no detector of the decoded type; where the first pass finds one of these, none of the
+   edges it names has fired.
+   point                           mechanisms  summed p | wrong with one pass: joint UF, joint M | unfiltered, 2p-UF: broken / repaired, 2p-M | rules, 2p-UF              2p-M                     | first pass only
+   memory-Z d=3, Beta-1                 30598     1.020 |        24 (1.86e-06)      24 (1.86e-06) |   35 (1.59e-03) / 0        36 (1.64e-03) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.719
+   memory-X d=3, Beta-1                 30655     1.029 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.716
+   memory-Z d=5, Beta-1                219458     3.084 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.711
+   memory-X d=5, Beta-1                219699     3.087 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.710
+   memory-Z d=7, Beta-1                765896     6.215 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.705
+   memory-X d=7, Beta-1                764465     6.230 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.704
+   ZZ |00> d=3, Beta-1                  41062     0.973 |         6 (6.33e-07)       8 (8.34e-07) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.720
+   XX |++> d=3, Beta-1                  39906     0.974 |         2 (1.52e-07)       2 (1.52e-07) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.720
+   CNOT |00> d=3, Beta-1               131156     2.051 |        32 (3.69e-06)      30 (3.42e-06) |   30 (1.37e-03) / 0        31 (1.41e-03) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.730
+   CNOT |++> d=3, Beta-1               130720     2.025 |        16 (1.51e-06)      16 (1.51e-06) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.734
+   ZZ |00> d=5, Beta-1                 357967     3.697 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.704
+   XX |++> d=5, Beta-1                 383589     3.711 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.703
+   CNOT |00> d=5, Beta-1              1318920     8.634 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.710
+   CNOT |++> d=5, Beta-1              1316554     8.519 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.714
+   ZZ |00> d=3, Alpha-1 v1.1            40645     1.547 |        12 (1.18e-06)      12 (1.18e-06) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.651
+   XX |++> d=3, Alpha-1 v1.1            39549     1.548 |         8 (6.36e-07)       8 (6.36e-07) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.651
+   CNOT |00> d=3, Alpha-1 v1.1         126612     3.439 |        40 (5.02e-06)      40 (5.02e-06) |   20 (1.75e-03) / 0        19 (1.66e-03) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.654
+   CNOT |++> d=3, Alpha-1 v1.1         126509     3.371 |        37 (3.59e-06)      37 (3.59e-06) |    4 (3.47e-04) / 0         4 (3.47e-04) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.662
+   ZZ |00> d=5, Alpha-1 v1.1           348691     6.026 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.637
+   XX |++> d=5, Alpha-1 v1.1           373326     6.065 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.634
+   CNOT |00> d=5, Alpha-1 v1.1        1295030    14.763 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.636
+   CNOT |++> d=5, Alpha-1 v1.1        1292220    14.415 |         0 (0.00e+00)       0 (0.00e+00) |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    |    0 (0.00e+00) / 0         0 (0.00e+00) / 0    | 0.645
+
+2b. The rules one by one, union-find second pass. support: which of the edges named by one edge of the first correction may be made
+   cheaper ("group": those with a fired detector at an end, or all of them when none has one). exclusive: taken from the likeliest down, an
+   edge is left alone if it would be the second of its group to reach a vertex that did not fire. weights: the likeliest edge of the
+   group as on its own, log((1 - c_max) / c_max), any other log(c_max / c) above it, unless "own weights" is named: each edge on its
+   own, log((1 - c) / c). An edge with c >= 1/2 costs nothing.
+   failures: on the shots of section 1, with the paired comparison against the default rule.
+   pairs: 2000000 draws (8000000 at d = 5) of two mechanisms, each in proportion to its probability (seed 4242, the same draws for every
+   rule). Two outcomes of one noise channel, or one mechanism twice, cannot occur in one shot: such a draw is no pair and is not
+   decoded. From d = 5 up two faults are within the code's reach, so a broken pair is a failure below the distance; at d = 3 two
+   faults can defeat the code itself. "per shot": broken / drawn x (summed probability)^2 / 2, the number of such pairs a shot would
+   hold if every pair in it counted on its own; an estimate of scale, not a measurement.
+
+   memory-Z d=3, Beta-1: 100000 shots, joint union-find 1222 failures; 1996821 pairs decoded of 2000000 drawn (summed probability of the mechanisms 1.715), 15754 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)     1069   +177 +/-  16.1 (z +11.0;  218 /   41) |                    35 (1.59e-03)         0 |        14425    5507      6836  4.05e-03
+     every named edge                               1063   +171 +/-  15.7 (z +10.9;  208 /   37) |                    35 (1.59e-03)         0 |        14334    5471      6891  4.02e-03
+     one end fired                                   900     +8 +/-   4.0 (z  +2.0;   12 /    4) |                     0 (0.00e+00)         0 |        10596    1366      6524  1.00e-03
+     both ends fired                                 987    +95 +/-  12.9 (z  +7.4;  131 /   36) |                     0 (0.00e+00)         0 |        12241    1854      5367  1.36e-03
+     group                                           898     +6 +/-   3.2 (z  +1.9;    8 /    2) |                     0 (0.00e+00)         0 |        10520    1390      6624  1.02e-03
+     every named edge, exclusive                     969    +77 +/-  12.8 (z  +6.0;  121 /   44) |                     0 (0.00e+00)         0 |        11726    2104      6132  1.55e-03
+     one end fired, exclusive                        896     +4 +/-   2.8 (z  +1.4;    6 /    2) |                     0 (0.00e+00)         0 |        10588    1366      6532  1.00e-03
+     group, exclusive, own weights                   905    +13 +/-   4.8 (z  +2.7;   18 /    5) |                     0 (0.00e+00)         0 |        10624    1425      6555  1.05e-03
+     group, exclusive (the default)                  892                                        |                     0 (0.00e+00)         0 |        10509    1378      6623  1.01e-03
+     matching second pass: pairs wrong 10344, broken 1319, repaired 6123 with the default rules; 14241, 5528, 6435 unfiltered (15148 wrong without hints)
+
+   memory-Z d=5, Beta-1: 100000 shots, joint union-find 215 failures; 7995834 pairs decoded of 8000000 drawn (summed probability of the mechanisms 5.162), 1 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)      117     +2 +/-   4.5 (z  +0.4;   11 /    9) |                     0 (0.00e+00)         0 |           19      19         1  3.16e-05
+     every named edge                                116     +1 +/-   4.1 (z  +0.2;    9 /    8) |                     0 (0.00e+00)         0 |           20      20         1  3.33e-05
+     one end fired                                   124     +9 +/-   3.9 (z  +2.3;   12 /    3) |                     0 (0.00e+00)         0 |           10      10         1  1.67e-05
+     both ends fired                                 169    +54 +/-   9.1 (z  +6.0;   68 /   14) |                     0 (0.00e+00)         0 |          100      99         0  1.65e-04
+     group                                           114     -1 +/-   3.0 (z  -0.3;    4 /    5) |                     0 (0.00e+00)         0 |           10      10         1  1.67e-05
+     every named edge, exclusive                     132    +17 +/-   5.7 (z  +3.0;   25 /    8) |                     0 (0.00e+00)         0 |            9       9         1  1.50e-05
+     one end fired, exclusive                        123     +8 +/-   3.2 (z  +2.5;    9 /    1) |                     0 (0.00e+00)         0 |            5       5         1  8.33e-06
+     group, exclusive, own weights                   115     +0 +/-   2.0 (z  +0.0;    2 /    2) |                     0 (0.00e+00)         0 |            4       4         1  6.66e-06
+     group, exclusive (the default)                  115                                        |                     0 (0.00e+00)         0 |            5       5         1  8.33e-06
+     matching second pass: pairs wrong 7, broken 7, repaired 1 with the default rules; 19, 19, 1 unfiltered (1 wrong without hints)
+
+   memory-Z d=7, Beta-1: 200000 shots, joint union-find 94 failures; 1999476 pairs decoded of 2000000 drawn (summed probability of the mechanisms 10.386), 0 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)       38     +0 +/-   2.4 (z  +0.0;    3 /    3) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     every named edge                                 38     +0 +/-   2.4 (z  +0.0;    3 /    3) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     one end fired                                    44     +6 +/-   3.2 (z  +1.9;    8 /    2) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     both ends fired                                  62    +24 +/-   6.5 (z  +3.7;   33 /    9) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     group                                            38     +0 +/-   2.0 (z  +0.0;    2 /    2) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     every named edge, exclusive                      36     -2 +/-   2.4 (z  -0.8;    2 /    4) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     one end fired, exclusive                         43     +5 +/-   2.6 (z  +1.9;    6 /    1) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     group, exclusive, own weights                    36     -2 +/-   1.4 (z  -1.4;    0 /    2) |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     group, exclusive (the default)                   38                                        |                     0 (0.00e+00)         0 |            0       0         0  0.00e+00
+     matching second pass: pairs wrong 0, broken 0, repaired 0 with the default rules; 0, 0, 0 unfiltered (0 wrong without hints)
+
+   CNOT |00> d=3, Beta-1: 100000 shots, joint union-find 2613 failures; 1998318 pairs decoded of 2000000 drawn (summed probability of the mechanisms 3.419), 8751 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)     2164   +123 +/-  16.0 (z  +7.7;  189 /   66) |                    30 (1.37e-03)         0 |         7896    2362      3217  6.90e-03
+     every named edge                               2171   +130 +/-  15.5 (z  +8.4;  185 /   55) |                    31 (1.41e-03)         0 |         7961    2441      3231  7.13e-03
+     one end fired                                  2046     +5 +/-   7.1 (z  +0.7;   28 /   23) |                     0 (0.00e+00)         0 |         6421     732      3062  2.14e-03
+     both ends fired                                2209   +168 +/-  17.6 (z  +9.5;  239 /   71) |                     0 (0.00e+00)         0 |         7070     825      2506  2.41e-03
+     group                                          2030    -11 +/-   5.7 (z  -1.9;   11 /   22) |                     0 (0.00e+00)         0 |         6363     744      3132  2.17e-03
+     every named edge, exclusive                    2167   +126 +/-  17.7 (z  +7.1;  219 /   93) |                     0 (0.00e+00)         0 |         6828     911      2834  2.66e-03
+     one end fired, exclusive                       2056    +15 +/-   5.2 (z  +2.9;   21 /    6) |                     0 (0.00e+00)         0 |         6412     721      3060  2.11e-03
+     group, exclusive, own weights                  2040     -1 +/-   6.1 (z  -0.2;   18 /   19) |                     0 (0.00e+00)         0 |         6365     713      3099  2.08e-03
+     group, exclusive (the default)                 2041                                        |                     0 (0.00e+00)         0 |         6371     732      3112  2.14e-03
+     matching second pass: pairs wrong 6156, broken 715, repaired 3041 with the default rules; 7718, 2397, 3161 unfiltered (8482 wrong without hints)
+
+   CNOT |00> d=5, Beta-1: 100000 shots, joint union-find 657 failures; 7998494 pairs decoded of 8000000 drawn (summed probability of the mechanisms 14.430), 2 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)      414    +14 +/-   8.2 (z  +1.7;   41 /   27) |                     0 (0.00e+00)         0 |            4       4         2  5.21e-05
+     every named edge                                417    +17 +/-   7.5 (z  +2.3;   37 /   20) |                     0 (0.00e+00)         0 |            5       5         2  6.51e-05
+     one end fired                                   424    +24 +/-   6.0 (z  +4.0;   30 /    6) |                     0 (0.00e+00)         0 |            2       2         2  2.60e-05
+     both ends fired                                 523   +123 +/-  15.3 (z  +8.0;  179 /   56) |                     0 (0.00e+00)         0 |           17      17         2  2.21e-04
+     group                                           404     +4 +/-   4.5 (z  +0.9;   12 /    8) |                     0 (0.00e+00)         0 |            2       2         2  2.60e-05
+     every named edge, exclusive                     438    +38 +/-   9.6 (z  +4.0;   65 /   27) |                     0 (0.00e+00)         0 |            1       1         2  1.30e-05
+     one end fired, exclusive                        416    +16 +/-   4.7 (z  +3.4;   19 /    3) |                     0 (0.00e+00)         0 |            1       1         2  1.30e-05
+     group, exclusive, own weights                   404     +4 +/-   4.5 (z  +0.9;   12 /    8) |                     0 (0.00e+00)         0 |            0       0         2  0.00e+00
+     group, exclusive (the default)                  400                                        |                     0 (0.00e+00)         0 |            1       1         2  1.30e-05
+     matching second pass: pairs wrong 1, broken 1, repaired 2 with the default rules; 4, 4, 2 unfiltered (2 wrong without hints)
+
+   CNOT |00> d=3, Alpha-1 v1.1: 100000 shots, joint union-find 9073 failures; 1999091 pairs decoded of 2000000 drawn (summed probability of the mechanisms 5.564), 13391 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)     7522   +200 +/-  25.2 (z  +7.9;  418 /  218) |                    20 (1.75e-03)         0 |        10829    2615      5177  2.02e-02
+     every named edge                               7508   +186 +/-  22.4 (z  +8.3;  343 /  157) |                    18 (1.57e-03)         0 |        10681    2498      5208  1.93e-02
+     one end fired                                  7343    +21 +/-  13.2 (z  +1.6;   98 /   77) |                     0 (0.00e+00)         0 |         9623    1245      5013  9.64e-03
+     both ends fired                                7649   +327 +/-  28.4 (z +11.5;  567 /  240) |                     0 (0.00e+00)         0 |        10282    1100      4209  8.51e-03
+     group                                          7321     -1 +/-  11.5 (z  -0.1;   66 /   67) |                     0 (0.00e+00)         0 |         9539    1257      5109  9.73e-03
+     every named edge, exclusive                    7576   +254 +/-  29.4 (z  +8.6;  560 /  306) |                     0 (0.00e+00)         0 |        10117    1390      4664  1.08e-02
+     one end fired, exclusive                       7338    +16 +/-   7.9 (z  +2.0;   39 /   23) |                     0 (0.00e+00)         0 |         9619    1203      4975  9.31e-03
+     group, exclusive, own weights                  7338    +16 +/-  12.6 (z  +1.3;   88 /   72) |                     2 (1.79e-04)         0 |         9717    1357      5031  1.05e-02
+     group, exclusive (the default)                 7322                                        |                     0 (0.00e+00)         0 |         9553    1214      5052  9.40e-03
+     matching second pass: pairs wrong 9412, broken 1173, repaired 4911 with the default rules; 10633, 2521, 5038 unfiltered (13150 wrong without hints)
+
+   CNOT |00> d=5, Alpha-1 v1.1: 100000 shots, joint union-find 4773 failures; 7999255 pairs decoded of 8000000 drawn (summed probability of the mechanisms 23.849), 9 of them wrong without hints
+     rule                                       failures  against the default                     | single faults: broken (p)      repaired | pairs: wrong  broken  repaired  per shot
+     every named edge, own weights (unfiltered)     2796    -45 +/-  20.1 (z  -2.2;  179 /  224) |                     0 (0.00e+00)         0 |           25      21         5  7.47e-04
+     every named edge                               2786    -55 +/-  17.2 (z  -3.2;  120 /  175) |                     0 (0.00e+00)         0 |           24      20         5  7.11e-04
+     one end fired                                  2920    +79 +/-  16.4 (z  +4.8;  174 /   95) |                     0 (0.00e+00)         0 |           19      15         5  5.33e-04
+     both ends fired                                3553   +712 +/-  37.9 (z +18.8; 1073 /  361) |                     0 (0.00e+00)         0 |           44      40         5  1.42e-03
+     group                                          2808    -33 +/-  11.3 (z  -2.9;   47 /   80) |                     0 (0.00e+00)         0 |           19      15         5  5.33e-04
+     every named edge, exclusive                    3011   +170 +/-  23.0 (z  +7.4;  350 /  180) |                     0 (0.00e+00)         0 |           17      13         5  4.62e-04
+     one end fired, exclusive                       2923    +82 +/-  13.7 (z  +6.0;  135 /   53) |                     0 (0.00e+00)         0 |           17      13         5  4.62e-04
+     group, exclusive, own weights                  2850     +9 +/-  12.3 (z  +0.7;   80 /   71) |                     0 (0.00e+00)         0 |           19      15         5  5.33e-04
+     group, exclusive (the default)                 2841                                        |                     0 (0.00e+00)         0 |           17      13         5  4.62e-04
+     matching second pass: pairs wrong 17, broken 14, repaired 6 with the default rules; 25, 21, 5 unfiltered (9 wrong without hints)
+
+2c. One patch in memory at d = 3 with every error probability of the noise model multiplied by k (seed 25 for Z and 7944 for X, 1000000 shots
+   each; summed p: the summed probability of the fault mechanisms). Unfiltered hints break single faults in memory-Z and none in
+   memory-X (2a). Shots with a wrong observable; then the two-pass union-find decoder against joint union-find, paired on the same shots
+   basis    k   summed p |  joint M   joint UF | unfiltered: 2p-M   2p-UF |  rules: 2p-M   2p-UF | unfiltered 2p-UF against joint UF    | rules 2p-UF against joint UF
+   Z      1.000     1.9355 |    11588      12076 |            10319   10532 |         8682    8882 | -1544 +/-  91.9 (z -16.8; 3449 / 4993) | -3194 +/-  79.4 (z -40.2; 1553 / 4747)
+   Z      0.500     0.9678 |     3117       3262 |             3262    3299 |         2336    2376 |   +37 +/-  52.7 (z  +0.7; 1407 / 1370) |  -886 +/-  41.2 (z -21.5;  406 / 1292)
+   Z      0.250     0.4839 |      879        941 |             1194    1174 |          710     734 |  +233 +/-  31.5 (z  +7.4;  613 /  380) |  -207 +/-  22.2 (z  -9.3;  143 /  350)
+   Z      0.125     0.2419 |      251        271 |              441     424 |          213     214 |  +153 +/-  19.6 (z  +7.8;  268 /  115) |   -57 +/-  12.0 (z  -4.7;   44 /  101)
+   X      1.000     1.9363 |    11488      11513 |             9150    9308 |         8614    8777 | -2205 +/-  81.6 (z -27.0; 2230 / 4435) | -2736 +/-  76.1 (z -36.0; 1524 / 4260)
+   X      0.500     0.9682 |     3094       3103 |             2494    2549 |         2253    2311 |  -554 +/-  44.2 (z -12.5;  700 / 1254) |  -792 +/-  39.7 (z -20.0;  392 / 1184)
+   X      0.250     0.4841 |      844        858 |              719     735 |          631     652 |  -123 +/-  23.3 (z  -5.3;  211 /  334) |  -206 +/-  20.0 (z -10.3;   98 /  304)
+   X      0.125     0.2420 |      240        250 |              234     241 |          185     193 |    -9 +/-  13.3 (z  -0.7;   84 /   93) |   -57 +/-  10.5 (z  -5.4;   27 /   84)
+
+2d. Distance 5 on more shots, with seeds of their own (9001 to 9004). Shots with a wrong observable, and each alternative paired against
+   the default rules with the same second pass: positive means that the default fails less
+   memory-Z d=5, Beta-1: 2000000 shots (seed 9001), joint matching 4309 failures, joint union-find 4626
+     union-find second pass, default                   2471
+       unfiltered hints                                2570    +99 +/-  22.1 (z  +4.5;  294 /  195)
+       without the exclusive rule                      2492    +21 +/-  14.3 (z  +1.5;  113 /   92)
+       four passes                                     2394    -77 +/-  12.2 (z  -6.3;   36 /  113)
+       hints from clusters                             2570    +99 +/-  23.7 (z  +4.2;  331 /  232)
+       strength 0.75                                   2571   +100 +/-  24.9 (z  +4.0;  359 /  259)
+     matching second pass, default                     2380
+       unfiltered hints                                2454    +74 +/-  22.3 (z  +3.3;  285 /  211)
+       without the exclusive rule                      2378     -2 +/-  15.2 (z  -0.1;  114 /  116)
+   memory-X d=5, Beta-1: 2000000 shots (seed 9002), joint matching 4419 failures, joint union-find 4731
+     union-find second pass, default                   2619
+       unfiltered hints                                2679    +60 +/-  21.3 (z  +2.8;  257 /  197)
+       without the exclusive rule                      2639    +20 +/-  14.2 (z  +1.4;  111 /   91)
+       four passes                                     2571    -48 +/-  13.1 (z  -3.7;   62 /  110)
+       hints from clusters                             2735   +116 +/-  24.2 (z  +4.8;  351 /  235)
+       strength 0.75                                   2634    +15 +/-  24.5 (z  +0.6;  308 /  293)
+     matching second pass, default                     2468
+       unfiltered hints                                2508    +40 +/-  21.1 (z  +1.9;  242 /  202)
+       without the exclusive rule                      2475     +7 +/-  14.9 (z  +0.5;  114 /  107)
+   CNOT |00> d=5, Beta-1: 500000 shots (seed 9003), joint matching 3166 failures, joint union-find 3410
+     union-find second pass, default                   1959
+       unfiltered hints                                1949    -10 +/-  17.4 (z  -0.6;  146 /  156)
+       without the exclusive rule                      1957     -2 +/-  11.0 (z  -0.2;   60 /   62)
+       four passes                                     1917    -42 +/-  10.3 (z  -4.1;   32 /   74)
+       hints from clusters                             2038    +79 +/-  19.6 (z  +4.0;  232 /  153)
+       strength 0.75                                   1995    +36 +/-  20.2 (z  +1.8;  223 /  187)
+     matching second pass, default                     1840
+       unfiltered hints                                1838     -2 +/-  16.7 (z  -0.1;  139 /  141)
+       without the exclusive rule                      1833     -7 +/-  11.5 (z  -0.6;   63 /   70)
+   CNOT |00> d=5, Alpha-1 v1.1: 1000000 shots (seed 9004), joint matching 44838 failures, joint union-find 48545
+     union-find second pass, default                  28605
+       unfiltered hints                               28895   +290 +/-  62.5 (z  +4.6; 2098 / 1808)
+       without the exclusive rule                     28543    -62 +/-  36.9 (z  -1.7;  650 /  712)
+       four passes                                    27860   -745 +/-  44.5 (z -16.7;  619 / 1364)
+       hints from clusters                            29958  +1353 +/-  85.8 (z +15.8; 4356 / 3003)
+       strength 0.75                                  29133   +528 +/-  84.4 (z  +6.3; 3823 / 3295)
+     matching second pass, default                    26895
+       unfiltered hints                               27088   +193 +/-  61.6 (z  +3.1; 1992 / 1799)
+       without the exclusive rule                     26824    -71 +/-  38.2 (z  -1.9;  694 /  765)
+
+2e. Leakage. The mechanisms of 2a and 2b are the Pauli errors of the noise model. Leakage is in the shots of every other section, but in
+   neither the lists of mechanisms nor the decoders' weights. Here it is the only error: one patch in memory, Beta-1's leakage rates, every
+   other error off (1000000 shots each, seeds 9101 to 9104). events: leaked qubits a shot. Shots with a wrong observable; then the
+   two-pass decoder with the default rules against one pass of the same kind, paired on the same shots
+   point           events |  joint M   joint UF | unfiltered: 2p-M   2p-UF |  rules: 2p-M   2p-UF | rules 2p-UF against joint UF         | rules 2p-M against joint M
+   memory-Z d=3   0.0167 |      489        597 |              528     553 |          571     586 |   -11 +/-  17.3 (z  -0.6;  144 /  155) |   +82 +/-  14.2 (z  +5.8;  142 /   60)
+   memory-X d=3   0.0166 |      477        462 |              578     571 |          538     527 |   +65 +/-  13.4 (z  +4.9;  122 /   57) |   +61 +/-  13.3 (z  +4.6;  119 /   58)
+   memory-Z d=5   0.0572 |       64         61 |               42      41 |           44      45 |   -16 +/-   6.6 (z  -2.4;   14 /   30) |   -20 +/-   6.6 (z  -3.0;   12 /   32)
+   memory-X d=5   0.0572 |       40         40 |               33      25 |           30      26 |   -14 +/-   4.7 (z  -3.0;    4 /   18) |   -10 +/-   4.5 (z  -2.2;    5 /   15)
+
+3. Variants, union-find second pass, default rules, on the shots of section 1; paired against the default (two passes, hints from the
+   correction, full strength). four passes: the joint correction re-weights the other type's graph, whose second correction re-weights the
+   joint graph again. clusters: hints from every fully grown edge of the first pass, not only its correction. strength s: weights moved
+   the fraction s of the way to the conditional weight. Section 2d has the first three on more shots at d = 5
+   memory-Z d=5, Beta-1
+     default                 115 failures                                            6.29 us per shot
+     four passes             116 failures     +1 +/-   1.7 (z  +0.6;    2 /    1)    12.22 us per shot
+     hints from clusters     116 failures     +1 +/-   4.4 (z  +0.2;   10 /    9)     6.45 us per shot
+     strength 0.75           114 failures     -1 +/-   6.2 (z  -0.2;   19 /   20)     5.92 us per shot
+     strength 0.5            129 failures    +14 +/-   8.5 (z  +1.6;   43 /   29)     5.83 us per shot
+   CNOT |00> d=3, Beta-1
+     default                2041 failures                                            2.37 us per shot
+     four passes            2026 failures    -15 +/-   6.9 (z  -2.2;   16 /   31)     4.47 us per shot
+     hints from clusters    2022 failures    -19 +/-  13.4 (z  -1.4;   80 /   99)     2.50 us per shot
+     strength 0.75          2052 failures    +11 +/-  17.0 (z  +0.6;  150 /  139)     2.27 us per shot
+     strength 0.5           2146 failures   +105 +/-  22.5 (z  +4.7;  306 /  201)     2.22 us per shot
+   CNOT |00> d=5, Beta-1
+     default                 400 failures                                           19.32 us per shot
+     four passes             386 failures    -14 +/-   5.3 (z  -2.6;    7 /   21)    38.77 us per shot
+     hints from clusters     415 failures    +15 +/-   8.7 (z  +1.7;   45 /   30)    19.81 us per shot
+     strength 0.75           406 failures     +6 +/-   9.8 (z  +0.6;   51 /   45)    18.02 us per shot
+     strength 0.5            435 failures    +35 +/-  13.2 (z  +2.7;  104 /   69)    17.22 us per shot
+   CNOT |00> d=5, Alpha-1 v1.1
+     default                2841 failures                                           49.89 us per shot
+     four passes            2769 failures    -72 +/-  13.8 (z  -5.2;   59 /  131)   102.16 us per shot
+     hints from clusters    2925 failures    +84 +/-  26.4 (z  +3.2;  391 /  307)    51.66 us per shot
+     strength 0.75          2872 failures    +31 +/-  26.6 (z  +1.2;  369 /  338)    48.06 us per shot
+     strength 0.5           3196 failures   +355 +/-  37.5 (z  +9.5;  882 /  527)    45.45 us per shot
+
+4. Operations and cycles of whole-experiment decodes on the two hardware models of docs/design/streaming-union-find-fpga.md (250 MHz):
+   S serial, block RAM;  P parallel growth. One pass = joint union-find; two passes = the first pass on the other type's graph, the hint
+   transfer (a table row per edge of the first correction, its pairs tested against the syndrome; a row in which no edge has a fired end is
+   read twice), and the second pass on the joint graph, one after the other. Cycles per shot: mean / 99.9th percentile / largest seen; the
+   mean also in microseconds. A shot without defects of the decoded type costs one cycle on either decoder. A model of two designs:
+   nothing here ran on hardware.
+
+   memory-Z d=3, Beta-1: operation 10.23 us; 64315 of 100000 shots have defects of the decoded type, 44451 of both types (failures 1222 one pass, 892 two passes)
+     graphs: joint 60 detectors, 245 edges; first pass 52 detectors, 211 edges
+     per shot with defects of both types: 1.62 table rows (0.90 of them without a fired end), 9.3 pairs in them, 3.9 let through by the rules, 3.92 edges made cheaper
+     (0.073 to length 0)
+     S  one pass    114.5 /   1054 /   2306 (  0.46 us)   two passes    203.4 /   1756 /   4780 (  0.81 us) = first 78.9 + hints 18.1 + second 106.3;  x1.78 of one pass
+     P  one pass     18.5 /     95 /    141 (  0.07 us)   two passes     38.7 /    204 /    321 (  0.15 us) = first 12.9 + hints 8.7 + second 17.0;  x2.10 of one pass
+
+   memory-Z d=5, Beta-1: operation 10.33 us; 95663 of 100000 shots have defects of the decoded type, 90966 of both types (failures 215 one pass, 115 two passes)
+     graphs: joint 180 detectors, 889 edges; first pass 156 detectors, 777 edges
+     per shot with defects of both types: 3.12 table rows (1.97 of them without a fired end), 18.5 pairs in them, 7.8 let through by the rules, 7.69 edges made cheaper
+     (0.203 to length 0)
+     S  one pass    507.3 /   5953 /  16429 (  2.03 us)   two passes   1022.6 /   9147 /  38659 (  4.09 us) = first 409.7 + hints 73.4 + second 539.5;  x2.02 of one pass
+     P  one pass     45.2 /    227 /    362 (  0.18 us)   two passes    117.7 /    417 /    695 (  0.47 us) = first 39.9 + hints 33.8 + second 44.0;  x2.60 of one pass
+
+   memory-Z d=7, Beta-1: operation 10.45 us; 199664 of 200000 shots have defects of the decoded type, 199216 of both types (failures 94 one pass, 38 two passes)
+     graphs: joint 360 detectors, 1933 edges; first pass 312 detectors, 1695 edges
+     per shot with defects of both types: 5.95 table rows (3.74 of them without a fired end), 36.6 pairs in them, 15.2 let through by the rules, 15.07 edges made cheaper
+     (0.469 to length 0)
+     S  one pass   1294.3 /  14166 /  97846 (  5.18 us)   two passes   2813.2 /  23753 / 161991 ( 11.25 us) = first 1051.6 + hints 155.0 + second 1606.5;  x2.17 of one pass
+     P  one pass     79.1 /    346 /    857 (  0.32 us)   two passes    221.7 /    658 /   1803 (  0.89 us) = first 72.5 + hints 69.2 + second 80.0;  x2.80 of one pass
+
+   CNOT |00> d=3, Beta-1: operation 6.03 us; 87610 of 100000 shots have defects of the decoded type, 75793 of both types (failures 2613 one pass, 2041 two passes)
+     graphs: joint 112 detectors, 479 edges; first pass 96 detectors, 410 edges
+     per shot with defects of both types: 2.22 table rows (1.40 of them without a fired end), 12.2 pairs in them, 5.1 let through by the rules, 5.06 edges made cheaper
+     (0.089 to length 0)
+     S  one pass    254.9 /   2191 /   4076 (  1.02 us)   two passes    490.8 /   3220 /   5907 (  1.96 us) = first 197.2 + hints 41.6 + second 251.9;  x1.93 of one pass
+     P  one pass     32.8 /    133 /    212 (  0.13 us)   two passes     77.7 /    273 /    365 (  0.31 us) = first 26.6 + hints 19.9 + second 31.2;  x2.37 of one pass
+
+   CNOT |00> d=5, Beta-1: operation 9.14 us; 99984 of 100000 shots have defects of the decoded type, 99960 of both types (failures 657 one pass, 400 two passes)
+     graphs: joint 480 detectors, 2475 edges; first pass 432 detectors, 2250 edges
+     per shot with defects of both types: 8.18 table rows (5.16 of them without a fired end), 48.3 pairs in them, 20.1 let through by the rules, 19.89 edges made cheaper
+     (0.581 to length 0)
+     S  one pass   1894.7 /  14023 /  43408 (  7.58 us)   two passes   4222.1 /  21758 /  76762 ( 16.89 us) = first 1586.5 + hints 204.4 + second 2431.2;  x2.23 of one pass
+     P  one pass    108.4 /    366 /    691 (  0.43 us)   two passes    299.2 /    717 /   1254 (  1.20 us) = first 100.2 + hints 90.8 + second 108.2;  x2.76 of one pass
+
+   CNOT |00> d=3, Alpha-1 v1.1: operation 7.63 us; 96915 of 100000 shots have defects of the decoded type, 93365 of both types (failures 9073 one pass, 7322 two passes)
+     graphs: joint 112 detectors, 479 edges; first pass 96 detectors, 410 edges
+     per shot with defects of both types: 3.26 table rows (1.83 of them without a fired end), 17.7 pairs in them, 7.5 let through by the rules, 7.46 edges made cheaper
+     (0.190 to length 0)
+     S  one pass    436.1 /   2739 /   5147 (  1.74 us)   two passes    948.3 /   4658 /   6777 (  3.79 us) = first 382.2 + hints 71.6 + second 494.4;  x2.17 of one pass
+     P  one pass     45.6 /    156 /    221 (  0.18 us)   two passes    121.9 /    323 /    412 (  0.49 us) = first 41.6 + hints 33.0 + second 47.3;  x2.67 of one pass
+
+   CNOT |00> d=5, Alpha-1 v1.1: operation 11.54 us; 100000 of 100000 shots have defects of the decoded type, 100000 of both types (failures 4773 one pass, 2841 two passes)
+     graphs: joint 480 detectors, 2473 edges; first pass 432 detectors, 2249 edges
+     per shot with defects of both types: 14.02 table rows (7.47 of them without a fired end), 83.7 pairs in them, 35.5 let through by the rules, 35.05 edges made cheaper
+     (1.487 to length 0)
+     S  one pass   4698.1 /  23525 /  43344 ( 18.79 us)   two passes  11255.0 /  38704 /  84189 ( 45.02 us) = first 4294.7 + hints 338.9 + second 6621.5;  x2.40 of one pass
+     P  one pass    172.5 /    481 /    635 (  0.69 us)   two passes    498.8 /    991 /   1329 (  2.00 us) = first 165.5 + hints 146.7 + second 186.6;  x2.89 of one pass
+
+study complete in 5772 s

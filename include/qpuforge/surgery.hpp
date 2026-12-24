@@ -26,6 +26,7 @@
 #include "qec.hpp"
 #include "presets.hpp"
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <tuple>
@@ -394,6 +395,7 @@ struct SurgeryFault {
     double p{0};
     int moment{0};
     std::string what;
+    int channel{-1};   // as in FaultSignature
 };
 
 // Circuit-level fault distance of one decoded observable (bit `bit` of SurgeryFault::mask): the smallest number of
@@ -1725,6 +1727,11 @@ inline JointDEM build_joint_dem(const std::vector<SurgeryFault>& faults, int n_d
     return M;
 }
 
+// Per edge of one decoder graph, the edges of another that share fault mechanisms with it, as (edge, weight factor given
+// that the row's edge fired). A row is sorted likeliest first: by p(both edges fired), then by edge index.
+using CorrelationTable = std::vector<std::vector<std::pair<int, double>>>;
+inline int correlation_pairs(const CorrelationTable& t) { std::size_t n = 0; for (const auto& row : t) n += row.size(); return int(n); }
+
 struct SurgerySetup {
     SurgeryExperiment exp;
     char basis{'Z'};                          // detectors and observables of this type are decoded
@@ -1740,14 +1747,23 @@ struct SurgerySetup {
     // joint decoding: one graph for all decoded observables, edges carrying an observable mask
     JointDEM jdem;
     std::unique_ptr<MatchingDecoder> joint;   // decode() returns the mask; DecodeMethod::UnionFind for joint union-find
-    // correlated (two-pass) decoding, built by prepare_surgery(..., correlated = true): the detectors of the other
-    // Pauli type, a union-find decoder on their graph, and for each of its edges the joint-graph edges that share
-    // mechanisms with it, as (edge of joint->union_find(), weight factor given that the other edge fired)
+    // correlated (two-pass) decoding (decode_correlated), built by prepare_surgery(..., correlated = true): the
+    // detectors of the other Pauli type, a union-find decoder on their graph, and for each of its edges the edges of
+    // joint->union_find() that share mechanisms with it. Two tables, for the two ways of weighing the edges of a row
+    // (HintWeights): each on its own, or against the likeliest of the row
     std::vector<std::vector<int>> other_detectors;
     std::unique_ptr<UnionFindDecoder> other_uf;
-    std::vector<std::vector<std::pair<int, double>>> correlated;
-    int correlated_pairs{0};                  // (other edge, joint edge) pairs with a lowered weight
+    CorrelationTable correlated, correlated_relative;
+    int correlated_pairs{0};                  // (other edge, joint edge) pairs with a lowered weight in `correlated`
     double correlated_p{0};                   // summed probability of the mechanisms behind them
+    // the same pairs read the other way, for more than two passes (CorrelatedOptions::passes): for each edge of
+    // joint->union_find(), the edges of other_uf that share mechanisms with it
+    CorrelationTable correlated_back, correlated_back_relative;
+    int correlated_back_pairs{0};
+    // mechanisms that flip more than two detectors of the other type: left out of its graph and of the tables, though
+    // they fire its detectors (the decoded graph's counterpart is JointDEM::hyperedge_p)
+    int other_hyperedge_faults{0};
+    double other_hyperedge_p{0};
 };
 
 // Every single-fault mechanism with its decoded detectors and observable mask; with_other: also its detectors of the
@@ -1769,7 +1785,7 @@ inline std::vector<SurgeryFault> surgery_faults(SurgerySetup& M, bool with_other
     for (std::size_t i = 0; i < faults.size(); ++i) {
         auto& f = faults[i];
         SurgeryFault& s = out[i];
-        s.p = f.p; s.moment = f.moment; s.what = std::move(f.what);
+        s.p = f.p; s.moment = f.moment; s.what = std::move(f.what); s.channel = f.channel;
         for (int dt : f.dets) {
             if (dt < nd) s.dets.push_back(dt);
             else if (dt < nd + no) s.mask = std::uint8_t(s.mask | (1u << (dt - nd)));
@@ -1784,7 +1800,7 @@ inline std::vector<FaultSignature> surgery_fault_signatures_of(const std::vector
     std::vector<FaultSignature> out;
     out.reserve(faults.size());
     for (const auto& f : faults) {
-        FaultSignature s; s.p = f.p; s.moment = f.moment; s.obs = (f.mask >> o) & 1; s.what = f.what; s.dets = f.dets;
+        FaultSignature s; s.p = f.p; s.moment = f.moment; s.obs = (f.mask >> o) & 1; s.what = f.what; s.dets = f.dets; s.channel = f.channel;
         out.push_back(std::move(s));
     }
     return out;
@@ -1802,39 +1818,70 @@ namespace surgery_detail {
 // Correlations between the two detector types for two-pass decoding. A mechanism that flips one or two detectors of
 // each type (a Y error on a data qubit, most two-qubit errors of a CZ) is an edge e of the decoded graph and an edge o
 // of the other graph at once. If o is in the other graph's correction, e has fired with probability about
-// p(e and o) / p(o) instead of p(e); its weight is lowered to match (never raised).
+// p(e and o) / p(o) instead of p(e); its weight is lowered to match (never raised). The table is also built the other
+// way round (correlated_back): if e is in the joint graph's correction, o has fired with probability about
+// p(e and o) / p(e).
+// Weights. With c = p(e and o) / p(o), an edge weighed on its own gets log((1 - c) / c), as if it fired independently of
+// the rest of its row. But the edges of a row are alternatives, and only one of them fired. With relative weights the
+// likeliest edge of the row (c_max) keeps the weight it has on its own, and any other edge costs log(c_max / c) more, the
+// logarithm of how much less likely it is. For c_max < 1/2 that makes log((1 - c_max) / c): every edge of the row is
+// charged against the same event, that the likeliest one did not fire. An edge that is at least as likely as not costs
+// nothing (an erasure), since the decoders take no negative weights. A weight is kept only where it is below the edge's
+// own.
+// A row lists its edges likeliest first. Within a row the condition is the same edge, so the order is that of
+// p(e and o); it is not that of the factors, which also depend on each edge's own weight. The probabilities are compared
+// in single precision, so that sums of the same terms taken in another order still tie; ties go to the lower edge index.
 inline void build_correlations(SurgerySetup& M, const std::vector<SurgeryFault>& faults) {
     const int n_other = int(M.other_detectors.size());
     struct OE { int a, b; std::uint8_t obs; double p; };
-    std::map<std::pair<int, int>, double> po;                         // other edge -> probability
+    std::map<std::pair<int, int>, double> po, pe;                     // other edge, decoded edge -> probability
     std::map<std::pair<std::pair<int, int>, std::pair<int, int>>, double> pj;   // (other edge, decoded edge) -> joint probability
     auto key = [](const std::vector<int>& d) { return std::make_pair(d[0], d.size() == 2 ? d[1] : -1); };
+    M.other_hyperedge_faults = 0; M.other_hyperedge_p = 0;
     for (const auto& f : faults) {
-        if (f.other.empty() || f.other.size() > 2) continue;
-        double& p = po[key(f.other)];
-        p = p * (1 - f.p) + f.p * (1 - p);
-        if (f.dets.empty() || f.dets.size() > 2) continue;
-        pj[{key(f.other), key(f.dets)}] += f.p;
+        if (f.other.size() > 2) { ++M.other_hyperedge_faults; M.other_hyperedge_p += f.p; }
+        const bool other_edge = !f.other.empty() && f.other.size() <= 2, decoded_edge = !f.dets.empty() && f.dets.size() <= 2;
+        if (other_edge) { double& p = po[key(f.other)]; p = p * (1 - f.p) + f.p * (1 - p); }
+        if (decoded_edge) { double& p = pe[key(f.dets)]; p = p * (1 - f.p) + f.p * (1 - p); }
+        if (other_edge && decoded_edge) pj[{key(f.other), key(f.dets)}] += f.p;
     }
     std::vector<OE> oe;
     for (const auto& [k, p] : po) oe.push_back({k.first, k.second, 0, p});
     M.other_uf = std::make_unique<UnionFindDecoder>(n_other, oe);
-    M.correlated.assign(M.other_uf->edge.size(), {});
     const auto& J = M.joint->union_find();
-    M.correlated_pairs = 0; M.correlated_p = 0;
+    struct Entry { double p, c, w0; int edge; };   // p(both edges fired), p(this edge | the row's edge), this edge's own weight
+    auto on_its_own = [](double c) { const double q = std::clamp(c, 1e-15, 0.5 - 1e-12); return std::log((1 - q) / q); };   // c >= 1/2: 4e-12, an erasure
+    std::vector<std::vector<Entry>> forward(M.other_uf->edge.size()), back(J.edge.size());
+    M.correlated_pairs = 0; M.correlated_p = 0; M.correlated_back_pairs = 0;
     for (const auto& [k, p] : pj) {
         const int o = M.other_uf->edge_index(k.first.first, k.first.second), e = J.edge_index(k.second.first, k.second.second);
         if (o < 0 || e < 0) continue;
-        const double cond = std::clamp(p / std::max(po.at(k.first), 1e-300), 1e-15, 0.5 - 1e-12);
-        const double w = std::log((1 - cond) / cond), w0 = J.edge[std::size_t(e)].w;
-        if (!(w < w0) || w0 <= 0) continue;
-        M.correlated[std::size_t(o)].push_back({e, w / w0});
-        ++M.correlated_pairs; M.correlated_p += p;
+        const Entry f{p, p / std::max(po.at(k.first), 1e-300), J.edge[std::size_t(e)].w, e}, r{p, p / std::max(pe.at(k.second), 1e-300), M.other_uf->edge[std::size_t(o)].w, o};
+        forward[std::size_t(o)].push_back(f); back[std::size_t(e)].push_back(r);
+        if (on_its_own(f.c) < f.w0) { ++M.correlated_pairs; M.correlated_p += p; }
+        if (on_its_own(r.c) < r.w0) ++M.correlated_back_pairs;
     }
+    auto fill = [&](std::vector<std::vector<Entry>>& rows, CorrelationTable& own, CorrelationTable& relative) {
+        own.assign(rows.size(), {}); relative.assign(rows.size(), {});
+        for (std::size_t k = 0; k < rows.size(); ++k) {
+            auto& row = rows[k];
+            std::sort(row.begin(), row.end(), [](const Entry& x, const Entry& y) { return float(x.p) != float(y.p) ? float(x.p) > float(y.p) : x.edge < y.edge; });
+            double top = 1e-300;
+            for (const Entry& t : row) top = std::max(top, t.c);
+            const double w_top = on_its_own(top);
+            for (const Entry& t : row) {
+                const double w = on_its_own(t.c), r = w_top + std::log(top / std::max(t.c, 1e-300));
+                if (w < t.w0) own[k].push_back({t.edge, w / t.w0});
+                if (r < t.w0) relative[k].push_back({t.edge, r / t.w0});
+            }
+        }
+    };
+    fill(forward, M.correlated, M.correlated_relative);
+    fill(back, M.correlated_back, M.correlated_back_relative);
 }
 } // namespace surgery_detail
 
-// correlated = true also builds the tables of the two-pass decoder (SurgeryDecoder::Correlated).
+// correlated = true also builds the tables of the two-pass decoders (SurgeryDecoder::Correlated and CorrelatedUF).
 inline SurgerySetup prepare_surgery(const ChipDesign& D, const ChipReport& R, const NoiseModel& nm, const SurgeryExperiment& E, char basis,
                                     bool correlated = false) {
     SurgerySetup M;
@@ -1888,6 +1935,289 @@ inline SurgerySetup prepare_surgery(const ChipDesign& D, const ChipReport& R, co
     return M;
 }
 
+// ================================================================== correlated (two-pass) decoding
+// Two passes that use the detectors of both Pauli types (docs/design/correlated-union-find.md). Pass 1 decodes the
+// other type's defects with union-find on its own graph (other_uf). Every edge o of that correction names the
+// joint-graph edges e that share a mechanism with it (SurgerySetup::correlated_relative), and the weight of such an edge
+// is lowered to what p(e and o) / p(o) makes it. Pass 2 decodes the joint graph with those weights: by exact matching
+// (SurgeryDecoder::Correlated) or by union-find (SurgeryDecoder::CorrelatedUF, two union-find passes in all).
+//
+// Which of the named edges are lowered, and how far. The edges named by one o (a group) are alternatives: one mechanism
+// behind o fired, so at most one of them did. With all of them lowered as if they were independent, pass 2 can chain two
+// into a path that no single mechanism makes, or prefer a likely edge of the group and an ordinary one to the edge that
+// fired. At distance 3 such a path reaches the wrong boundary, so that a single fault flips the prediction; at distance 5
+// two faults can (measured: the design note). Three rules, applied to each group on its own:
+//   support    an edge is lowered only where the decoded syndrome agrees, that is where detectors at its ends fired.
+//              HintSupport says how strictly, and what happens to a group in which no edge has a fired end;
+//   exclusive  of the edges that pass, taken from the likeliest down, one is dropped if it would be the second of its
+//              group to reach a vertex that did not fire (a detector, or the boundary): a path through such a vertex
+//              along two edges of one o is the chain above;
+//   weights    the edges of a group are weighed against each other, not each on its own (HintWeights).
+// What each rule is worth, and what is left, is measured in results/correlated_uf_study.txt.
+enum class HintSupport {
+    All,        // every named edge, whatever fired
+    OneEnd,     // an edge with a fired detector at one of its ends at least
+    BothEnds,   // an edge whose detectors all fired
+    Group,      // the default: OneEnd where o names such an edge at all; otherwise every edge o names passes this rule. Most
+                // groups without a fired end belong to an error that only the other type sees: none of their edges fired, and
+                // cheaper edges away from every defect do little harm. In a few a second fault cancelled the detectors of the
+                // edge that did fire. The syndrome does not tell the two apart, and the fallback is worth it for the second
+};
+inline const char* hint_support_name(HintSupport f) {
+    return f == HintSupport::All ? "all" : f == HintSupport::OneEnd ? "one-end" : f == HintSupport::BothEnds ? "both-ends" : "group";
+}
+
+// How far the edges of a group are lowered (surgery_detail::build_correlations), c = p(e and o) / p(o).
+enum class HintWeights {
+    Independent,   // each edge on its own: log((1 - c) / c)
+    Relative,      // the default: the likeliest edge of the group on its own, any other edge log(c_max / c) above it
+};
+
+// The defaults are the decoders. The other values are the alternatives measured in results/correlated_uf_study.txt;
+// unfiltered() is the decoder before the three rules above, which results/surgery_study.txt was made with.
+struct CorrelatedOptions {
+    HintSupport support{HintSupport::Group};
+    bool exclusive{true};
+    HintWeights weights{HintWeights::Relative};
+    int passes{2};               // 2: the other type, then the joint graph. 4, 6, ...: both again, each re-weighted from the
+                                 // other's latest pass (SurgerySetup::correlated_back for the other type's graph); needs a
+                                 // union-find second pass, since matching leaves no correction to take hints from
+    bool cluster_hints{false};   // take the hints from every fully grown edge of the pass before, not only from its correction
+    double strength{1.0};        // 1: weights lowered all the way; s in [0, 1): the fraction s of the way there
+    // every named edge lowered, each as if on its own
+    bool every_hint() const { return support == HintSupport::All && !exclusive && weights == HintWeights::Independent; }
+    static CorrelatedOptions unfiltered() { CorrelatedOptions o; o.support = HintSupport::All; o.exclusive = false; o.weights = HintWeights::Independent; return o; }
+};
+// Operations of correlated decodes, for the hardware cost model (docs/design/streaming-union-find-fpga.md). A decode
+// without defects of the decoded type predicts no flip without running a pass and counts nothing. A matching second
+// pass counts as a run on the joint graph and leaves `joint` alone.
+struct CorrelatedCounts {
+    UFOpCounts other, joint;             // union-find passes on the other type's graph and on the joint graph, summed over the passes
+    long other_runs{0}, joint_runs{0};   // passes run
+    long hint_transfers{0};              // times a pass handed its hints to the next
+    long hint_lookups{0};                // edges whose row of a correlation table was read
+    long hint_pairs{0};                  // (edge, factor) pairs in those rows
+    long hint_fallback_rows{0}, hint_fallback_pairs{0};   // HintSupport::Group: rows in which no edge has a fired end, so that all pass, and their pairs
+    long hint_dropped{0};                // pairs dropped by the support or the exclusive rule
+    long hint_edges{0};                  // edges whose weight was lowered for a pass (each once per pass)
+    long hint_erased{0};                 // of those edges, lowered to union-find length 0: united before any growth (an erasure)
+};
+struct CorrelatedScratch {               // one per thread and per setup: a union-find scratch caches its graph's edge lengths
+    UFScratch other;
+    DecodeScratch joint;                 // joint.uf.correction: the correction of the last union-find pass on the joint graph
+    UnionFindDecoder::Scaled hints;      // the edges re-weighted for the last pass run, each once
+    std::vector<std::uint8_t> fired, other_fired;   // per detector: fired in this shot (all zero between calls)
+    std::vector<int> claimed, other_claimed;        // per vertex: the last group (stamp) that put an edge on it while it had not fired
+    int stamp{0};
+};
+
+namespace surgery_detail {
+inline void check_correlated(const SurgerySetup& M, DecodeMethod second, const CorrelatedOptions& opt) {
+    const bool relative = opt.weights == HintWeights::Relative;
+    if (!M.joint || !M.other_uf || (relative ? M.correlated_relative : M.correlated).size() != M.other_uf->edge.size())
+        throw std::runtime_error("correlated decoding needs prepare_surgery(..., correlated = true)");
+    if (opt.passes < 2 || opt.passes % 2 != 0) throw std::runtime_error("correlated decoding: passes must be even and at least 2");
+    if (opt.passes > 2 && second != DecodeMethod::UnionFind) throw std::runtime_error("correlated decoding: more than two passes need a union-find second pass");
+    if (opt.passes > 2 && (relative ? M.correlated_back_relative : M.correlated_back).size() != M.joint->union_find().edge.size())
+        throw std::runtime_error("correlated decoding: more than two passes need the tables read the other way (SurgerySetup::correlated_back)");
+    if (!(opt.strength >= 0.0 && opt.strength <= 1.0)) throw std::runtime_error("correlated decoding: strength must lie in [0, 1]");
+}
+} // namespace surgery_detail
+
+// The observable mask predicted for one shot. `fired` are the defects of the decoded type (indices into
+// M.view.detectors), `other_fired` those of the other type (indices into M.other_detectors); `second` is the decoder
+// of the joint graph: DecodeMethod::UnionFind, or a matching method (Auto for the exact one). After a union-find
+// second pass its correction is in ws.joint.uf.correction (empty when nothing fired). With `counts`, the same decoding
+// with its operations added to *counts.
+inline unsigned decode_correlated(const SurgerySetup& M, const std::vector<int>& fired, const std::vector<int>& other_fired, CorrelatedScratch& ws,
+                                  DecodeMethod second = DecodeMethod::UnionFind, const CorrelatedOptions& opt = {}, CorrelatedCounts* counts = nullptr) {
+    surgery_detail::check_correlated(M, second, opt);
+    const UnionFindDecoder& J = M.joint->union_find();
+    const UnionFindDecoder& O = *M.other_uf;
+    const bool uf = second == DecodeMethod::UnionFind;
+    ws.joint.uf.correction.clear();
+    if (fired.empty()) return 0;                 // nothing to decode: no flip, whatever the other type shows
+    auto joint_pass = [&]() {
+        if (counts) ++counts->joint_runs;
+        if (!uf) return unsigned(M.joint->decode_scaled(fired, ws.hints, ws.joint, second));
+        const UnionFindDecoder::Scaled* scaled = ws.hints.empty() ? nullptr : &ws.hints;
+        return unsigned(counts ? J.decode_counted(fired, ws.joint.uf, counts->joint, scaled) : J.decode(fired, ws.joint.uf, scaled));
+    };
+    ws.hints.clear();
+    if (other_fired.empty()) return joint_pass();   // no hints to take: the plain decoder
+    // which detectors fired (index n: the boundary vertex, never set), put back to zero however this call ends
+    struct Marks {
+        std::vector<std::uint8_t>& m; const std::vector<int>& d;
+        Marks(std::vector<std::uint8_t>& m_, const std::vector<int>& d_, int n) : m(m_), d(d_) {
+            if (m.size() != std::size_t(n) + 1) m.assign(std::size_t(n) + 1, 0);
+            for (int k : d) m[std::size_t(k)] = 1;
+        }
+        ~Marks() { for (int k : d) m[std::size_t(k)] = 0; }
+    } marks(ws.fired, fired, J.n_detectors()), other_marks(ws.other_fired, other_fired, O.n_detectors());
+    if (ws.claimed.size() != ws.fired.size()) ws.claimed.assign(ws.fired.size(), 0);                    // stamps only grow, so zeros never match
+    if (ws.other_claimed.size() != ws.other_fired.size()) ws.other_claimed.assign(ws.other_fired.size(), 0);
+    const CorrelationTable& forward = opt.weights == HintWeights::Relative ? M.correlated_relative : M.correlated;
+    const CorrelationTable& reverse = opt.weights == HintWeights::Relative ? M.correlated_back_relative : M.correlated_back;
+    // ws.hints <- the rows of `table` for the edges that the last pass of decoder U left in scratch s. They name edges
+    // of decoder T, whose fired detectors are `fired_T`. An edge that the two rules let through is listed once, with
+    // its smallest factor softened by opt.strength; an edge left at its own weight is dropped.
+    auto hints_from = [&](const UnionFindDecoder& U, const UFScratch& s, const CorrelationTable& table, const UnionFindDecoder& T, const std::vector<std::uint8_t>& fired_T,
+                          std::vector<int>& claimed_T) {
+        auto& H = ws.hints;
+        H.clear();
+        if (counts) ++counts->hint_transfers;
+        const int boundary = T.n_detectors();
+        auto row = [&](int k) {              // one group: the edges of T that edge k of U names, likeliest first
+            const auto& r = table[std::size_t(k)];
+            if (r.empty()) { if (counts) ++counts->hint_lookups; return; }
+            bool any = false;                // HintSupport::Group: does the group have an edge with a fired detector at an end?
+            if (opt.support == HintSupport::Group)
+                for (const auto& ef : r) { const auto& E = T.edge[std::size_t(ef.first)]; if (fired_T[std::size_t(E.u)] || fired_T[std::size_t(E.v)]) { any = true; break; } }
+            if (opt.exclusive && ++ws.stamp == std::numeric_limits<int>::max()) {
+                std::fill(ws.claimed.begin(), ws.claimed.end(), 0); std::fill(ws.other_claimed.begin(), ws.other_claimed.end(), 0); ws.stamp = 1;
+            }
+            const std::size_t before = H.size();
+            for (const auto& ef : r) {
+                const auto& E = T.edge[std::size_t(ef.first)];   // E.u is a detector; E.v is a detector or the boundary, which never fires
+                const bool fu = fired_T[std::size_t(E.u)] != 0, fv = fired_T[std::size_t(E.v)] != 0;
+                bool keep = true;
+                switch (opt.support) {
+                case HintSupport::All: break;
+                case HintSupport::OneEnd: keep = fu || fv; break;
+                case HintSupport::BothEnds: keep = fu && (E.v == boundary || fv); break;
+                case HintSupport::Group: keep = !any || fu || fv; break;
+                }
+                if (!keep) continue;
+                if (opt.exclusive) {         // dropped if an end that has not fired already carries an edge of this group
+                    if ((!fu && claimed_T[std::size_t(E.u)] == ws.stamp) || (!fv && claimed_T[std::size_t(E.v)] == ws.stamp)) continue;
+                    if (!fu) claimed_T[std::size_t(E.u)] = ws.stamp;
+                    if (!fv) claimed_T[std::size_t(E.v)] = ws.stamp;
+                }
+                H.push_back(ef);
+            }
+            if (counts) {
+                ++counts->hint_lookups; counts->hint_pairs += long(r.size()); counts->hint_dropped += long(r.size() - (H.size() - before));
+                if (opt.support == HintSupport::Group && !any) { ++counts->hint_fallback_rows; counts->hint_fallback_pairs += long(r.size()); }
+            }
+        };
+        if (opt.cluster_hints) {
+            // a fully grown edge (one erased for that pass included) is in the list of both its ends: take it at its lower end
+            for (int v : s.vtouched) for (int k : s.fadj[std::size_t(v)]) if (U.edge[std::size_t(k)].u == v) row(k);
+        } else
+            for (int k : s.correction) row(k);
+        std::sort(H.begin(), H.end());           // by edge, then by factor: the first entry of an edge is its smallest
+        std::size_t w = 0;
+        for (std::size_t i = 0; i < H.size(); ++i) {
+            if (i > 0 && H[i].first == H[i - 1].first) continue;
+            const double f = opt.strength == 1.0 ? H[i].second : 1.0 - opt.strength * (1.0 - H[i].second);
+            if (!(f < 1.0)) continue;
+            if (counts && std::llround(UnionFindDecoder::kScale * f * T.edge[std::size_t(H[i].first)].w) <= 0) ++counts->hint_erased;
+            H[w++] = {H[i].first, f};
+        }
+        H.resize(w);
+        if (counts) counts->hint_edges += long(w);
+    };
+    unsigned pred = 0;
+    for (int it = 0; it < opt.passes / 2; ++it) {
+        const UnionFindDecoder::Scaled* back = nullptr;
+        if (it > 0) { hints_from(J, ws.joint.uf, reverse, O, ws.other_fired, ws.other_claimed); back = ws.hints.empty() ? nullptr : &ws.hints; }
+        if (counts) { ++counts->other_runs; O.decode_counted(other_fired, ws.other, counts->other, back); }
+        else O.decode(other_fired, ws.other, back);
+        hints_from(O, ws.other, forward, J, ws.fired, ws.claimed);
+        pred = joint_pass();
+    }
+    return pred;
+}
+
+// ================================================================== fault sweeps: what the hints cost in distance
+// The number of failures in a Monte Carlo run at the chip's own noise does not reveal a decoder that fails on fewer
+// faults than the code distance allows: those failures are a smaller part of all, and their share grows as the noise
+// falls. These sweeps decode chosen fault sets directly, with a two-pass decoder and with its second pass alone (no hints).
+struct FaultSweep {
+    long cases{0};                       // fault sets decoded
+    long drawn{0};                       // pairs only: all draws, those that are no pair (and are not decoded) included
+    long wrong{0}, wrong_plain{0};       // decoded wrongly with hints; without
+    long broken{0}, repaired{0};         // wrong with hints and right without; the reverse
+    double total_p{0};                   // summed probability of the mechanisms the sets are made of
+    double wrong_p{0}, wrong_plain_p{0}, broken_p{0}, repaired_p{0};   // single faults only: summed probability behind each tally
+    // Pairs only: how many pairs of a tally (`broken`, say) a shot holds if every pair in it counts on its own, whatever
+    // else the shot holds. A draw gives an ordered pair of mechanisms with probability p_i p_j / total_p^2, so this
+    // estimates the sum of p_i p_j over the pairs of the tally; all draws count, not only the pairs decoded.
+    double per_shot(long tally) const { return drawn > 0 ? double(tally) / double(drawn) * total_p * total_p / 2 : 0.0; }
+};
+
+// Every single fault on its own: its decoded detectors are the defects, its detectors of the other type the other
+// defects, its observable mask the truth. Mechanisms outside the two graphs (more than two detectors of either type)
+// and those that flip no decoded detector are left out. `faults` is surgery_faults(M, true); in a list made by hand
+// the detectors of a mechanism are in ascending order, as there.
+inline FaultSweep sweep_single_faults(const SurgerySetup& M, const std::vector<SurgeryFault>& faults, DecodeMethod second = DecodeMethod::UnionFind,
+                                      const CorrelatedOptions& opt = {}) {
+    surgery_detail::check_correlated(M, second, opt);
+    FaultSweep r;
+    CorrelatedScratch ws;
+    DecodeScratch plain;
+    for (const auto& f : faults) {
+        if (f.dets.empty() || f.dets.size() > 2 || f.other.size() > 2) continue;
+        ++r.cases; r.total_p += f.p;
+        const bool wh = decode_correlated(M, f.dets, f.other, ws, second, opt) != unsigned(f.mask);
+        const bool wp = unsigned(M.joint->decode(f.dets, plain, second)) != unsigned(f.mask);
+        if (wh) { ++r.wrong; r.wrong_p += f.p; }
+        if (wp) { ++r.wrong_plain; r.wrong_plain_p += f.p; }
+        if (wh && !wp) { ++r.broken; r.broken_p += f.p; }
+        if (!wh && wp) { ++r.repaired; r.repaired_p += f.p; }
+    }
+    return r;
+}
+
+// Pairs of faults, each drawn in proportion to its probability from the mechanisms inside the two graphs; their
+// detectors and masks add modulo 2. Pair k is drawn from frame_shot_seed(seed, k), so the tallies do not depend on the
+// thread count. Two outcomes of one noise channel (two Paulis after the same CZ, or one mechanism twice) cannot occur in
+// one shot: such a draw is no pair, and is counted in `drawn` but not decoded. From distance 5 up two faults are within
+// the code's reach, so a pair decoded wrongly with the hints and rightly without is a failure below the distance.
+inline FaultSweep sweep_fault_pairs(const SurgerySetup& M, const std::vector<SurgeryFault>& faults, long pairs, std::uint64_t seed,
+                                    DecodeMethod second = DecodeMethod::UnionFind, const CorrelatedOptions& opt = {}) {
+    surgery_detail::check_correlated(M, second, opt);
+    FaultSweep r;
+    std::vector<double> cum;
+    std::vector<std::size_t> index;
+    for (std::size_t i = 0; i < faults.size(); ++i) {
+        const auto& f = faults[i];
+        if (f.dets.size() > 2 || f.other.size() > 2 || (f.dets.empty() && f.other.empty())) continue;
+        r.total_p += f.p; cum.push_back(r.total_p); index.push_back(i);
+    }
+    if (cum.empty() || pairs <= 0) return r;
+    r.drawn = pairs;
+    const double total = r.total_p;
+    long cases = 0, wrong = 0, wrong_plain = 0, broken = 0, repaired = 0;
+#pragma omp parallel reduction(+ : cases, wrong, wrong_plain, broken, repaired)
+    {
+        CorrelatedScratch ws;
+        DecodeScratch plain;
+        std::vector<int> dets, other;
+#pragma omp for schedule(static)
+        for (long k = 0; k < pairs; ++k) {
+            Xoshiro256 rng(frame_shot_seed(seed, std::uint64_t(k)));
+            auto draw = [&]() {
+                const std::size_t at = std::size_t(std::lower_bound(cum.begin(), cum.end(), rng.uniform() * total) - cum.begin());
+                return index[std::min(at, index.size() - 1)];
+            };
+            const std::size_t i = draw(), j = draw();
+            const SurgeryFault& a = faults[i];
+            const SurgeryFault& b = faults[j];
+            if (i == j || (a.channel >= 0 && a.channel == b.channel)) continue;
+            dets.clear(); other.clear();
+            std::set_symmetric_difference(a.dets.begin(), a.dets.end(), b.dets.begin(), b.dets.end(), std::back_inserter(dets));
+            std::set_symmetric_difference(a.other.begin(), a.other.end(), b.other.begin(), b.other.end(), std::back_inserter(other));
+            const unsigned truth = unsigned(a.mask ^ b.mask);
+            const bool wh = decode_correlated(M, dets, other, ws, second, opt) != truth;
+            const bool wp = unsigned(M.joint->decode(dets, plain, second)) != truth;
+            ++cases; wrong += wh; wrong_plain += wp; broken += wh && !wp; repaired += !wh && wp;
+        }
+    }
+    r.cases = cases; r.wrong = wrong; r.wrong_plain = wrong_plain; r.broken = broken; r.repaired = repaired;
+    return r;
+}
+
 // How the decoded observables are predicted from one shot's defects.
 //   Separate     one exact matching per observable, each on its own graph (the 0.5 behaviour, and the default)
 //   Joint        one exact matching on the joint graph; every observable is read off the same correction
@@ -1895,9 +2225,10 @@ inline SurgerySetup prepare_surgery(const ChipDesign& D, const ChipReport& R, co
 //   JointUF      one union-find pass on the joint graph
 //   Correlated   two passes: union-find on the detectors of the other Pauli type, then exact matching on the joint graph
 //                with the weights of the edges correlated with that correction lowered (needs correlated = true at setup)
-//   CorrelatedUF the same two passes with union-find in the second as well (the same lowered weights, as edge lengths
-//                of that call): no shortest paths or matching anywhere, so both passes are the real-time candidate's
-//                algorithm (needs correlated = true at setup; cost model: run_surgery_uf_profile)
+//   CorrelatedUF the same two passes with union-find in the second as well: no shortest paths or matching anywhere, so
+//                both passes are the real-time candidate's algorithm (needs correlated = true at setup; cost models:
+//                run_correlated_profile, and run_surgery_uf_profile for unfiltered hints)
+// Both two-pass decoders are decode_correlated, with the CorrelatedOptions given to the run.
 enum class SurgeryDecoder { Separate, Joint, SeparateUF, JointUF, Correlated, CorrelatedUF };
 inline const char* surgery_decoder_name(SurgeryDecoder m) {
     switch (m) {
@@ -1927,26 +2258,43 @@ struct SurgeryResult {
     double hyperedge_p{0};
     double leak_events_per_shot{0};
     SurgeryDecoder decoder{SurgeryDecoder::Separate};
-    double decode_ns{0};                   // mean wall time of the decoding of one shot on one thread (not deterministic)
+    CorrelatedOptions correlated{};        // the options its two passes ran with (Correlated and CorrelatedUF)
+    double decode_ns{0};                   // mean wall time of the decoding of one shot on one thread (not deterministic); each decoder
+                                           // is timed over a block of shots in a row, whatever other decoders the run holds
     // against the first decoder of the same run (run_surgery_decoders), on the same shots:
     long differ{0};                        // shots where the predictions differ
     long any_fixed{0}, any_broken{0};      // shots the first decoder gets wrong and this one right, and the reverse
     std::vector<long> differ_with;         // per decoder k of the same run: shots where this one's prediction differs from k's
+    std::vector<long> worse_than;          // per decoder k of the same run: shots this one gets wrong (any observable) and k gets right
 };
 
-// Pauli-frame Monte Carlo of a surgery experiment, decoded with each of `modes` on the same shots. The noise sampling
+// One decoder of a comparison run, with the options of its two passes (Correlated and CorrelatedUF; the others ignore
+// them): one run can hold a two-pass decoder under several rules and compare them shot by shot.
+struct SurgeryDecoderSpec {
+    SurgeryDecoder decoder{SurgeryDecoder::Separate};
+    CorrelatedOptions correlated{};
+};
+
+// Pauli-frame Monte Carlo of a surgery experiment, decoded with each of `specs` on the same shots. The noise sampling
 // is run_memory_frame's (frame_detail::sample_shot, shared; no heralds or impacts), and so is the determinism contract:
 // per-shot generator from frame_shot_seed(seed, shot), shots in fixed blocks of kFrameBlock whose tallies are added in
 // block order. Everything but decode_ns depends only on the setup, the shot count and the seed.
 // gpu: frame sampling on the GPU, as FrameRunOptions::gpu (builds with -DQPUFORGE_GPU=ON only; 1 on, 0 off, -1 on if
 // QPUFORGE_FRAME_GPU=1); the result is the same bit for bit. Decoding stays on the CPU.
-inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoder>& modes,
+inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoderSpec>& specs,
                                                        int gpu = -1) {
     const auto& F = M.frame;
-    const std::size_t no = M.obs.size(), nm = modes.size();
+    const std::size_t no = M.obs.size(), nm = specs.size();
     if (nm == 0) throw std::runtime_error("run_surgery_decoders: no decoder");
-    for (auto m : modes) if (surgery_decoder_two_pass(m) && !M.other_uf) throw std::runtime_error("run_surgery_decoders: correlated decoding needs prepare_surgery(..., correlated = true)");
-    struct Tally { long fired{0}, leak_ev{0}; int max_def{0}; std::vector<long> err, any, differ, fixed, broken, dw; std::vector<double> ns; };
+    std::vector<SurgeryDecoder> modes;
+    for (const auto& sp : specs) modes.push_back(sp.decoder);
+    // refused here, before any thread starts: an exception must not leave the parallel region below
+    for (const auto& sp : specs) {
+        if (!surgery_decoder_two_pass(sp.decoder)) continue;
+        try { surgery_detail::check_correlated(M, sp.decoder == SurgeryDecoder::Correlated ? DecodeMethod::Auto : DecodeMethod::UnionFind, sp.correlated); }
+        catch (const std::exception& e) { throw std::runtime_error(std::string("run_surgery_decoders: ") + e.what()); }
+    }
+    struct Tally { long fired{0}, leak_ev{0}; int max_def{0}; std::vector<long> err, any, differ, fixed, broken, dw, ww; std::vector<double> ns; };
     const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
     std::vector<Tally> part(static_cast<std::size_t>(nblocks));
     std::vector<std::vector<int>> obs_bits;
@@ -1968,19 +2316,23 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
     {
         Xoshiro256 rng(0);
         std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
-        std::vector<int> fired, other_fired;
+        // A block's shots are sampled first and then decoded decoder by decoder. Decoding each shot with every decoder in
+        // turn would hand the later ones caches and branch history warmed by the earlier ones on the same syndrome, and
+        // their times would depend on the order of the list.
+        const std::size_t B = std::size_t(kFrameBlock);
+        std::vector<std::vector<int>> fired_of(B), other_fired_of(need_other ? B : 0);
+        std::vector<unsigned> truth_of(B), pred(nm * B);
         // one scratch per decoder: a union-find scratch is tied to its graph
         std::vector<DecodeScratch> ws(nm * std::max<std::size_t>(no, 1));
-        UFScratch other_ws;
-        std::vector<std::pair<int, double>> scaled;
-        std::vector<unsigned> pred(nm);
+        std::vector<CorrelatedScratch> cws(nm);   // used by the two-pass decoders only
 #pragma omp for schedule(dynamic, 1)
         for (long b = 0; b < nblocks; ++b) {
             Tally& T_ = part[std::size_t(b)];
             T_.err.assign(nm * no, 0); T_.any.assign(nm, 0); T_.differ.assign(nm, 0); T_.fixed.assign(nm, 0); T_.broken.assign(nm, 0); T_.ns.assign(nm, 0.0);
-            T_.dw.assign(nm * nm, 0);
-            const long s_end = std::min(shots, (b + 1) * kFrameBlock);
-            for (long s = b * kFrameBlock; s < s_end; ++s) {
+            T_.dw.assign(nm * nm, 0); T_.ww.assign(nm * nm, 0);
+            const long s0 = b * kFrameBlock, s_end = std::min(shots, s0 + kFrameBlock);
+            const std::size_t count = std::size_t(s_end - s0);
+            for (long s = s0; s < s_end; ++s) {
                 rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
                 std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
                 std::fill(L.begin(), L.end(), 0);
@@ -1989,12 +2341,15 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
                 if (!(use_gpu && gpu_samples.replay(s, flips, T_.leak_ev, leak_d, leak_m)))
 #endif
                 frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, T_.leak_ev, leak_d, leak_m);
+                const std::size_t i = std::size_t(s - s0);
+                auto& fired = fired_of[i];
                 fired.clear();
                 for (std::size_t d = 0; d < M.view.detectors.size(); ++d) {
                     std::uint8_t v = 0; for (int c : M.view.detectors[d]) v ^= flips[std::size_t(c)];
                     if (v) fired.push_back(int(d));
                 }
                 if (need_other) {
+                    auto& other_fired = other_fired_of[i];
                     other_fired.clear();
                     for (std::size_t d = 0; d < M.other_detectors.size(); ++d) {
                         std::uint8_t v = 0; for (int c : M.other_detectors[d]) v ^= flips[std::size_t(c)];
@@ -2008,8 +2363,13 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
                     std::uint8_t ob = 0; for (int c : obs_bits[k]) ob ^= flips[std::size_t(c)];
                     truth |= unsigned(ob) << k;
                 }
-                for (std::size_t m = 0; m < nm; ++m) {
-                    const auto t0 = std::chrono::steady_clock::now();
+                truth_of[i] = truth;
+            }
+            for (std::size_t m = 0; m < nm; ++m) {
+                unsigned* const out_m = &pred[m * B];
+                const auto t0 = std::chrono::steady_clock::now();
+                for (std::size_t i = 0; i < count; ++i) {
+                    const auto& fired = fired_of[i];
                     unsigned pr = 0;
                     switch (modes[m]) {
                     case SurgeryDecoder::Separate:
@@ -2020,29 +2380,27 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
                         break;
                     case SurgeryDecoder::Joint: pr = unsigned(M.joint->decode(fired, ws[m * no])); break;
                     case SurgeryDecoder::JointUF: pr = unsigned(M.joint->decode(fired, ws[m * no], DecodeMethod::UnionFind)); break;
-                    case SurgeryDecoder::Correlated:
-                    case SurgeryDecoder::CorrelatedUF:
-                        scaled.clear();
-                        if (!other_fired.empty()) {
-                            M.other_uf->decode(other_fired, other_ws);
-                            for (int e : other_ws.correction) for (const auto& ef : M.correlated[std::size_t(e)]) scaled.push_back(ef);
-                        }
-                        pr = unsigned(M.joint->decode_scaled(fired, scaled, ws[m * no],
-                                                             modes[m] == SurgeryDecoder::CorrelatedUF ? DecodeMethod::UnionFind : DecodeMethod::Auto));
-                        break;
+                    case SurgeryDecoder::Correlated: pr = decode_correlated(M, fired, other_fired_of[i], cws[m], DecodeMethod::Auto, specs[m].correlated); break;
+                    case SurgeryDecoder::CorrelatedUF: pr = decode_correlated(M, fired, other_fired_of[i], cws[m], DecodeMethod::UnionFind, specs[m].correlated); break;
                     }
-                    T_.ns[m] += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
-                    pred[m] = pr;
+                    out_m[i] = pr;
                 }
-                const unsigned wrong0 = pred[0] ^ truth;
+                T_.ns[m] += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                const unsigned truth = truth_of[i], pred0 = pred[i], wrong0 = pred0 ^ truth;
                 for (std::size_t m = 0; m < nm; ++m) {
-                    const unsigned wrong = pred[m] ^ truth;
+                    const unsigned pm = pred[m * B + i], wrong = pm ^ truth;
                     for (std::size_t k = 0; k < no; ++k) if ((wrong >> k) & 1) ++T_.err[m * no + k];
                     if (wrong) ++T_.any[m];
-                    if (pred[m] != pred[0]) ++T_.differ[m];
+                    if (pm != pred0) ++T_.differ[m];
                     if (wrong0 && !wrong) ++T_.fixed[m];
                     if (!wrong0 && wrong) ++T_.broken[m];
-                    for (std::size_t k = 0; k < nm; ++k) if (pred[m] != pred[k]) ++T_.dw[m * nm + k];
+                    for (std::size_t k = 0; k < nm; ++k) {
+                        const unsigned pk = pred[k * B + i];
+                        if (pm != pk) ++T_.dw[m * nm + k];
+                        if (wrong && pk == truth) ++T_.ww[m * nm + k];
+                    }
                 }
             }
         }
@@ -2054,13 +2412,14 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
     for (std::size_t m = 0; m < nm; ++m) {
         SurgeryResult& r = out[m];
         r.decoder = modes[m];
+        if (surgery_decoder_two_pass(modes[m])) r.correlated = specs[m].correlated;
         r.shots = shots; r.errors.assign(no, 0);
         double ns = 0;
-        r.differ_with.assign(nm, 0);
+        r.differ_with.assign(nm, 0); r.worse_than.assign(nm, 0);
         for (const Tally& t : part) {
             r.any_errors += t.any[m]; r.differ += t.differ[m]; r.any_fixed += t.fixed[m]; r.any_broken += t.broken[m]; ns += t.ns[m];
             for (std::size_t k = 0; k < no; ++k) r.errors[k] += t.err[m * no + k];
-            for (std::size_t k = 0; k < nm; ++k) r.differ_with[k] += t.dw[m * nm + k];
+            for (std::size_t k = 0; k < nm; ++k) { r.differ_with[k] += t.dw[m * nm + k]; r.worse_than[k] += t.ww[m * nm + k]; }
         }
         r.decode_ns = ns / double(std::max(shots, 1L));
         r.max_defects = max_def;
@@ -2088,12 +2447,139 @@ inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, lo
     return out;
 }
 
+// The decoders of `modes`, the two-pass ones among them (Correlated and CorrelatedUF) with the options `correlated`.
+inline std::vector<SurgeryResult> run_surgery_decoders(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<SurgeryDecoder>& modes,
+                                                       int gpu = -1, const CorrelatedOptions& correlated = {}) {
+    std::vector<SurgeryDecoderSpec> specs;
+    for (auto m : modes) specs.push_back({m, correlated});
+    return run_surgery_decoders(M, shots, seed, specs, gpu);
+}
+
 // One decoder (default: one exact matching decoder per observable). For a single-patch schedule this gives the same
 // logical errors as run_memory_frame shot for shot (tested).
-// gpu: as in run_surgery_decoders.
+// gpu, correlated: as in run_surgery_decoders.
 inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::uint64_t seed, SurgeryDecoder decoder = SurgeryDecoder::Separate,
-                                       int gpu = -1) {
-    return run_surgery_decoders(M, shots, seed, {decoder}, gpu)[0];
+                                       int gpu = -1, const CorrelatedOptions& correlated = {}) {
+    return run_surgery_decoders(M, shots, seed, {decoder}, gpu, correlated)[0];
+}
+
+// ================================================================== operations and model cycles of the two passes
+// The union-find decoders of a setup under the hardware cost model of docs/design/streaming-union-find-fpga.md, shot
+// by shot (the shots of run_surgery_decoders for the same seed): one union-find pass on the joint graph (JointUF), and
+// the passes of decode_correlated with the options of the call (by default the rules for the hints; run_surgery_uf_profile
+// counts the decoder with unfiltered hints), each with its operations counted. The cycles of a shot on a cost model:
+//   a pass            UFCostModel::cycles of its counts, or `empty` when it has no defect to load;
+//   the hint transfer UFCostModel::hint_cycles of the transfers made, the rows read, the pairs in them and the pairs let
+//                     through, where a row in which no edge has a fired end is read twice (HintSupport::Group);
+//   a shot without defects of the decoded type costs `empty` on either decoder (nothing runs).
+// The passes run one after the other, so the two-pass decoder's cycles are the sum of its parts. This is a model of a
+// design, not a measurement of one (docs/design/correlated-union-find.md).
+struct CorrelatedProfile {
+    using Hist = StreamProfile::Hist;      // value -> number of shots
+    long shots{0};
+    long decoded{0}, both{0};              // shots with defects of the decoded type; with defects of both types
+    long any_plain{0}, any_correlated{0};  // shots with a wrong prediction: the tallies of run_surgery_decoders for JointUF and CorrelatedUF
+    UFOpCounts plain;                      // the one-pass decoder, summed over the shots
+    CorrelatedCounts counts;               // the two-pass decoder, summed over the shots
+    // per cost model: the cycles of a shot
+    std::vector<Hist> plain_cycles;                               // one pass on the joint graph
+    std::vector<Hist> first_cycles, hint_cycles, second_cycles;   // the parts of the two-pass decoder; a first pass or a transfer that no
+                                                                  // defect of the decoded type asked for costs 0
+    std::vector<Hist> correlated_cycles;                          // their sum
+};
+inline CorrelatedProfile run_correlated_profile(const SurgerySetup& M, long shots, std::uint64_t seed, const std::vector<UFCostModel>& models,
+                                                const CorrelatedOptions& opt = {}) {
+    try { surgery_detail::check_correlated(M, DecodeMethod::UnionFind, opt); }
+    catch (const std::exception& e) { throw std::runtime_error(std::string("run_correlated_profile: ") + e.what()); }
+    const auto& F = M.frame;
+    const std::size_t no = M.obs.size(), nmod = models.size();
+    const UnionFindDecoder& J = M.joint->union_find();
+    auto add_uf = [](UFOpCounts& a, const UFOpCounts& b) {
+        a.loads += b.loads; a.growth_iters += b.growth_iters; a.edge_visits += b.edge_visits; a.edge_updates += b.edge_updates; a.finds += b.finds; a.hops += b.hops;
+        a.unions += b.unions; a.peel_steps += b.peel_steps; a.corrections += b.corrections; a.commits += b.commits; a.pre_pairs += b.pre_pairs;
+    };
+    auto add = [&](CorrelatedCounts& a, const CorrelatedCounts& b) {
+        add_uf(a.other, b.other); add_uf(a.joint, b.joint);
+        a.other_runs += b.other_runs; a.joint_runs += b.joint_runs; a.hint_transfers += b.hint_transfers;
+        a.hint_lookups += b.hint_lookups; a.hint_pairs += b.hint_pairs; a.hint_dropped += b.hint_dropped;
+        a.hint_fallback_rows += b.hint_fallback_rows; a.hint_fallback_pairs += b.hint_fallback_pairs; a.hint_edges += b.hint_edges; a.hint_erased += b.hint_erased;
+    };
+    enum { Plain, First, Hint, Second, Whole, kParts };
+    struct Part { long decoded{0}, both{0}, any_plain{0}, any_correlated{0}; UFOpCounts plain; CorrelatedCounts counts; std::vector<CorrelatedProfile::Hist> h; };
+    const long nblocks = shots > 0 ? (shots + kFrameBlock - 1) / kFrameBlock : 0;
+    // everything counted is an integer, so the order in which the threads add up does not matter
+    Part total;
+    total.h.assign(kParts * nmod, {});
+    std::vector<std::vector<int>> obs_bits;
+    for (int k : M.obs) obs_bits.push_back(M.exp.observables[std::size_t(k)].bits);
+#pragma omp parallel
+    {
+        Xoshiro256 rng(0);
+        std::vector<std::uint8_t> x(std::size_t(F.n)), z(std::size_t(F.n)), flips(std::size_t(std::max(F.nclbits, 1))), L(std::size_t(F.n));
+        std::vector<int> fired, other_fired;
+        UFScratch plain_ws;
+        CorrelatedScratch cws;
+        Part P;
+        P.h.assign(kParts * nmod, {});
+#pragma omp for schedule(dynamic, 1)
+        for (long b = 0; b < nblocks; ++b) {
+            const long s_end = std::min(shots, (b + 1) * kFrameBlock);
+            for (long s = b * kFrameBlock; s < s_end; ++s) {
+                rng = Xoshiro256(frame_shot_seed(seed, std::uint64_t(s)));
+                std::fill(x.begin(), x.end(), 0); std::fill(z.begin(), z.end(), 0); std::fill(flips.begin(), flips.end(), 0);
+                std::fill(L.begin(), L.end(), 0);
+                long leak_ev = 0; double leak_d = 0, leak_m = 0;
+                frame_detail::sample_shot(F, M.is_data, rng, x, z, flips, L, leak_ev, leak_d, leak_m);
+                fired.clear(); other_fired.clear();
+                for (std::size_t d = 0; d < M.view.detectors.size(); ++d) {
+                    std::uint8_t v = 0; for (int c : M.view.detectors[d]) v ^= flips[std::size_t(c)];
+                    if (v) fired.push_back(int(d));
+                }
+                for (std::size_t d = 0; d < M.other_detectors.size(); ++d) {
+                    std::uint8_t v = 0; for (int c : M.other_detectors[d]) v ^= flips[std::size_t(c)];
+                    if (v) other_fired.push_back(int(d));
+                }
+                unsigned truth = 0;
+                for (std::size_t k = 0; k < no; ++k) {
+                    std::uint8_t ob = 0; for (int c : obs_bits[k]) ob ^= flips[std::size_t(c)];
+                    truth |= unsigned(ob) << k;
+                }
+                UFOpCounts pc;
+                CorrelatedCounts cc;
+                const unsigned plain = fired.empty() ? 0u : unsigned(J.decode_counted(fired, plain_ws, pc));
+                const unsigned corr = decode_correlated(M, fired, other_fired, cws, DecodeMethod::UnionFind, opt, &cc);
+                P.any_plain += plain != truth; P.any_correlated += corr != truth;
+                P.decoded += !fired.empty(); P.both += !fired.empty() && !other_fired.empty();
+                add_uf(P.plain, pc); add(P.counts, cc);
+                for (std::size_t m = 0; m < nmod; ++m) {
+                    const UFCostModel& C = models[m];
+                    long c[kParts] = {C.empty, 0, 0, C.empty, 0};
+                    if (!fired.empty()) {
+                        c[Plain] = C.cycles(pc, 2);
+                        // every pass pays the fixed cycles: cycles() counts them once
+                        c[First] = cc.other_runs > 0 ? C.cycles(cc.other, 2) + (cc.other_runs - 1) * C.fixed : C.empty;
+                        c[Hint] = C.hint_cycles(cc.hint_transfers, cc.hint_lookups + cc.hint_fallback_rows, cc.hint_pairs + cc.hint_fallback_pairs, cc.hint_pairs - cc.hint_dropped);
+                        c[Second] = C.cycles(cc.joint, 2) + (cc.joint_runs - 1) * C.fixed;
+                    }
+                    c[Whole] = c[First] + c[Hint] + c[Second];
+                    for (int k = 0; k < kParts; ++k) ++P.h[std::size_t(k) * nmod + m][c[k]];
+                }
+            }
+        }
+#pragma omp critical(qpuforge_correlated_profile)
+        {
+            total.decoded += P.decoded; total.both += P.both; total.any_plain += P.any_plain; total.any_correlated += P.any_correlated;
+            add_uf(total.plain, P.plain); add(total.counts, P.counts);
+            for (std::size_t i = 0; i < P.h.size(); ++i) for (const auto& vk : P.h[i]) total.h[i][vk.first] += vk.second;
+        }
+    }
+    CorrelatedProfile R;
+    R.shots = shots;
+    R.decoded = total.decoded; R.both = total.both; R.any_plain = total.any_plain; R.any_correlated = total.any_correlated;
+    R.plain = total.plain; R.counts = total.counts;
+    auto take = [&](int k) { return std::vector<CorrelatedProfile::Hist>(total.h.begin() + long(std::size_t(k) * nmod), total.h.begin() + long(std::size_t(k + 1) * nmod)); };
+    R.plain_cycles = take(Plain); R.first_cycles = take(First); R.hint_cycles = take(Hint); R.second_cycles = take(Second); R.correlated_cycles = take(Whole);
+    return R;
 }
 
 // ================================================================== cost model of the union-find decoders
@@ -2102,7 +2588,8 @@ inline SurgeryResult run_surgery_frame(const SurgerySetup& M, long shots, std::u
 // docs/design/streaming-union-find-fpga.md (UFCostModel). It is a model of a design, not a measurement of one.
 //   joint union-find    one pass on the joint graph (SurgeryDecoder::JointUF)
 //   correlated UF       pass 1 on the graph of the other Pauli type, the re-weighting, then pass 2 on the joint graph
-//                       with the lowered weights (SurgeryDecoder::CorrelatedUF), one after the other
+//                       with the lowered weights, one after the other: SurgeryDecoder::CorrelatedUF with
+//                       CorrelatedOptions::unfiltered(). run_correlated_profile has the default rules
 // Each shot is decoded as one batch, a single window, once its last round (the final data readout) has arrived: a pass
 // with no defects costs the model's `empty` cycles, any other its fixed cost plus its weighted operation counts (no
 // pre-decoder). The re-weighting costs `reweight_cycles` per correlation-table entry applied (one write of an edge

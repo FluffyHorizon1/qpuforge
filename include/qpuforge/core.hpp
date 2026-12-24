@@ -292,6 +292,26 @@ inline std::vector<double> sym_eigen(std::vector<double> A, int n, std::vector<d
     return ev2;
 }
 
+// The eigenvectors that stand for the basis states `bare` of a weakly coupled system (its dressed states); V holds the
+// eigenvectors as columns, as sym_eigen and sym_eigen_tri return them. Each state gets the eigenvector on which it has
+// the largest weight, and no eigenvector stands for two states: if two states have the same best one, the state with the
+// larger weight gets it. Two states of the same energy need this rule. Any coupling mixes them half and half, so both have
+// the same weight on both eigenvectors: rounding decides, and the best one of each state by itself can be the same one.
+inline std::vector<int> dressed_columns(const std::vector<double>& V, int n, const std::vector<int>& bare) {
+    if (bare.size() > std::size_t(n)) throw std::invalid_argument("dressed_columns: more states than eigenvectors");
+    std::vector<int> column(bare.size(), -1);
+    const auto weight = [&](std::size_t s, int m) { const double v = V[std::size_t(bare[s]) * n + m]; return v * v; };
+    const auto taken = [&](int m) { return std::find(column.begin(), column.end(), m) != column.end(); };
+    for (std::size_t round = 0; round < bare.size(); ++round) {
+        std::size_t state = 0; int best = -1;
+        for (std::size_t s = 0; s < bare.size(); ++s)
+            for (int m = 0; column[s] < 0 && m < n; ++m)
+                if (!taken(m) && (best < 0 || weight(s, m) > weight(state, best))) { state = s; best = m; }
+        column[state] = best;
+    }
+    return column;
+}
+
 // Dense inverse by Gauss-Jordan with partial pivoting.
 inline std::vector<double> inverse(std::vector<double> A, int n) {
     std::vector<double> I(std::size_t(n) * n, 0.0);

@@ -249,7 +249,9 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: coverage (gcc)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 60 minutes cancelled the serial -O0 run on 327c2ba during surgery_cnot, after
+    # layout_checks had already used its 600 s cap. 90 minutes matches the other jobs.
+    timeout-minutes: 90
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -335,9 +337,11 @@ jobs:
           #     dqlr_herald), excluded with them. The sanitizer jobs run it.
           #   gate_flux_reach: 17 flux solves. 202 s here at -O3, 275 s on the slow -Werror
           #     runner, 1300 s under gcc ASan. At -O0 --coverage with one thread it does not
-          #     fit the 60-minute serial job (a9bfebe cancelled the Test step inside
-          #     test_fab_gates). It still runs in gcc, clang, werror and the sanitizer jobs.
-          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups|cz_simultaneous|leak_prior|coupler_and_flux|designs_v04|leakage_frame|flux_line|flux_predistortion|stream_ops|gate_flux_reach)$"
+          #     fit the serial job. It still runs in gcc, clang, werror and the sanitizer jobs.
+          #   layout_checks: on 327c2ba it hit the rewritten 600 s cap (97 s at -O3).
+          #   surgery_joint: 88 s at -O3, the same band, so it is kept out with layout_checks.
+          #     Both still run in gcc, clang, werror and the sanitizer jobs.
+          COVERAGE_EXCLUDE: "^(gate_lines_measure|gate_drive_crosstalk|gate_coupler_t1|gate_ground_strip|gate_strip_measure|characterisation|streaming_uf|herald_weights|heralds|union_find|matching|impact_veto|memory_bases|fault_enumeration|dqlr_herald|qec_circuits|surgery|parallel_windows|cz_spectator_followups|cz_simultaneous|leak_prior|coupler_and_flux|designs_v04|leakage_frame|flux_line|flux_predistortion|stream_ops|gate_flux_reach|layout_checks|surgery_joint)$"
         run: |
           # Per-test TIMEOUT properties beat `ctest --timeout`, so rewrite them to the
           # 600 s cap. parallel_windows is in COVERAGE_EXCLUDE: it exceeded this cap at -O0.
@@ -400,6 +404,7 @@ jobs:
             echo "- gate_lines fixture cluster: gate_lines_measure, gate_drive_crosstalk, gate_coupler_t1"
             echo "- fill-proof strip gates: gate_ground_strip, gate_strip_measure"
             echo "- gate_flux_reach (17 flux solves; still run in gcc, clang, werror and the sanitizer jobs)"
+            echo "- layout_checks and surgery_joint (over the 600 s -O0 cap; still run in gcc, clang, werror and the sanitizer jobs)"
             echo "- coverage_slow_tail (slowest tests left in the coverage run; still run in gcc, clang, werror, the PR asan+ubsan jobs and sanitizers-nightly): coupler_and_flux, designs_v04, leakage_frame, flux_line, flux_predistortion, stream_ops"
             echo "- coverage_heavy (over ~300 s at -O0 --coverage): characterisation, streaming_uf, herald_weights, heralds, union_find, matching, impact_veto, memory_bases, fault_enumeration, dqlr_herald, qec_circuits, surgery, parallel_windows, cz_spectator_followups, cz_simultaneous, leak_prior"
           } | tee -a "$GITHUB_STEP_SUMMARY"

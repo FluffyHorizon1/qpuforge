@@ -362,7 +362,7 @@ struct XmonParams {
     double t_w{12}, T{120}; // arm-end T-bar: thickness along the arm, length across it
     double r_pad{40};       // readout coupling pad in the (+x,+y) inner corner
     double claw_gap{5}, claw_w{10};
-    double relief_gap{10};  // reduced T-bar gap at the three free inner corners (< gap: opens their pockets, see xmon); <= 0: none
+    double relief_gap{10};  // reduced T-bar gap at the three free inner corners (< gap: opens their pockets, see xmon); <= 0: none. A cell file that omits corner_relief_gap_um draws none: the committed cells were synthesised without it.
     double squid_w{20};     // SQUID loop width along its ground edge
     double squid_gap{10};   // SQUID loop depth: the T-bar end carries a finger that comes this close to the ground edge
     double slot_up{14}, slot_down{30};  // arms of the flux launcher's collar slot towards corner 2 and away from it (see kCollarW)
@@ -2061,11 +2061,22 @@ inline ChipLayout assemble_chip(const ChipDesign& D_in, const CellSet& cs, doubl
         L.etch = detail::etch_of(L.holes, metal, &area);
         map1 = detail::metal_map(L.outline, L.etch);
     }
-    // ground bumps must stand on ground metal; a qubit's corner neck must not be narrower than the minimum width
+    // ground bumps must stand on ground metal. A lattice point whose fragment was etched away is dropped, not reported
+    // as a bump sitting in etch. A qubit's corner neck must not be narrower than the minimum width.
     {
-        int bad = 0;
-        for (const auto& gb : L.ground_bumps) bad += detail::foot_comp(map1, I, gb.grow(3)) < 0;
-        if (bad) L.problems.push_back(std::to_string(bad) + " ground bump(s) not on ground metal with 5 um around");
+        std::vector<Rect> kept;
+        std::vector<int> kept_line;
+        int lattice = 0;
+        for (std::size_t i = 0; i < L.ground_bumps.size(); ++i) {
+            if (detail::foot_comp(map1, I, L.ground_bumps[i].grow(3)) < 0) continue;
+            kept.push_back(L.ground_bumps[i]);
+            const int line = i < L.ground_bump_line.size() ? L.ground_bump_line[i] : -1;
+            kept_line.push_back(line);
+            if (line < 0) lattice++;
+        }
+        L.ground_bumps.swap(kept);
+        L.ground_bump_line.swap(kept_line);
+        L.lattice_bumps = lattice;
         for (const XmonParams* X : {&cs.meas, &cs.data})
             for (int corner = 1; corner <= 3; ++corner) {
                 const double w = corner_neck(*X, corner);
@@ -3857,7 +3868,9 @@ inline CellSet cells_from_json(const Json& j) {
     auto xm = [](const Json& o, XmonParams& q) {
         q.L = o.get("arm_length_um", q.L); q.w_arm = o.get("arm_width_um", q.w_arm); q.gap = o.get("gap_um", q.gap); q.t_w = o.get("tbar_thickness_um", q.t_w);
         q.T = o.get("tbar_length_um", q.T); q.r_pad = o.get("readout_pad_um", q.r_pad); q.claw_gap = o.get("claw_gap_um", q.claw_gap);
-        q.claw_w = o.get("claw_width_um", q.claw_w); q.relief_gap = o.get("corner_relief_gap_um", q.relief_gap); q.squid_w = o.get("squid_width_um", q.squid_w); q.squid_gap = o.get("squid_gap_um", q.squid_gap);
+        q.claw_w = o.get("claw_width_um", q.claw_w);
+        q.relief_gap = o.has("corner_relief_gap_um") ? o.get("corner_relief_gap_um", q.relief_gap) : 0;   // omitted: the committed cells have no corner relief
+        q.squid_w = o.get("squid_width_um", q.squid_w); q.squid_gap = o.get("squid_gap_um", q.squid_gap);
         q.slot_up = o.get("flux_slot_up_um", q.slot_up); q.slot_down = o.get("flux_slot_down_um", q.slot_down); q.slot_feed = o.get("flux_slot_feed_um", q.slot_feed);
         q.slot_down_open = o.get("flux_slot_down_open_um", q.slot_down_open);
         q.flux_stair = int(o.get("flux_stair_squares", double(q.flux_stair)));

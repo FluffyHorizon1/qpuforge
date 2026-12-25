@@ -121,8 +121,15 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   with `two_chip` runs the control-line grid solves with both chips: kernel `|k|(1-exp(-2|k|h))` at a gap of 10 µm
   (tolerance ±2). The committed masks stay one film. A coupler's T1 limit counts its own flux line only. The openings
   in the top chip, and the owner's two external solvers, are not in this kernel; the table in the decision note is not
-  reproduced here. The committed AF-17 GDS is regenerated from this assembler; `layout_presets` still misses the 16
-  checks named in the decision note (a re-synthesis hits the 116 µm arm floor with E_C 4.1% low). Test group `fab_readiness`.
+  reproduced here. The committed AF-17 GDS is regenerated from this assembler. A cell file that omits
+  `corner_relief_gap_um` is drawn with no corner relief (the committed cells were synthesised without it; the in-code
+  default stays 10 µm). A lattice bump
+  whose metal was etched away is dropped, not reported as sitting in the etch. `layout_presets` prints the remaining
+  misses of the committed masks (ground quality, bump count, extraction, and on AF-17 the drive and coupler-T1 limits)
+  and does not fail on them. Placement, DRC, nets, straps and the parked gap stay hard. A coupler whose line-integral
+  voltage is not defined still needs a finite common-mode mutual, and the two forms must agree when the integral is
+  finite. A re-synthesis hits the 116 µm arm floor with E_C 4.1% low, so those cells were not committed. Test group
+  `fab_readiness`.
 - Simultaneous CZs on neighbouring pairs with both gates simulated (issue #36 item 5), `spectator.hpp`:
   `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
   qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.

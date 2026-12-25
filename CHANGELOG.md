@@ -130,7 +130,9 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   voltage is not defined still needs a finite common-mode mutual, and the two forms must agree when the integral is
   finite. A re-synthesis hits the 116 µm arm floor with E_C 4.1% low, so those cells were not committed. Test group
   `fab_readiness`. `gate_flux_reach` still passes on the committed mask (largest 0.758 mA). The 17 flux solves
-  take 1300 s under gcc ASan and longer under clang ASan, so the timeout is 2700 s.
+  take 1300 s under gcc ASan and longer under clang ASan, so the timeout is 2700 s. The coverage job
+  skips that test. The gcc, clang and `-Werror` jobs allow 120 minutes: a slow `-Werror` runner was cancelled
+  at 90 minutes during `gate_lines_measure`.
 - Simultaneous CZs on neighbouring pairs with both gates simulated (issue #36 item 5), `spectator.hpp`:
   `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
   qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.

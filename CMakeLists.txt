@@ -570,9 +570,10 @@ set_tests_properties(gate_lvs_plane gate_strap_load PROPERTIES LABELS "fab;gate;
                      FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 300)
 # gate_flux_reach solves the flux coupling of every qubit's line (17 grid solves). On the relieved cells it was
 # 78-102 s in the normal CI builds and 450-480 s under ASan + UBSan. The committed cells omit corner_relief_gap_um,
-# so they are drawn without that relief: the same 17 solves took 202 s here and both sanitizer jobs on 1cfd0c0
-# passed 900 s still inside the test. The gate itself still passes (largest current 0.758 mA, limit 2).
-set_tests_properties(gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 1800)
+# so they are drawn without that relief. On a3e76ba the gcc sanitizer job passed in 1300 s and the clang sanitizer
+# job was still inside the test at 1800 s. The gate itself passes (largest current 0.758 mA, limit 2). 2700 s stays
+# inside the 90-minute sanitizer job: the rest of that clang run was about 33 minutes.
+set_tests_properties(gate_flux_reach PROPERTIES LABELS "fab;gate;hard;layout" FAIL_REGULAR_EXPRESSION "FAIL " TIMEOUT 2700)
 
 
 

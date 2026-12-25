@@ -219,8 +219,8 @@ directions, d = 0.1, Z0 = 50 Ω. Where each number comes from (`tools/af17_lever
   not the design JSON's positions.
 - **A skipped solve read as a met gate** (crosstalk 0, coupler T1 1e300) until e45a38d.
 - **Sanitizer builds**: `gate_flux_reach` took 450–480 s under ASan + UBSan on the relieved cells. The committed
-  cells omit the corner relief, and that run then exceeds 900 s; the timeout is 1800 s. `gate_lines_measure` is
-  disabled there.
+  cells omit the corner relief: gcc ASan then takes 1300 s and clang ASan longer than 1800 s. The timeout is
+  2700 s. `gate_lines_measure` is disabled there.
 - **Run solves one at a time.** A full check is 12 minutes alone on 4 threads and four to five times that when
   several run at once. The synthesis prints nothing for its first minutes.
 - **The target-Rabi ratio needs the exact currents**, not the drive powers printed to 0.1 dB.

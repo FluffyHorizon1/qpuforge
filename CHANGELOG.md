@@ -129,7 +129,8 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   and does not fail on them. Placement, DRC, nets, straps and the parked gap stay hard. A coupler whose line-integral
   voltage is not defined still needs a finite common-mode mutual, and the two forms must agree when the integral is
   finite. A re-synthesis hits the 116 µm arm floor with E_C 4.1% low, so those cells were not committed. Test group
-  `fab_readiness`.
+  `fab_readiness`. `gate_flux_reach` still passes on the committed mask (largest 0.758 mA); its timeout is 1800 s
+  because the 17 flux solves on the unrelieved cells exceed 900 s under ASan.
 - Simultaneous CZs on neighbouring pairs with both gates simulated (issue #36 item 5), `spectator.hpp`:
   `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
   qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.

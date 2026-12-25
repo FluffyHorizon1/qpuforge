@@ -218,7 +218,8 @@ directions, d = 0.1, Z0 = 50 Ω. Where each number comes from (`tools/af17_lever
   `surgery` test; `alpha1_v11_at_pitch` keeps them apart (5b920e4). The lattice follows the cell file's `pitch_um`,
   not the design JSON's positions.
 - **A skipped solve read as a met gate** (crosstalk 0, coupler T1 1e300) until e45a38d.
-- **Sanitizer builds**: `gate_flux_reach` takes 450–480 s under ASan + UBSan (timeout 900 s); `gate_lines_measure` is
+- **Sanitizer builds**: `gate_flux_reach` took 450–480 s under ASan + UBSan on the relieved cells. The committed
+  cells omit the corner relief, and that run then exceeds 900 s; the timeout is 1800 s. `gate_lines_measure` is
   disabled there.
 - **Run solves one at a time.** A full check is 12 minutes alone on 4 threads and four to five times that when
   several run at once. The synthesis prints nothing for its first minutes.

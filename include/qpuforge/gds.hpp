@@ -1,7 +1,9 @@
 // qpuforge — minimal GDSII stream writer (boundaries + text, one or more structures)
 //   database unit 1 nm, user unit 1 um. Layers used by the chip assembler:
 //     1 etch (ground-plane cut-outs minus metal islands)     2 Josephson junctions / SQUID loops
-//     3 flip-chip bump / coupling pads                       10 chip outline           20 labels
+//     3 flip-chip bump / coupling pads                       4 strap spans    5 strap feet
+//     6 ground bumps    7 top-chip ground strips (only when the cell file draws them)
+//     10 chip outline                                        20 labels
 #pragma once
 #include <cmath>
 #include <cstdint>

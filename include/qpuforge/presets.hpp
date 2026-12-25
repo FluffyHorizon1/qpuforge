@@ -38,8 +38,10 @@ inline ChipDesign gen0_surface17(int d = 3) {
 
 // Alpha-1 chip with a given bare direct coupling g (GHz) per data-measure link. alpha1() uses 1 MHz (PR #2: the coupler
 // transmon supplies the gate coupling); alpha1_v11() and beta1() keep the 4 MHz (0.14 fF) their v0.3 outputs were built with.
-inline ChipDesign alpha1_with_coupling(int d, double g_GHz) {
+// pitch_um: the qubit pitch of the lattice (surface_spec: 900 um).
+inline ChipDesign alpha1_with_coupling(int d, double g_GHz, double pitch_um = 900) {
     GenSpec s = surface_spec(d);
+    s.pitch_um = pitch_um;
     s.architecture = "tunable-coupler-cz";
     s.g = g_GHz;
     s.kappa_MHz = 4.0; s.chi_MHz = 4.0;            // 2chi = kappa: optimal readout SNR
@@ -61,8 +63,10 @@ inline ChipDesign alpha1(int d = 3) {
 
 // Alpha-1 v1.1: the same chip with the abstract couplers replaced by physical coupler transmons (calibrated pulse-level
 // CZ, per-pair direct coupling for an exchange-free park point at the coupler sweet spot) and a leakage model.
-inline ChipDesign alpha1_v11(int d = 3) {
-    ChipDesign D = alpha1_with_coupling(d, 0.004); // bare g = 4 MHz (0.14 fF), as before PR #2; pulse.hpp sets g12 per pair
+// alpha1_v11_at_pitch: the same at a given qubit pitch (only the layout uses the positions, and it places the qubits at
+// the cell file's pitch: layout.hpp, at_pitch). Beta-1 and Gamma-1 build on it at 900 um.
+inline ChipDesign alpha1_v11_at_pitch(int d, double pitch_um) {
+    ChipDesign D = alpha1_with_coupling(d, 0.004, pitch_um); // bare g = 4 MHz (0.14 fF), as before PR #2; pulse.hpp sets g12 per pair
     D.name = d == 3 ? "Alpha-1 v1.1 (AF-17)" : "Alpha-1 v1.1 extended to d=" + std::to_string(d);
     D.tc_model = false; D.cz_flux_noise = false;  // pulse.hpp calibration has its own flux-noise terms
     D.coupler.physical = true;
@@ -73,6 +77,9 @@ inline ChipDesign alpha1_v11(int d = 3) {
     D.leakage.dqlr = false;
     return D;
 }
+// AF-17 (d = 3) has a qubit pitch of 1050 um: the owner decided on 3 Dec 2026 to widen it from 900 um (a flux line's
+// pick-up on its neighbours falls with the pitch). The extended variants (d > 3) keep 900 um.
+inline ChipDesign alpha1_v11(int d = 3) { return alpha1_v11_at_pitch(d, d == 3 ? 1050 : 900); }
 
 // Readout plan: at most `per_line` resonators on a feedline, `step_GHz` apart from `f0_GHz`. Feedlines take the qubits
 // in horizontal bands, as generate() does. Call tune_readout() afterwards: the couplings depend on the detunings.
@@ -106,7 +113,7 @@ inline void plan_readout(ChipDesign& D, int per_line, double f0_GHz = 6.90, doub
 //   readout plan     (rev C) at most 9 resonators per feedline, 6.90-7.38 GHz. Three feedlines for 49 qubits meant 17
 //                    resonators per line across 1 GHz: beyond the 6-8 per line that readout chains are run at today
 inline ChipDesign beta1(int d = 5) {
-    ChipDesign D = alpha1_v11(d);
+    ChipDesign D = alpha1_v11_at_pitch(d, 900);     // 900 um at every distance (AF-17's 1050 um is AF-17's alone)
     D.name = d == 5 ? "Beta-1 (BF-49)" : "Beta-1 physics at d=" + std::to_string(d);
     D.Q_dielectric = 6e6;
     D.T_eff_mK = 35;

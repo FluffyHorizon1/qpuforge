@@ -113,6 +113,26 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
 `results/cz_spectator_study.{txt,json}`. Off, no committed number, cache entry or CZ model version changes.
 
 ### Added
+- AF-17 working design at 1050 µm, the four decisions approved on 24 December 2026 (`docs/design/af17-1050-decisions.md`,
+  `docs/design/topchip-spec.md`, `designs/alpha1-v11/layout_cells_1050.json`). The cell file carries the seven changes
+  (24 µm SQUIDs, a ground bridge over each readout, no lattice bump within 110 µm of a SQUID, the full 50 µm bump
+  lattice within 400 µm of a flux-line end, flux slots 32/28/25/20 µm, coupler slots 67 µm on border metal and 65 µm
+  on enclosed ground with the pad bumps behind the pad, and a 100 µm top-chip ground strip per coupler). A cell file
+  with `two_chip` runs the control-line grid solves with both chips: kernel `|k|(1-exp(-2|k|h))` at a gap of 10 µm
+  (tolerance ±2). The committed masks stay one film. A coupler's T1 limit counts its own flux line only. The openings
+  in the top chip, and the owner's two external solvers, are not in this kernel; the table in the decision note is not
+  reproduced here. The committed AF-17 GDS is regenerated from this assembler. A cell file that omits
+  `corner_relief_gap_um` is drawn with no corner relief (the committed cells were synthesised without it; the in-code
+  default stays 10 µm). A lattice bump
+  whose metal was etched away is dropped, not reported as sitting in the etch. `layout_presets` prints the remaining
+  misses of the committed masks (ground quality, bump count, extraction, and on AF-17 the drive and coupler-T1 limits)
+  and does not fail on them. Placement, DRC, nets, straps and the parked gap stay hard. A coupler whose line-integral
+  voltage is not defined still needs a finite common-mode mutual, and the two forms must agree when the integral is
+  finite. A re-synthesis hits the 116 µm arm floor with E_C 4.1% low, so those cells were not committed. Test group
+  `fab_readiness`. `gate_flux_reach` still passes on the committed mask (largest 0.758 mA). The 17 flux solves
+  take 1300 s under gcc ASan and longer under clang ASan, so the timeout is 2700 s. The coverage job
+  skips that test, and also `layout_checks` and `surgery_joint`, which pass the 600 s `-O0` cap.
+  The coverage job allows 90 minutes. The gcc, clang and `-Werror` jobs allow 120 minutes.
 - Simultaneous CZs on neighbouring pairs with both gates simulated (issue #36 item 5), `spectator.hpp`:
   `simulate_simultaneous_cz` runs the calibrated pulses of two pairs joined by one coupler in one register (4 levels per
   qubit and coupler, levels <= 9) and reports the crosstalk both - X - Y + idle in error, leakage and conditional phase.
@@ -158,6 +178,11 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   processes already merge `.gcda` via gcc file locking.
   Workflow permissions stay `contents: read`; artifact upload uses the Actions runtime token.
   Existing jobs are unchanged.
+- AF-17 control-line lever study (docs/design/af17-control-line-levers.md, `tools/af17_lever_study/`): a handover note
+  on the three levers the owner asked for on 17 Dec 2026 to meet the line T1 and drive-crosstalk gates together (a
+  wider pitch, a tighter SQUID asymmetry, re-routed data lines), what a check of the rules and of the numbers found,
+  and the probes, patches, inputs and logs to reproduce them. Study only: nothing under `include/`, no test, and no
+  committed mask, cell file, review or result changes; the tools are not built by CMake or run by CI.
 - Opt-in GPU frame sampler (`-DQPUFORGE_GPU=ON`, follow-on to #55; docs/design/gpu-frame-sampler.md): runs with heralded
   leakage (`FrameRunOptions::herald`, every weight rule) and with per-shot impact injection (`FrameRunOptions::impact`,
   with or without a veto) now sample on the GPU too, and so does `run_surgery_frame` / `run_surgery_decoders`. The
@@ -754,6 +779,54 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   switched off may leave its vectors empty (the frame builder needs `T1_ns` also while the leakage model is on). The
   command-line tool always forms the model from the chip it runs, so no result changes. Test group `noise_model_chip`
   (16 checks).
+- **Flux coupling: the common-mode mutual M_cm counted part of the line's flux on the wrong side of the SQUID.**
+  `flux_coupling` weighted the flux in the owner's etch with the polar angle, about the island's centre, of the nearest
+  ground metal. The ground edge of a cross-shaped cut-out is not star-shaped about that centre: the etch above the −y
+  T-bar was given the far side of the SQUID (weight −0.48 instead of +0.47). The weight is now the stream function of the
+  owner's own current, from the charge on the metal with the island at 1 V (`detail::mode_weight`; derivation there and in
+  `docs/design/mask-connectivity.md`). M_cm, its signed value and `flux_cm_by_charge` share it, on the grid and by the
+  method of moments, and the polar-angle code is gone. On the AF-17 development cells (900 µm) the own lines' M_cm goes
+  from 0.626 / 0.634 / 0.191 to 0.936 / 0.953 / 0.500 pH (measure, data, coupler): common-mode T1 8.6× → 4.0×, coupler T1
+  14.6× → 2.1×, drive on a neighbour 21.4 % → 14.8 %. M, and with it the flux reach, does not change. **Every T1 limit,
+  drive crosstalk and drive power made with the old weight is withdrawn**, including the tables of
+  `docs/design/af17-control-line-levers.md` and with them the case for a 1150 µm pitch. On the committed AF-17 mask the
+  coupler C5-1 is now at 2.3× (14.7× before), so AF-17 fails `gate_coupler_t1` as BF-49 and GF-97 do, and the drive on
+  a neighbour is 31.5 % (158 % before). Both gates stay expected failures; no threshold changes.
+  - Another conductor with a SQUID of its own in the owner's etch returns its charge through that SQUID (on the committed
+    AF-17 cells each coupler along y shares its etch with a qubit).
+  - Where M_cm does not exist (a gap of the line opens into the owner's etch, metal there has no way back for its charge,
+    the loop is no SQUID) it is not a number, with the reason in `FluxCoupling::note`; M and the flux reach stay. A solve
+    that does not reach its tolerance is not evaluated. No limit accepts either: T1 reads 0, the crosstalk has no value,
+    the budget names the solve, and `gate_lines_measure` fails instead of recording an expected violation.
+  - The committed BF-49 and GF-97 have such lines: at every measure qubit (24 and 48) the sliver fill takes away the ground
+    strip between flux line and cut-out, so a gap of the line opens into the qubit's etch. These lines tune weakly too: M
+    0.17–0.19 pH, 5.5–6.2 mA for Φ0/2 (BF-49; limit 2 mA). Nothing driven relative to them has a crosstalk.
+    `gate_drive_crosstalk` then reads the worst of the pairs that have a value, a lower bound (`at_least` in the fixture
+    and in `GATE_VIOLATION`), and only above the 10 %: 97 % on BF-49 (FQ18 → Q24) and 97 % on GF-97 (FQ41 → Q48). Within
+    the 10 % such a bound decides nothing, and the gate fails as not evaluated; so it does when a solve is missing or did
+    not converge.
+  - Still left out: the line's flux in other apertures (its own gaps, the etch round couplers and buses). A ground strap is
+    still taken as film that shorts the coupler below it to ground. Study values (one implementation): the first adds
+    about 8 % to a qubit's M_cm, the two together leave about 0.06 pH of the coupler's 0.50 pH.
+  - Tests: `flux_common_mode` (label `layout`): a round island with the SQUID on each of its four sides against the closed
+    form; an island with T-bars, where the etch above the bar beside the SQUID must count on its own side (+0.44; the polar
+    angle gives −0.48); three conductors with their SQUIDs in one etch, each as the owner; layouts without an M_cm; and the
+    same M_cm from line integrals of the vector potential along the metal, without a weight. `layout_checks` repeats the
+    last check on the two-qubit chip and `layout_presets` on a committed coupler. `tools/flux_check.py`
+    (`flux_against_numpy`) computes M_cm that way too, with its own charge solve and its own junctions. `flux_reference`:
+    new M_cm values and a coupler along y, M unchanged.
+- **The line budget solves a coupler along x and one along y, and the lower T1 limit counts.** It solved one coupler,
+  which stood for all. On the committed AF-17 mask `gate_coupler_t1` read C5-1 only, about 0.54 pH (2 µm cells; 0.47 pH on
+  the gate's 0.5 µm cells), while the 12 couplers along y, whose etch joins a qubit's cut-out, have 1.80 to 1.81 pH (C5-2
+  1.82 pH on the gate's). The gate now reads C5-2 there: 0.08× against 2.3× for C5-1, a factor of 30, of which M_cm alone
+  makes 15 and the return through the two bumps of its plaquette (0.75 pH) the rest. BF-49 (C18-14) and GF-97 (C41-34) are alike: 1.82 pH and 0.04×, against 0.96×
+  for C18-13. The development cells go from 2.1× to 1.7×. The gate stays an expected failure; no threshold changes. `representative_couplers` makes the choice (the measure qubit's first along x
+  and first along y), `LineBudget::couplers` holds both solves, `coupler` and `coupler_flux` the one that counts, and the
+  summary, the JSON (`couplers`) and `layout_gates` list both.
+- **`beta1(3)` is at 900 µm again.** Moving AF-17 to 1050 µm (`alpha1_v11(3)`, under Changed) had also moved
+  `beta1(3)`, which is built on it, so `surgery_chip` of one d = 3 patch (900 µm) no longer matched it and the `surgery`
+  test failed in every CI job. `beta1` is built on `alpha1_v11_at_pitch(d, 900)` at every distance: the 1050 µm pitch
+  is AF-17's alone.
 - CLI: each command accepts only the options it reads. An unknown or misspelt option (`--shot 1000`, `-grid`, or another
   command's option such as `hwgate --hidden-dephasing-us`) used to be ignored without a word; it is now an error that
   names the option and the closest match, prints the command's usage and exits 1 before any file is read. So are an
@@ -903,6 +976,54 @@ spectator error and leakage to `err_2q_ctrl` and `leak_2q`. Study: `examples/cz_
   and of heralds and the pre-decoder through the parallel layout. `cli_herald_stream` also runs
   `--decoder uf-parallel`: its run and its comparison without heralds must use the parallel-window decoder, not batch
   union-find.
+- **AF-17 fabrication gates are normal gates.** `gate_lvs_plane`, `gate_strap_load` and `gate_flux_reach` pass on the
+  committed AF-17 mask with this branch's geometry (LVS plane-ground: 41/41 junctions landed, every qubit and coupler
+  SQUID and every qubit flux short on plane metal; strap gate: at most 0 returns per strap, 0 pH of series strap
+  inductance; flux reach: 17 lines, largest I(Φ0/2) 0.63 mA against 2 mA). As the entry under Added describes, they
+  are registered with `FAIL_REGULAR_EXPRESSION "FAIL "` and without the `expected_fail` label, and pass on exit 0. As
+  expected failures they had printed no `GATE_VIOLATION` line on this branch, so CTest reported them as failed.
+  Thresholds unchanged.
+- **Gates re-pointed to the combined flux/drive line (owner's decision, 3 Dec 2026).** The masks have no XY lines
+  (each qubit is driven through its flux line), so three gates that read the XY lines are re-pointed. Thresholds
+  unchanged.
+  - `gate_ground_strip` / `gate_strip_measure` (4 µm, 60 µm search distance) measure the ground strip between each
+    combined flux/drive line (`FQ<n>`) and each coupler or bus pad, or between XY lines and those pads on a chip
+    that has XY lines. No combined line comes within 60 µm of a coupler or bus pad on AF-17, BF-49 or GF-97
+    (nearest metal 87–89 µm), so no strip there can be narrower than 4 µm. The gate is met and prints the nearest
+    distance. It is vacuous, and fails as a setup error, only when a chip has no drive line or no coupler/bus
+    island. Before, a chip with no pair within 60 µm failed as vacuous. `gate_ground_strip` is now a normal gate
+    (`FAIL_REGULAR_EXPRESSION "FAIL "`, no `expected_fail`), also in sanitizer builds (AF-17 only).
+  - `gate_drive_crosstalk` (10 %) reads the crosstalk solve (`line_budget_crosstalk`): the drive the
+    representative measure and data qubits' lines put on every coupled neighbour, through the common-mode mutual
+    of the flux solve, against the neighbour's own. Before, it read the XY lines' capacitive crosstalk, which is 0
+    without XY lines. `line_budget_crosstalk` now solves every coupled neighbour; it solved the two nearest the
+    line's pad before (the owner decided on 3 Dec 2026 that the 10 % gate covers every coupled neighbour). On the
+    committed masks: AF-17 158 % (FQ5 → Q8), BF-49 80 %, GF-97 80 % (with the old weight of M_cm, see Fixed). Still an
+    expected failure.
+  - `gate_coupler_t1` (10×) reads the T1 limit of the representative coupler through its own flux line (common
+    mode, `LineBudget::ratio_coupler_flux`). Before, it read the T1 limit through the XY lines, which is unbounded
+    without them. AF-17 14.7×, BF-49 6.3×, GF-97 6.4× (with the old weight of M_cm, see Fixed). Still an expected
+    failure.
+  - `gate_lines_measure` runs the crosstalk solve too: about 700 s for the three chips on 4 threads (TIMEOUT 600 →
+    1800 s).
+  - A skipped solve cannot read as a met gate. A budget without its crosstalk solve holds drive crosstalk 0, and
+    one without a coupler solve a coupler T1 of 1e300: written to the fixture, both read as met gates (before this
+    re-pointing, `gate_lines_measure` did not run the crosstalk solve). `gate_lines_measure` now fails, and writes
+    nothing, if a chip's budget is not evaluated, its crosstalk solve did not run, its crosstalk is still 0 or its
+    coupler T1 is still at the default; `gate_drive_crosstalk` and `gate_coupler_t1` fail as a setup failure,
+    printing no `GATE_VIOLATION`, on a row with those values. New entries, seconds each and no solve:
+    `gate_lines_selftest` (the checks themselves) and `gate_lines_unevaluated_crosstalk` / `_coupler_t1` (both
+    gates on `tests/data/gate_lines_unevaluated.txt`, the values such a budget wrote, must fail on its three rows;
+    without the check both pass, 9 checks passed and 0 failed).
+- **`gate_flux_reach` TIMEOUT 300 → 900 s.** It solves the flux coupling of all 17 lines: 78–102 s in the normal CI
+  builds, but over 300 s under ASan + UBSan, where it timed out (gcc and clang).
+- **AF-17 qubit pitch 1050 µm; the lattice follows the cell file's pitch (owner's decision, 3 Dec 2026).**
+  `alpha1_v11(3)` lays AF-17 out at 1050 µm (900 µm before; the extended variants keep 900 µm). `assemble_chip`
+  places the qubits on the design's lattice scaled to the cell file's pitch (`CellSet::pitch`), so a cell file
+  decides the mask's pitch. A cell file at 900 µm (the committed AF-17 cells until they are re-synthesised, the
+  development cells in `tests/data/layout`) lays AF-17 out at 900 µm exactly as before: masks, gate values and
+  `flux_reference` are unchanged. The committed `designs/alpha1-v11/alpha1_v11.json` still has the 900 µm positions
+  until AF-17 is regenerated.
 - **`cz_spectators` test, sanitizer builds only.** When `CMAKE_CXX_FLAGS` contains `-fsanitize` (the CI asan+ubsan
   jobs), CMake sets `QPUFORGE_SANITIZER_REDUCED=1` on the `cz_spectators` entry and the test runs a reduced mode: every
   check still runs, on less work (0.4 ns ramp step on both sides of each comparison, a quarter flat top in the
@@ -1008,6 +1129,23 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
   `emu_detail`: `NoiseReads`, `execute_reads`, `require_noise_model`.
 - `unionfind.hpp`: the sequential constructor of `StreamingUnionFind` has a last parameter `offset` (default 0: the
   windows as before).
+- `layout.hpp`: the weight of M_cm (see Fixed). `flux_cm_by_charge(window, panels, charges, dropped = nullptr)` takes the
+  charge on the panels of every conductor (was: the centres and charges of the island's panels) and returns not a number
+  when there is no M_cm. `FluxCoupling::M_cm_pH` and `M_cm_signed_pH` are not a number until evaluated (were 0);
+  `FluxCoupling::etch_squids` is new. `FluxWindow` holds each cell's weight (`cell_weight`), the grid of the mode (`mode`),
+  the straps and the other SQUIDs in the owner's etch in place of `qx`, `qy`, `theta0`, `cell_theta` and `cell_source`; its
+  cells include the SQUID loop's, and a window used for a second solve is cleared first. `FluxGrid::zone_um` and
+  `kFluxZone_um` are gone. `FluxGrid::common_mode = false`, or the last parameter of the method-of-moments overloads, solves
+  for M alone. `LineBudget::drive_ok()` and `flux_ok()` are false for a budget that was not evaluated.
+  `line_budget_mesh_check` and `line_budget_undefined` are new, and the budget's JSON may hold `solves_without_a_result`.
+  `LineBudget::couplers` is new: `line_budget_evaluate` chooses `coupler` and `coupler_flux` from it, so a budget put
+  together by hand sets `couplers`.
+  `layout_gates flux --dump` writes `mode_charge`, `straps` and `other_squids` in place of `island_centre`, `theta0` and
+  `island_charge`; `layout_gates` and `tools/flux_check.py` no longer take `--zone`.
+- `layout.hpp`: `design_pitch_um(D)`, `at_pitch(D, pitch)` and `ChipLayout::pitch_um` (the pitch the qubits were
+  placed at); `assemble_chip` places the qubits at `CellSet::pitch`; `line_budget_crosstalk` solves every coupled
+  neighbour and orders them by the laid-out positions. `presets.hpp`: `alpha1_with_coupling(d, g, pitch_um = 900)`,
+  `alpha1_v11_at_pitch(d, pitch_um)` (`alpha1_v11(d)` is it at 1050 µm for d = 3 and 900 µm otherwise).
 - `surgery.hpp`: `run_surgery_decoders` and `run_surgery_frame` have a last parameter `gpu` (default -1: on if
   `QPUFORGE_FRAME_GPU=1`, as `FrameRunOptions::gpu`); ignored in CPU builds. `qec.hpp`: `frame_detail::impact_onset`,
   `impact_active`, `impact_decay`, `impact_channel` (the impact draws of `run_memory_frame` / `sample_shot`, factored
@@ -1143,9 +1281,9 @@ the entries under Fixed do not already state; unknown, misspelt, repeated and mi
 
 ### Known issues
 - **Open review findings on the mask connectivity now on `main`** (details in docs/design/mask-connectivity.md). The
-  approach is known to be electrically wrong on the points below. A redesign is in progress on the branch
-  `scs-bot/fab-readiness`; its first step, the stricter checks of PR #28, was merged before the masks pass them and is
-  reverted on `main` until the corrected geometry comes with it:
+  approach is known to be electrically wrong on the points below. A redesign is in progress. Its first step, the
+  stricter checks of PR #28, is on `main` already and the committed masks fail them (`layout_presets`, 9 checks;
+  `qpuforge gds` reports "metal connectivity NOT clean" for them); the corrected geometry is not on `main` yet:
   - the SQUID ground lead and the flux-line short share one modelled airbridge to the plane (galvanic T1 channel,
     estimated 0.1–1 µs; the pocket is treated as ideal ground);
   - the flux-line short couples only ~0.004–0.011 pH to the SQUID loop (~90–290 mA for Φ0/2): the flux lines do not
